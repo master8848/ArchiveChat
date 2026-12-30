@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { RefObject } from 'react';
+import { cn } from 'cn';
 import {
   Activity as ActivityIcon,
   BookmarkPlus,
@@ -33,7 +34,8 @@ import {
 } from './helpers';
 import { loadCommentAuthor, saveCommentAuthor } from './comments';
 import { MessagePart } from './MessagePart';
-import type { ListPickerMode, ListReferenceItem } from './types';
+import { SubagentCard } from './SubagentCard';
+import type { ListPickerMode, ListReferenceItem, SubagentTarget } from './types';
 import { Avatar, AvatarFallback } from '../ui/avatar';
 import { Bubble, BubbleContent } from '../ui/bubble';
 import { Button } from '../ui/button';
@@ -94,6 +96,7 @@ export interface MessageRowProps {
   onDeleteMessage?: (chatId: string, messageIds: string | string[]) => void;
   comments?: MessageComment[];
   onAddComment?: (msgId: string, text: string, author: string) => void;
+  onOpenSubagent?: (target: SubagentTarget) => void;
 }
 
 export function MessageRow({
@@ -135,6 +138,7 @@ export function MessageRow({
   onDeleteMessage,
   comments,
   onAddComment,
+  onOpenSubagent,
 }: MessageRowProps) {
   const [commentOpen, setCommentOpen] = useState(false);
   const [commentText, setCommentText] = useState('');
@@ -161,6 +165,46 @@ export function MessageRow({
   const visibleParts = getVisibleParts(msg.parts, showThinking, showTools);
 
   if (visibleParts.length === 0) return null;
+
+  if (msg.subagent) {
+    const sessionId =
+      msg.subagent_session_id ?? msg.message_id.replace(/^subagent:/, '');
+    const title =
+      msg.subagent_title ??
+      msg.parts
+        .find((part) => part.class === 'text' && part.content)
+        ?.content?.replace(/^Subagent session:\s*/, '') ??
+      'Subagent';
+    return (
+      <ChatMessage
+        id={`msg-${msg.message_id}`}
+        align="start"
+        className={`rounded-xl transition-colors ${
+          isHighlighted ? '-mx-3 bg-accent/40 px-3 py-2' : ''
+        }`}
+      >
+        <MessageAvatar>
+          <Avatar size="sm">
+            <AvatarFallback>
+              <Bot className="h-3.5 w-3.5" />
+            </AvatarFallback>
+          </Avatar>
+        </MessageAvatar>
+        <MessageContent className="gap-1.5">
+          <MessageHeader className="gap-1.5">
+            <Bot className="h-3.5 w-3.5" />
+            <span>Subagent</span>
+          </MessageHeader>
+          <SubagentCard
+            target={{ sessionId, title, summary: msg.subagent_summary }}
+            timestamp={msg.timestamp}
+            onOpen={onOpenSubagent}
+            highlighted={isHighlighted}
+          />
+        </MessageContent>
+      </ChatMessage>
+    );
+  }
 
   const activityParts =
     !isUser && !isSystem ? visibleParts.filter((part) => isActivityPart(part)) : [];
@@ -291,7 +335,7 @@ export function MessageRow({
     <ChatMessage
       id={`msg-${msg.message_id}`}
       align={messageAlign}
-      className={`rounded-xl transition-colors ${
+      className={`group/msg rounded-xl transition-colors ${
         isHighlighted ? '-mx-3 bg-accent/40 px-3 py-2' : ''
       }`}
     >
@@ -397,11 +441,12 @@ export function MessageRow({
             onClick={() => onCopyMessage(msg.message_id, msg.parts)}
             variant="ghost"
             size="xs"
-            className={
+            className={cn(
+              'opacity-0 transition-opacity duration-150 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100',
               copiedMsgId === msg.message_id
-                ? 'bg-accent text-accent-foreground'
+                ? 'bg-accent text-accent-foreground opacity-100'
                 : 'text-muted-foreground hover:text-foreground'
-            }
+            )}
           >
             {copiedMsgId === msg.message_id ? (
               <>
@@ -430,7 +475,7 @@ export function MessageRow({
               }
               variant="ghost"
               size="icon-xs"
-              className="text-muted-foreground hover:text-foreground"
+              className="text-muted-foreground opacity-0 transition-opacity duration-150 hover:text-foreground group-hover/msg:opacity-100 group-focus-within/msg:opacity-100"
             >
               <Pencil className="h-3 w-3" />
             </Button>
@@ -444,9 +489,10 @@ export function MessageRow({
               onClick={() => onToggleMenu(msg.message_id)}
               variant="ghost"
               size="icon-xs"
-              className={`text-muted-foreground hover:text-foreground ${
-                menuOpen ? 'bg-muted text-foreground' : ''
-              }`}
+              className={cn(
+                'text-muted-foreground opacity-0 transition-opacity duration-150 hover:text-foreground group-hover/msg:opacity-100 group-focus-within/msg:opacity-100',
+                menuOpen && 'bg-muted text-foreground opacity-100'
+              )}
             >
               <MoreHorizontal className="h-4 w-4" />
             </Button>
@@ -455,7 +501,7 @@ export function MessageRow({
               <div
                 role="menu"
                 data-testid={`msg-menu-${msg.message_id}`}
-                className={`absolute top-7 z-30 w-64 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg ${
+                className={`absolute top-7 z-30 w-64 rounded-xl border border-border bg-popover bg-[var(--cv-surface)] p-1.5 text-popover-foreground shadow-lg ${
                   alignRight ? 'left-0' : 'right-0'
                 }`}
               >

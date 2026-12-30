@@ -15,6 +15,7 @@ export const SOURCE_LABELS: Record<SourcePlatform, string> = {
   opencode: 'OpenCode',
   codex: 'Codex',
   pi: 'Pi',
+  jcode: 'Jcode',
   claude: 'Claude',
   chatgpt: 'ChatGPT',
   gemini: 'Gemini',
@@ -27,6 +28,7 @@ export const SOURCE_KEYS: Record<string, SourcePlatform> = {
   opencode: 'opencode',
   codex: 'codex',
   pi: 'pi',
+  jcode: 'jcode',
   claude: 'claude',
   chatgpt: 'chatgpt',
   gemini: 'gemini',
@@ -37,6 +39,7 @@ export const SOURCE_SLUG: Record<SourcePlatform, string> = {
   opencode: 'opencode',
   codex: 'codex',
   pi: 'pi',
+  jcode: 'jcode',
   claude: 'claude',
   chatgpt: 'chatgpt',
   gemini: 'gemini',
@@ -55,6 +58,7 @@ export const CODING_PROVIDERS = new Set<SourcePlatform>([
   'opencode',
   'codex',
   'pi',
+  'jcode',
 ]);
 
 export function formatBytes(bytes: number): string {
@@ -343,6 +347,8 @@ export function buildResumeCommand(chat: Chat): string {
       return `${cdPrefix}codex resume ${chat.source_session_id}`;
     case 'pi':
       return `${cdPrefix}pi --session ${chat.source_session_id}`;
+    case 'jcode':
+      return `${cdPrefix}jcode replay ${chat.source_session_id}`;
     default:
       return `# ${SOURCE_LABELS[chat.source]} session ${chat.source_session_id}`;
   }

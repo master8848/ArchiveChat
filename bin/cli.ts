@@ -33,7 +33,7 @@ if (values.help) {
   Options:
     -p, --port <port>      Port to listen on (default: 3456)
     --vendor <vendor>      Adapter/vendor: opencode (auto), opencode-v1, opencode-v2,
-                           pi, antigravity (or a custom adapter name)
+                           pi, antigravity, jcode (or a custom adapter name)
     --schema <v1|v2>       Shorthand for --vendor opencode-v1 / opencode-v2
     --source <path>        Explicit source path, or kind:path (sqlite:, directory:, jsonl-dir:, custom:)
     --db <path>            Shorthand for --source sqlite:<path> (OpenCode database)
@@ -45,9 +45,9 @@ if (values.help) {
   Environment:
     OCV_VENDOR, OCV_SOURCE, OCV_DB_PATH, OCV_PORT, OCV_ADAPTERS_DIR, OCV_LIBRARY_PATH
 
-  Live vendor sources are always read-only. Default OpenCode, Pi, and Antigravity
-  sources are discovered at startup alongside the App Library; explicit source flags
-  take precedence as the active source.
+  Live vendor sources are always read-only. Default OpenCode, Pi, Antigravity, and
+  Jcode sources are discovered at startup alongside the App Library; explicit source
+  flags take precedence as the active source.
 
   Requires Bun runtime (uses bun:sqlite).
 `);

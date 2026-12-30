@@ -730,3 +730,130 @@ export function createPiFixture(root: string): string {
   writeFileSync(nestedPath, nestedLines.map((line) => JSON.stringify(line)).join("\n") + "\n");
   return mainPath;
 }
+
+export function createJcodeFixture(root: string): string {
+  mkdirSync(root, { recursive: true });
+  const rootId = "session_jcode_root_1";
+  const childId = "session_jcode_child_1";
+  const projectDir = "/Users/demo/code/jcode-demo";
+  const baseTs = "2026-01-01T00:00:00.000Z";
+  const snapshot = {
+    id: rootId,
+    parent_id: null,
+    title: "Jcode Demo",
+    created_at: baseTs,
+    updated_at: baseTs,
+    messages: [
+      {
+        id: "jm_sys",
+        role: "user",
+        display_role: "system",
+        content: [{ type: "text", text: "jcode system context" }],
+        timestamp: "2026-01-01T00:00:01.000Z",
+      },
+      {
+        id: "jm_user",
+        role: "user",
+        content: [
+          { type: "text", text: "hello jcode needle" },
+          { type: "image", media_type: "image/png", data: TINY_PNG_BASE64 },
+        ],
+        timestamp: "2026-01-01T00:00:02.000Z",
+      },
+      {
+        id: "jm_assistant",
+        role: "assistant",
+        content: [
+          { type: "reasoning", text: "jcode reasoning" },
+          { type: "text", text: "jcode answer text" },
+          { type: "tool_use", id: "call_j1", name: "bash", input: { command: "ls" } },
+          { type: "tool_use", id: "call_j2", name: "bash", input: { command: "false" } },
+        ],
+        timestamp: "2026-01-01T00:00:03.000Z",
+        token_usage: {
+          input_tokens: 10,
+          output_tokens: 5,
+          cache_read_input_tokens: 2,
+        },
+      },
+      {
+        id: "jm_tool",
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "call_j1", content: "tool out jcode" },
+          {
+            type: "tool_result",
+            tool_use_id: "call_j2",
+            content: "error jcode",
+            is_error: true,
+          },
+        ],
+        timestamp: "2026-01-01T00:00:04.000Z",
+      },
+    ],
+    compaction: {
+      summary_text: "jcode compaction summary",
+      covers_up_to_turn: 1,
+      original_turn_count: 1,
+      compacted_count: 2,
+    },
+    working_dir: projectDir,
+    model: "jcode-model",
+    provider_key: "jcode-prov",
+    status: "Closed",
+    short_name: "jcode-demo",
+  };
+  const rootPath = join(root, `${rootId}.json`);
+  writeFileSync(rootPath, JSON.stringify(snapshot));
+  const journalPath = join(root, `${rootId}.journal.jsonl`);
+  writeFileSync(
+    journalPath,
+    JSON.stringify({
+      meta: {
+        title: "Jcode Demo Updated",
+        updated_at: "2026-01-01T00:00:10.000Z",
+        working_dir: projectDir,
+        model: "jcode-model",
+        provider_key: "jcode-prov",
+        status: "Closed",
+        short_name: "jcode-demo",
+      },
+      append_messages: [
+        {
+          id: "jm_tail",
+          role: "assistant",
+          content: [{ type: "text", text: "journal tail jcode" }],
+          timestamp: "2026-01-01T00:00:10.000Z",
+        },
+      ],
+    }) + "\n",
+  );
+  writeFileSync(
+    join(root, `${childId}.json`),
+    JSON.stringify({
+      id: childId,
+      parent_id: rootId,
+      title: "Jcode Sub",
+      created_at: "2026-01-01T00:00:05.000Z",
+      updated_at: "2026-01-01T00:00:06.000Z",
+      messages: [
+        {
+          id: "jc_u",
+          role: "user",
+          content: [{ type: "text", text: "nested jcode task" }],
+          timestamp: "2026-01-01T00:00:05.000Z",
+        },
+        {
+          id: "jc_a",
+          role: "assistant",
+          content: [{ type: "text", text: "nested jcode answer" }],
+          timestamp: "2026-01-01T00:00:06.000Z",
+        },
+      ],
+      model: "jcode-model",
+      provider_key: "jcode-prov",
+      status: "Closed",
+    }),
+  );
+  return rootPath;
+}

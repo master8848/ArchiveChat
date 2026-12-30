@@ -14,6 +14,7 @@ export type SourcePlatform =
   | 'opencode'
   | 'codex'
   | 'pi'
+  | 'jcode'
   | 'claude'
   | 'chatgpt'
   | 'gemini';

@@ -359,6 +359,7 @@ export function platformForSource(
   for (const candidate of candidates) {
     if (candidate.includes('opencode')) return 'opencode';
     if (/^pi($|[-_: ])/.test(candidate)) return 'pi';
+    if (candidate.includes('jcode') || candidate.includes('j-code')) return 'jcode';
     if (candidate.includes('antigravity') || candidate.includes('gemini')) return 'gemini';
     if (
       candidate.includes('claude-code') ||

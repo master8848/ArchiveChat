@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Bot,
+  Box,
   CheckCircle2,
   ChevronRight,
   Code2,
@@ -55,6 +56,9 @@ function SourceIcon({ vendor }: { vendor: string }) {
   if (vendor.includes('opencode')) return <Terminal className="h-4 w-4 text-[var(--cv-ink-muted)]" />;
   if (vendor.includes('codex')) return <Code2 className="h-4 w-4 text-[var(--cv-ink-muted)]" />;
   if (vendor.includes('pi')) return <Bot className="h-4 w-4 text-[var(--cv-ink-muted)]" />;
+  if (vendor.includes('jcode') || vendor.includes('j-code')) {
+    return <Box className="h-4 w-4 text-[var(--cv-ink-muted)]" />;
+  }
   if (vendor.includes('claude')) return <Sparkles className="h-4 w-4 text-[var(--cv-ink-muted)]" />;
   return <Database className="h-4 w-4 text-[var(--cv-ink-muted)]" />;
 }

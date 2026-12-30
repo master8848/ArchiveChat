@@ -204,6 +204,7 @@ export function SidebarBrowser({
       'opencode',
       'codex',
       'pi',
+      'jcode',
       'claude',
       'chatgpt',
       'gemini',

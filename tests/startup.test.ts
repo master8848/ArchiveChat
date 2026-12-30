@@ -4,7 +4,13 @@ import { join } from "node:path";
 
 import { createHandler } from "../server/app";
 import { createStartupSources } from "../server/startup";
-import { createAgyFixture, createPiFixture, createV1Db, makeTempDir } from "./helpers";
+import {
+  createAgyFixture,
+  createJcodeFixture,
+  createPiFixture,
+  createV1Db,
+  makeTempDir,
+} from "./helpers";
 
 function closeStartup(startup: Awaited<ReturnType<typeof createStartupSources>>): void {
   for (const source of startup.hub.list()) {
@@ -37,10 +43,12 @@ describe("startup default sources and read-only enforcement", () => {
     createPiFixture(piDir);
     const antigravityDir = join(root, "antigravity-cli");
     createAgyFixture(antigravityDir);
+    const jcodeDir = join(root, "jcode-sessions");
+    createJcodeFixture(jcodeDir);
     const libraryDir = join(root, "library");
 
     const startup = await createStartupSources({
-      defaultOverrides: { opencodeDb, piDir, antigravityDir },
+      defaultOverrides: { opencodeDb, piDir, antigravityDir, jcodeDir },
       libraryDir,
     });
 
@@ -50,6 +58,7 @@ describe("startup default sources and read-only enforcement", () => {
       expect(byPath.has(opencodeDb)).toBe(true);
       expect(byPath.has(piDir)).toBe(true);
       expect(byPath.has(antigravityDir)).toBe(true);
+      expect(byPath.has(jcodeDir)).toBe(true);
       expect(sources.some((source) => source.vendor === "library")).toBe(true);
 
       for (const source of sources) {
@@ -63,12 +72,15 @@ describe("startup default sources and read-only enforcement", () => {
       const opencodeSource = byPath.get(opencodeDb)!;
       const piSource = byPath.get(piDir)!;
       const agySource = byPath.get(antigravityDir)!;
+      const jcodeSource = byPath.get(jcodeDir)!;
       expect(opencodeSource.available).toBe(true);
       expect(opencodeSource.vendor).toBe("opencode-v1");
       expect(piSource.available).toBe(true);
       expect(piSource.vendor).toBe("pi");
       expect(agySource.available).toBe(true);
       expect(agySource.vendor).toBe("antigravity");
+      expect(jcodeSource.available).toBe(true);
+      expect(jcodeSource.vendor).toBe("jcode");
 
       const handler = useStartup(startup);
       const config = (await (
@@ -125,6 +137,7 @@ describe("startup default sources and read-only enforcement", () => {
     const missingOpencode = join(root, "no-opencode.db");
     const missingPi = join(root, "no-pi");
     const missingAgy = join(root, "no-agy");
+    const missingJcode = join(root, "no-jcode");
     const libraryDir = join(root, "library");
 
     const startup = await createStartupSources({
@@ -132,6 +145,7 @@ describe("startup default sources and read-only enforcement", () => {
         opencodeDb: missingOpencode,
         piDir: missingPi,
         antigravityDir: missingAgy,
+        jcodeDir: missingJcode,
       },
       libraryDir,
     });
@@ -139,7 +153,7 @@ describe("startup default sources and read-only enforcement", () => {
     try {
       const sources = startup.hub.list();
       const defaults = sources.filter((source) => source.isDefault && source.vendor !== "library");
-      expect(defaults.length).toBe(3);
+      expect(defaults.length).toBe(4);
       for (const source of defaults) {
         expect(source.available).toBe(false);
         expect(source.readOnly).toBe(true);
@@ -179,6 +193,8 @@ describe("startup default sources and read-only enforcement", () => {
     createPiFixture(piDir);
     const antigravityDir = join(root, "antigravity-cli");
     createAgyFixture(antigravityDir);
+    const jcodeDir = join(root, "jcode-sessions");
+    createJcodeFixture(jcodeDir);
     const libraryDir = join(root, "library");
 
     const startup = await createStartupSources({
@@ -187,6 +203,7 @@ describe("startup default sources and read-only enforcement", () => {
         opencodeDb: defaultOpencodeDb,
         piDir,
         antigravityDir,
+        jcodeDir,
       },
       libraryDir,
     });
@@ -198,6 +215,7 @@ describe("startup default sources and read-only enforcement", () => {
       expect(sources.some((source) => source.path === defaultOpencodeDb)).toBe(true);
       expect(sources.some((source) => source.path === piDir)).toBe(true);
       expect(sources.some((source) => source.path === antigravityDir)).toBe(true);
+      expect(sources.some((source) => source.path === jcodeDir)).toBe(true);
 
       const handler = useStartup(startup);
       const config = (await (

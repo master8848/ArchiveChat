@@ -13,6 +13,7 @@ import type {
   SourceRegistration,
 } from "../core/types";
 import { antigravityAdapter } from "./antigravity";
+import { jcodeAdapter } from "./jcode";
 import { opencodeV1Adapter, OpenCodeV1Store, openV1Database, hasTables } from "./opencode-v1";
 import { opencodeV2Adapter } from "./opencode-v2";
 import { piAdapter } from "./pi";
@@ -21,6 +22,7 @@ export type DefaultSourceOverrides = {
   opencodeDb?: string;
   piDir?: string;
   antigravityDir?: string;
+  jcodeDir?: string;
 };
 
 export type DiscoveredSource = {
@@ -93,6 +95,7 @@ export function createDefaultRegistry(): AdapterRegistry {
   registry.register(opencodeV1Adapter);
   registry.register(antigravityAdapter);
   registry.register(piAdapter);
+  registry.register(jcodeAdapter);
   return registry;
 }
 
@@ -109,6 +112,7 @@ export function normalizeVendorName(raw: string | undefined): string | undefined
   if (value === "auto" || value === "opencode-auto" || value === "opencode-db") return "opencode";
   if (value === "pi-agent" || value === "pi-coding-agent") return "pi";
   if (value === "agy" || value === "antigravity-cli") return "antigravity";
+  if (value === "j-code" || value === "jcode-sessions") return "jcode";
   return value;
 }
 
@@ -122,6 +126,9 @@ export function parseSourceString(
     }
     if (vendor === "antigravity" || vendor === "agy" || vendor === "antigravity-cli") {
       return { kind: "directory", path: defaultAntigravityDir() };
+    }
+    if (vendor === "jcode" || vendor === "j-code" || vendor === "jcode-sessions") {
+      return { kind: "directory", path: defaultJcodeDir() };
     }
     return undefined;
   }
@@ -151,10 +158,15 @@ export function defaultAntigravityDir(): string {
   return join(homedir(), ".gemini", "antigravity-cli");
 }
 
+export function defaultJcodeDir(): string {
+  return join(homedir(), ".jcode", "sessions");
+}
+
 export function discoverDefaultSources(overrides?: DefaultSourceOverrides): DiscoveredSource[] {
   const opencodePath = overrides?.opencodeDb ?? defaultOpenCodeDb();
   const piPath = overrides?.piDir ?? defaultPiDir();
   const antigravityPath = overrides?.antigravityDir ?? defaultAntigravityDir();
+  const jcodePath = overrides?.jcodeDir ?? defaultJcodeDir();
   return [
     {
       id: "opencode",
@@ -179,6 +191,14 @@ export function discoverDefaultSources(overrides?: DefaultSourceOverrides): Disc
       kind: "directory",
       path: antigravityPath,
       exists: existsSync(antigravityPath),
+    },
+    {
+      id: "jcode",
+      vendor: "jcode",
+      label: "Jcode",
+      kind: "directory",
+      path: jcodePath,
+      exists: existsSync(jcodePath),
     },
   ];
 }

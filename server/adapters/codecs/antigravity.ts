@@ -258,7 +258,12 @@ export class AntigravityPayloadCodec implements PayloadCodec<Uint8Array | null, 
       const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
       const top = parseProtoFields(bytes);
       if (!top.length) {
-        return { ...base, ok: false, error: "no protobuf fields decoded", raw: { bytes: bytes.length } };
+        return {
+          ...base,
+          ok: false,
+          error: "no protobuf fields decoded",
+          raw: { bytes: bytes.length },
+        };
       }
       const stepType = fieldVarint(top, 1);
       const status = fieldVarint(top, 4);
@@ -333,7 +338,10 @@ export class AntigravityPayloadCodec implements PayloadCodec<Uint8Array | null, 
 
       const payloadFields = top.filter((field) => ![1, 4, 5].includes(field.no));
       const controlTypes = new Set([17, 23, 90, 98, 101]);
-      if ((!payloadFields.length && !toolCalls.length) || (controlTypes.has(stepType ?? -1) && !toolCalls.length)) {
+      if (
+        (!payloadFields.length && !toolCalls.length) ||
+        (controlTypes.has(stepType ?? -1) && !toolCalls.length)
+      ) {
         return { ...result, kind: "control" };
       }
       const output = extractGenericOutput(payloadFields, toolCalls);

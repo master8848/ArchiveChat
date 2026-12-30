@@ -28,7 +28,10 @@ describe("OpenCode v2 adapter and selection", () => {
     expect(v1.id).toBe("opencode-v1");
     v1.close?.();
 
-    const v2 = await openStore({ vendor: normalizeVendorName("v2"), source: { kind: "sqlite", path } });
+    const v2 = await openStore({
+      vendor: normalizeVendorName("v2"),
+      source: { kind: "sqlite", path },
+    });
     expect(v2.id).toBe("opencode-v2");
     v2.close?.();
 
@@ -36,16 +39,19 @@ describe("OpenCode v2 adapter and selection", () => {
     const v1OnlyPath = join(dir, "v1only.db");
     const db = createV1Db(v1OnlyPath);
     db.close();
-    const v1OnlyAuto = await openStore({ vendor: "opencode", source: { kind: "sqlite", path: v1OnlyPath } });
+    const v1OnlyAuto = await openStore({
+      vendor: "opencode",
+      source: { kind: "sqlite", path: v1OnlyPath },
+    });
     expect(v1OnlyAuto.id).toBe("opencode-v1");
     v1OnlyAuto.close?.();
 
     await expect(
       openStore({ vendor: "opencode-v2", source: { kind: "sqlite", path: v1OnlyPath } }),
     ).rejects.toThrow(/v2 schema/);
-    await expect(openStore({ vendor: "does-not-exist", source: { kind: "sqlite", path } })).rejects.toThrow(
-      /Unknown vendor/,
-    );
+    await expect(
+      openStore({ vendor: "does-not-exist", source: { kind: "sqlite", path } }),
+    ).rejects.toThrow(/Unknown vendor/);
   });
 
   test("reads v2 projects, sessions, parts, user text, subagents, search", async () => {
@@ -81,11 +87,23 @@ describe("OpenCode v2 adapter and selection", () => {
     expect(subagents.map((s) => s.id)).toEqual(["ses_v2_sub"]);
     expect(subagents[0].parentId).toBe("ses_v2");
 
-    const all = await store.searchSessions({ page: 1, limit: 10, offset: 0, q: "needle", scope: "all" });
+    const all = await store.searchSessions({
+      page: 1,
+      limit: 10,
+      offset: 0,
+      q: "needle",
+      scope: "all",
+    });
     expect(all.total).toBeGreaterThanOrEqual(1);
     expect(all.sessions.map((s) => s.id)).toContain("ses_v2");
 
-    const userSearch = await store.searchSessions({ page: 1, limit: 10, offset: 0, q: "needle", scope: "user" });
+    const userSearch = await store.searchSessions({
+      page: 1,
+      limit: 10,
+      offset: 0,
+      q: "needle",
+      scope: "user",
+    });
     expect(userSearch.sessions.map((s) => s.id)).toContain("ses_v2");
 
     const assistantSearch = await store.searchSessions({
@@ -97,7 +115,13 @@ describe("OpenCode v2 adapter and selection", () => {
     });
     expect(assistantSearch.sessions.map((s) => s.id)).toContain("ses_v2");
 
-    const controlSearch = await store.searchSessions({ page: 1, limit: 10, offset: 0, q: "succeeded", scope: "all" });
+    const controlSearch = await store.searchSessions({
+      page: 1,
+      limit: 10,
+      offset: 0,
+      q: "succeeded",
+      scope: "all",
+    });
     expect(controlSearch.total).toBe(0);
     store.close?.();
   });
@@ -106,7 +130,9 @@ describe("OpenCode v2 adapter and selection", () => {
     const path = setupMixed();
     const store = await openStore({ vendor: "opencode-v2", source: { kind: "sqlite", path } });
     const handler = createHandler({ store, write: true });
-    const config = (await (await handler(new Request("http://localhost/api/config"))).json()) as Record<string, any>;
+    const config = (await (
+      await handler(new Request("http://localhost/api/config"))
+    ).json()) as Record<string, any>;
     expect(config.vendor).toBe("opencode-v2");
     expect(config.write).toBe(false);
     expect(config.capabilities.write).toBe(false);
@@ -121,7 +147,9 @@ describe("OpenCode v2 adapter and selection", () => {
     );
     expect(denied.status).toBe(403);
 
-    const maintenance = await handler(new Request("http://localhost/api/vacuum", { method: "POST" }));
+    const maintenance = await handler(
+      new Request("http://localhost/api/vacuum", { method: "POST" }),
+    );
     expect(maintenance.status).toBe(403);
 
     const eventsResponse = await handler(new Request("http://localhost/api/events"));

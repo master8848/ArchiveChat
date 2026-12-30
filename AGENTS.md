@@ -13,29 +13,29 @@ Multi-vendor Session Viewer — a local web GUI for browsing, searching, editing
 
 ## Key Files
 
-| Path | Purpose |
-|---|---|
-| `bin/cli.ts` | Composition root: CLI/env flags, store/exporter resolution, auto-open browser |
-| `server/launch.ts` | Direct server entry: resolves env and starts app |
-| `server/app.ts` | HTTP routing, static serving, capability-gated API; receives injected store/exporter |
-| `server/core/types.ts` | Canonical model (`Project`, `Session`, `Message`, `Part`) + port types |
-| `server/core/registry.ts` | Adapter registry, detection, external adapter loading |
-| `server/core/export.ts` | Unified canonical JSON doc + Markdown/HTML renderers |
-| `server/core/serialize.ts` | API compatibility aliases + subagent transcript refs |
-| `server/core/util.ts` | Shared helpers, HTTP helpers, pagination, static serving |
-| `server/adapters/opencode-v1.ts` | OpenCode v1 SQLite adapter (reads, writes, events, vacuum/checkpoint) |
-| `server/adapters/opencode-v2.ts` | OpenCode v2 SQLite read-only adapter |
-| `server/adapters/antigravity.ts` | Antigravity summaries DB + lazy per-conversation DB adapter |
-| `server/adapters/codecs/antigravity.ts` | Versioned fail-soft protobuf `PayloadCodec` |
-| `server/adapters/pi.ts` | Pi JSONL session-tree/index adapter |
-| `server/adapters/index.ts` | Built-in registry + source/vendor resolution helpers |
-| `server/database.ts` | Compatibility re-export shim for shared utilities (no DB side effects) |
-| `tests/` | `bun:test` fixtures/tests for adapters, export, app injection |
-| `public/index.html` | Page shell (loads `plugin-api.js`, `script.js`, `styles.css`) |
-| `public/script.js` | SPA logic (state, rendering, selection, export, capability-aware edit UI) |
-| `public/plugin-api.js` | Plugin registry (`window.OCV`) + ZIP helper |
-| `public/styles.css` | Design system styles (CSS variables) |
-| `public/plugins/*.js` | Drop-in plugins (discovered at startup) |
+| Path                                    | Purpose                                                                              |
+| --------------------------------------- | ------------------------------------------------------------------------------------ |
+| `bin/cli.ts`                            | Composition root: CLI/env flags, store/exporter resolution, auto-open browser        |
+| `server/launch.ts`                      | Direct server entry: resolves env and starts app                                     |
+| `server/app.ts`                         | HTTP routing, static serving, capability-gated API; receives injected store/exporter |
+| `server/core/types.ts`                  | Canonical model (`Project`, `Session`, `Message`, `Part`) + port types               |
+| `server/core/registry.ts`               | Adapter registry, detection, external adapter loading                                |
+| `server/core/export.ts`                 | Unified canonical JSON doc + Markdown/HTML renderers                                 |
+| `server/core/serialize.ts`              | API compatibility aliases + subagent transcript refs                                 |
+| `server/core/util.ts`                   | Shared helpers, HTTP helpers, pagination, static serving                             |
+| `server/adapters/opencode-v1.ts`        | OpenCode v1 SQLite adapter (reads, writes, events, vacuum/checkpoint)                |
+| `server/adapters/opencode-v2.ts`        | OpenCode v2 SQLite read-only adapter                                                 |
+| `server/adapters/antigravity.ts`        | Antigravity summaries DB + lazy per-conversation DB adapter                          |
+| `server/adapters/codecs/antigravity.ts` | Versioned fail-soft protobuf `PayloadCodec`                                          |
+| `server/adapters/pi.ts`                 | Pi JSONL session-tree/index adapter                                                  |
+| `server/adapters/index.ts`              | Built-in registry + source/vendor resolution helpers                                 |
+| `server/database.ts`                    | Compatibility re-export shim for shared utilities (no DB side effects)               |
+| `tests/`                                | `bun:test` fixtures/tests for adapters, export, app injection                        |
+| `public/index.html`                     | Page shell (loads `plugin-api.js`, `script.js`, `styles.css`)                        |
+| `public/script.js`                      | SPA logic (state, rendering, selection, export, capability-aware edit UI)            |
+| `public/plugin-api.js`                  | Plugin registry (`window.OCV`) + ZIP helper                                          |
+| `public/styles.css`                     | Design system styles (CSS variables)                                                 |
+| `public/plugins/*.js`                   | Drop-in plugins (discovered at startup)                                              |
 
 ## Architecture
 

@@ -2,6 +2,6 @@
   "$schema": "https://opencode.ai/config.json",
   "compaction": {
     "auto": false,
-    "preserve_recent_tokens": 5000
+    "preserve_recent_tokens": 5000,
   },
 }

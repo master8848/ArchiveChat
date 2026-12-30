@@ -1,10 +1,4 @@
-import type {
-  JsonObject,
-  Message,
-  Part,
-  Project,
-  Session,
-} from "./types";
+import type { JsonObject, Message, Part, Project, Session } from "./types";
 
 export function projectToApi(project: Project): JsonObject {
   const raw = project.raw ?? {};
@@ -99,7 +93,8 @@ export function partToApi(part: Part): JsonObject {
     if (result.mime === undefined && result.mimeType !== undefined) result.mime = result.mimeType;
     if (result.mimeType === undefined && result.mime !== undefined) result.mimeType = result.mime;
   } else if (type === "text" || type === "reasoning") {
-    if (typeof result.text !== "string") result.text = result.text === undefined ? "" : String(result.text);
+    if (typeof result.text !== "string")
+      result.text = result.text === undefined ? "" : String(result.text);
   }
   return result;
 }
@@ -147,7 +142,11 @@ export function messageToApi(message: Message): JsonObject {
   return base;
 }
 
-export function subagentRefMessage(parentSessionId: string, subagent: Session, ordinal: number): Message {
+export function subagentRefMessage(
+  parentSessionId: string,
+  subagent: Session,
+  ordinal: number,
+): Message {
   return {
     id: subagent.id,
     sessionId: parentSessionId,

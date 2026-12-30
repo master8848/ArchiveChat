@@ -40,23 +40,15 @@ export function createV1Db(path: string, withV2 = false): Database {
     );
   `);
   const ts = 1700000000000;
-  db.query("INSERT INTO project (id, worktree, name, icon_color, time_created, time_updated) VALUES (?,?,?,?,?,?)").run(
-    "proj_1",
-    "/Users/demo/alpha",
-    "Alpha",
-    "#112233",
-    ts,
-    ts + 1000,
-  );
-  db.query("INSERT INTO project (id, worktree, name, icon_color, time_created, time_updated) VALUES (?,?,?,?,?,?)").run(
-    "proj_2",
-    "/Users/demo/beta",
-    null,
-    null,
-    ts,
-    ts + 500,
-  );
-  db.query("INSERT INTO session (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated) VALUES (?,?,?,?,?,?,?,?,?)").run(
+  db.query(
+    "INSERT INTO project (id, worktree, name, icon_color, time_created, time_updated) VALUES (?,?,?,?,?,?)",
+  ).run("proj_1", "/Users/demo/alpha", "Alpha", "#112233", ts, ts + 1000);
+  db.query(
+    "INSERT INTO project (id, worktree, name, icon_color, time_created, time_updated) VALUES (?,?,?,?,?,?)",
+  ).run("proj_2", "/Users/demo/beta", null, null, ts, ts + 500);
+  db.query(
+    "INSERT INTO session (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated) VALUES (?,?,?,?,?,?,?,?,?)",
+  ).run(
     "ses_1",
     "proj_1",
     null,
@@ -67,7 +59,9 @@ export function createV1Db(path: string, withV2 = false): Database {
     ts + 100,
     ts + 900,
   );
-  db.query("INSERT INTO session (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated) VALUES (?,?,?,?,?,?,?,?,?)").run(
+  db.query(
+    "INSERT INTO session (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated) VALUES (?,?,?,?,?,?,?,?,?)",
+  ).run(
     "ses_2",
     "proj_1",
     null,
@@ -78,7 +72,9 @@ export function createV1Db(path: string, withV2 = false): Database {
     ts + 200,
     ts + 800,
   );
-  db.query("INSERT INTO session (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated) VALUES (?,?,?,?,?,?,?,?,?)").run(
+  db.query(
+    "INSERT INTO session (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated) VALUES (?,?,?,?,?,?,?,?,?)",
+  ).run(
     "ses_sub",
     "proj_1",
     "ses_1",
@@ -89,28 +85,37 @@ export function createV1Db(path: string, withV2 = false): Database {
     ts + 300,
     ts + 400,
   );
-  db.query("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?,?,?,?,?)").run(
+  db.query(
+    "INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?,?,?,?,?)",
+  ).run(
     "msg_1",
     "ses_1",
     ts + 110,
     ts + 110,
-    JSON.stringify({ role: "user", modelID: "gpt-x", providerID: "prov", agent: "build", cost: 0.02, tokens: { input: 10, output: 5 } }),
+    JSON.stringify({
+      role: "user",
+      modelID: "gpt-x",
+      providerID: "prov",
+      agent: "build",
+      cost: 0.02,
+      tokens: { input: 10, output: 5 },
+    }),
   );
-  db.query("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?,?,?,?,?)").run(
+  db.query(
+    "INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?,?,?,?,?)",
+  ).run(
     "msg_2",
     "ses_1",
     ts + 120,
     ts + 120,
     JSON.stringify({ role: "assistant", modelID: "gpt-x", providerID: "prov" }),
   );
-  db.query("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?,?,?,?,?)").run(
-    "msg_3",
-    "ses_2",
-    ts + 210,
-    ts + 210,
-    JSON.stringify({ role: "user" }),
+  db.query(
+    "INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?,?,?,?,?)",
+  ).run("msg_3", "ses_2", ts + 210, ts + 210, JSON.stringify({ role: "user" }));
+  const insertPart = db.query(
+    "INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES (?,?,?,?,?,?)",
   );
-  const insertPart = db.query("INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES (?,?,?,?,?,?)");
   insertPart.run(
     "prt_text",
     "msg_1",
@@ -169,22 +174,12 @@ export function createV1Db(path: string, withV2 = false): Database {
   );
   db.query("INSERT INTO event_sequence (aggregate_id, seq) VALUES (?, ?)").run("ses_1", 1);
   db.query("INSERT INTO event_sequence (aggregate_id, seq) VALUES (?, ?)").run("orphan_1", 2);
-  db.query("INSERT INTO event (id, aggregate_id, seq, type, data, created) VALUES (?,?,?,?,?,?)").run(
-    "evt_1",
-    "ses_1",
-    1,
-    "created",
-    "{}",
-    ts,
-  );
-  db.query("INSERT INTO event (id, aggregate_id, seq, type, data, created) VALUES (?,?,?,?,?,?)").run(
-    "evt_2",
-    "orphan_1",
-    2,
-    "created",
-    "{}",
-    ts,
-  );
+  db.query(
+    "INSERT INTO event (id, aggregate_id, seq, type, data, created) VALUES (?,?,?,?,?,?)",
+  ).run("evt_1", "ses_1", 1, "created", "{}", ts);
+  db.query(
+    "INSERT INTO event (id, aggregate_id, seq, type, data, created) VALUES (?,?,?,?,?,?)",
+  ).run("evt_2", "orphan_1", 2, "created", "{}", ts);
   if (withV2) {
     db.exec(`
       CREATE TABLE session_v2 (
@@ -209,7 +204,9 @@ export function createV1Db(path: string, withV2 = false): Database {
         data TEXT NOT NULL, PRIMARY KEY (message_id, ordinal)
       );
     `);
-    db.query("INSERT INTO session_v2 (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated, cost, model) VALUES (?,?,?,?,?,?,?,?,?,?,?)").run(
+    db.query(
+      "INSERT INTO session_v2 (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated, cost, model) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+    ).run(
       "ses_v2",
       "proj_1",
       null,
@@ -222,7 +219,9 @@ export function createV1Db(path: string, withV2 = false): Database {
       0.5,
       JSON.stringify({ id: "model-v2", providerID: "prov-v2" }),
     );
-    db.query("INSERT INTO session_v2 (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated) VALUES (?,?,?,?,?,?,?,?,?)").run(
+    db.query(
+      "INSERT INTO session_v2 (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated) VALUES (?,?,?,?,?,?,?,?,?)",
+    ).run(
       "ses_v2_sub",
       "proj_1",
       "ses_v2",
@@ -233,7 +232,9 @@ export function createV1Db(path: string, withV2 = false): Database {
       ts + 2100,
       ts + 2200,
     );
-    const insertV2Msg = db.query("INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?,?,?,?,?,?,?)");
+    const insertV2Msg = db.query(
+      "INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?,?,?,?,?,?,?)",
+    );
     insertV2Msg.run(
       "msg_v2_user",
       "ses_v2",
@@ -277,7 +278,9 @@ export function createV1Db(path: string, withV2 = false): Database {
       ts + 2101,
       JSON.stringify({ text: "v2 subagent task" }),
     );
-    const insertV2Part = db.query("INSERT INTO session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data) VALUES (?,?,?,?,?,?,?,?)");
+    const insertV2Part = db.query(
+      "INSERT INTO session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data) VALUES (?,?,?,?,?,?,?,?)",
+    );
     insertV2Part.run(
       "msg_v2_assistant",
       "ses_v2",
@@ -383,7 +386,11 @@ export function userStep(ms: number, text: string): Uint8Array {
 
 export function plannerStep(
   ms: number,
-  options: { text?: string; reasoning?: string; toolCalls?: Array<{ id: string; name: string; args: unknown }> },
+  options: {
+    text?: string;
+    reasoning?: string;
+    toolCalls?: Array<{ id: string; name: string; args: unknown }>;
+  },
 ): Uint8Array {
   const callFields = (options.toolCalls ?? []).map((call) =>
     protoFieldBytes(7, protoToolCall(call.id, call.name, call.args)),
@@ -403,15 +410,30 @@ export function plannerStep(
 
 export function toolStep(
   ms: number,
-  options: { stepType: number; callId: string; name: string; args: unknown; output?: string; outputField?: number },
+  options: {
+    stepType: number;
+    callId: string;
+    name: string;
+    args: unknown;
+    output?: string;
+    outputField?: number;
+  },
 ): Uint8Array {
-  const meta = protoMeta(ms, [protoFieldBytes(4, protoToolCall(options.callId, options.name, options.args))]);
-  const outputFields = options.output !== undefined
-    ? [protoFieldBytes(options.outputField ?? 14, protoConcat([
-        protoFieldBytes(1, "file:///tmp/out.txt"),
-        protoFieldBytes(4, options.output),
-      ]))]
-    : [];
+  const meta = protoMeta(ms, [
+    protoFieldBytes(4, protoToolCall(options.callId, options.name, options.args)),
+  ]);
+  const outputFields =
+    options.output !== undefined
+      ? [
+          protoFieldBytes(
+            options.outputField ?? 14,
+            protoConcat([
+              protoFieldBytes(1, "file:///tmp/out.txt"),
+              protoFieldBytes(4, options.output),
+            ]),
+          ),
+        ]
+      : [];
   return protoConcat([
     protoFieldVarint(1, options.stepType),
     protoFieldVarint(4, 3),
@@ -493,7 +515,15 @@ export function createAgyFixture(root: string): { summariesDb: string; conversat
   db.query(
     `INSERT INTO conversations_fts (conversation_id, chunk_index, title, workspace, project, user_body, agent_body)
      VALUES (?,?,?,?,?,?,?)`,
-  ).run("agy-main", 0, "Agy Main Session", "antigravity-project", "CLI Project", "user ftsneedle text", "agent ftstarget text");
+  ).run(
+    "agy-main",
+    0,
+    "Agy Main Session",
+    "antigravity-project",
+    "CLI Project",
+    "user ftsneedle text",
+    "agent ftstarget text",
+  );
 
   const mainDb = new Database(join(conversationsDir, "agy-main.db"));
   mainDb.exec(`
@@ -502,7 +532,9 @@ export function createAgyFixture(root: string): { summariesDb: string; conversat
       metadata BLOB, step_payload BLOB
     );
   `);
-  const insertStep = mainDb.query("INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?,?,?,?)");
+  const insertStep = mainDb.query(
+    "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?,?,?,?)",
+  );
   const ts = 1785404570000;
   insertStep.run(0, 14, 3, userStep(ts, "Analyze the agy needle question"));
   insertStep.run(
@@ -545,12 +577,9 @@ export function createAgyFixture(root: string): { summariesDb: string; conversat
       metadata BLOB, step_payload BLOB
     );
   `);
-  childDb.query("INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?,?,?,?)").run(
-    0,
-    14,
-    3,
-    userStep(ts + 500, "child agy task"),
-  );
+  childDb
+    .query("INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?,?,?,?)")
+    .run(0, 14, 3, userStep(ts + 500, "child agy task"));
   childDb.close();
   db.close();
   return { summariesDb, conversationsDir };
@@ -559,13 +588,28 @@ export function createAgyFixture(root: string): { summariesDb: string; conversat
 export function createPiFixture(root: string): string {
   const slug = "--Users-demo-code-pi-demo--";
   const projectDir = join(root, slug);
-  mkdirSync(join(projectDir, "2026-01-01T00-00-00-000Z_sess-pi-1", "run1234", "run-0"), { recursive: true });
+  mkdirSync(join(projectDir, "2026-01-01T00-00-00-000Z_sess-pi-1", "run1234", "run-0"), {
+    recursive: true,
+  });
   mkdirSync(join(projectDir, "subagent-artifacts"), { recursive: true });
   const mainPath = join(projectDir, "2026-01-01T00-00-00-000Z_sess-pi-1.jsonl");
   const baseTs = "2026-01-01T00:00:00.000Z";
   const lines: unknown[] = [
-    { type: "session", version: 3, id: "sess-pi-1", timestamp: baseTs, cwd: "/Users/demo/code/pi-demo" },
-    { type: "model_change", id: "e0", parentId: null, timestamp: baseTs, provider: "prov", modelId: "pi-model" },
+    {
+      type: "session",
+      version: 3,
+      id: "sess-pi-1",
+      timestamp: baseTs,
+      cwd: "/Users/demo/code/pi-demo",
+    },
+    {
+      type: "model_change",
+      id: "e0",
+      parentId: null,
+      timestamp: baseTs,
+      provider: "prov",
+      modelId: "pi-model",
+    },
     { type: "session_info", id: "e1", parentId: "e0", timestamp: baseTs, name: "Pi Demo Session" },
     {
       type: "message",
@@ -653,8 +697,21 @@ export function createPiFixture(root: string): string {
     "2026-01-01T00-00-06-000Z_sess-pi-sub.jsonl",
   );
   const nestedLines = [
-    { type: "session", version: 3, id: "sess-pi-sub", timestamp: "2026-01-01T00:00:06.000Z", cwd: "/Users/demo/code/pi-demo" },
-    { type: "model_change", id: "s0", parentId: null, timestamp: "2026-01-01T00:00:06.000Z", provider: "prov", modelId: "pi-model" },
+    {
+      type: "session",
+      version: 3,
+      id: "sess-pi-sub",
+      timestamp: "2026-01-01T00:00:06.000Z",
+      cwd: "/Users/demo/code/pi-demo",
+    },
+    {
+      type: "model_change",
+      id: "s0",
+      parentId: null,
+      timestamp: "2026-01-01T00:00:06.000Z",
+      provider: "prov",
+      modelId: "pi-model",
+    },
     {
       type: "message",
       id: "s1",

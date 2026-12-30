@@ -13,7 +13,9 @@
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-* { box-sizing: border-box; }
+* {
+  box-sizing: border-box;
+}
 
 body {
   margin: 0;
@@ -24,13 +26,15 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-.wrap { width: min(880px, 100% - 40px); margin-inline: auto; }
+.wrap {
+  width: min(880px, 100% - 40px);
+  margin-inline: auto;
+}
 
 .hero {
   border-bottom: 1px solid var(--hair);
   background:
-    radial-gradient(1200px 300px at 50% -120px, var(--accent-wash), transparent),
-    var(--surface);
+    radial-gradient(1200px 300px at 50% -120px, var(--accent-wash), transparent), var(--surface);
   padding: 88px 0 64px;
 }
 
@@ -57,7 +61,12 @@ h1 {
   max-width: 60ch;
 }
 
-.cta { display: flex; flex-wrap: wrap; gap: 10px; margin: 28px 0 0; }
+.cta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 28px 0 0;
+}
 
 .btn {
   display: inline-block;
@@ -68,10 +77,15 @@ h1 {
   text-decoration: none;
   font-size: 14px;
   font-weight: 500;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
 }
 
-.btn:hover { border-color: var(--accent-hair); background: var(--accent-wash); }
+.btn:hover {
+  border-color: var(--accent-hair);
+  background: var(--accent-wash);
+}
 
 .btn.primary {
   background: var(--accent);
@@ -79,11 +93,18 @@ h1 {
   color: #fff;
 }
 
-.btn.primary:hover { filter: brightness(1.05); }
+.btn.primary:hover {
+  filter: brightness(1.05);
+}
 
-pre, code { font-family: var(--font-mono); }
+pre,
+code {
+  font-family: var(--font-mono);
+}
 
-.install { margin: 24px 0 0; }
+.install {
+  margin: 24px 0 0;
+}
 
 pre {
   background: var(--surface);
@@ -94,9 +115,16 @@ pre {
   font-size: 13px;
 }
 
-main section { padding: 56px 0; border-bottom: 1px solid var(--hair); }
+main section {
+  padding: 56px 0;
+  border-bottom: 1px solid var(--hair);
+}
 
-h2 { font-size: 1.5rem; letter-spacing: -0.02em; margin: 0 0 20px; }
+h2 {
+  font-size: 1.5rem;
+  letter-spacing: -0.02em;
+  margin: 0 0 20px;
+}
 
 .features {
   list-style: none;
@@ -114,9 +142,16 @@ h2 { font-size: 1.5rem; letter-spacing: -0.02em; margin: 0 0 20px; }
   padding: 18px;
 }
 
-.features h3 { margin: 0 0 6px; font-size: 15px; }
+.features h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
 
-.features p { margin: 0; color: var(--muted); font-size: 14px; }
+.features p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
 
 code {
   background: var(--accent-wash);
@@ -126,13 +161,31 @@ code {
   font-size: 0.9em;
 }
 
-pre code { background: none; color: inherit; padding: 0; }
+pre code {
+  background: none;
+  color: inherit;
+  padding: 0;
+}
 
-.note { color: var(--muted); font-size: 14px; }
+.note {
+  color: var(--muted);
+  font-size: 14px;
+}
 
-.warn { background: var(--surface); }
+.warn {
+  background: var(--surface);
+}
 
-a { color: var(--accent-ink); text-decoration-color: var(--accent-hair); }
-a:hover { text-decoration-color: var(--accent-ink); }
+a {
+  color: var(--accent-ink);
+  text-decoration-color: var(--accent-hair);
+}
+a:hover {
+  text-decoration-color: var(--accent-ink);
+}
 
-footer { padding: 40px 0 64px; color: var(--muted); font-size: 14px; }
+footer {
+  padding: 40px 0 64px;
+  color: var(--muted);
+  font-size: 14px;
+}

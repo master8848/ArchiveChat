@@ -15,7 +15,8 @@
 OCV.define({
   id: "bulk-select",
   name: "Bulk select · export & delete",
-  description: "Select multiple projects and sessions to export as a .zip (json/xml/html) or delete.",
+  description:
+    "Select multiple projects and sessions to export as a .zip (json/xml/html) or delete.",
 
   setup(api) {
     api.registerBulkAction({
@@ -43,7 +44,10 @@ OCV.define({
             for (const session of sessions) {
               if (seenSessions.has(session.id)) continue;
               seenSessions.add(session.id);
-              tasks.push({ sessionId: session.id, folder: `${base}/sessions/${sanitize(session.id)}` });
+              tasks.push({
+                sessionId: session.id,
+                folder: `${base}/sessions/${sanitize(session.id)}`,
+              });
             }
           }
 
@@ -64,7 +68,9 @@ OCV.define({
           for (const task of tasks) {
             let exportDoc = null;
             try {
-              const response = await fetch(`/api/sessions/${encodeURIComponent(task.sessionId)}/export?format=json`);
+              const response = await fetch(
+                `/api/sessions/${encodeURIComponent(task.sessionId)}/export?format=json`,
+              );
               if (response.ok) exportDoc = await response.json();
             } catch {
               exportDoc = null;
@@ -72,18 +78,29 @@ OCV.define({
             const detail = exportDoc ? null : await host.api.getSessionDetail(task.sessionId);
             const doc = exportDoc ?? detail;
             const title = doc?.session?.title || task.sessionId;
-            entries.push({ name: `${task.folder}/session.json`, data: JSON.stringify(doc, null, 2) });
-            entries.push({ name: `${task.folder}/session.xml`, data: toXmlDocument("export", doc) });
+            entries.push({
+              name: `${task.folder}/session.json`,
+              data: JSON.stringify(doc, null, 2),
+            });
+            entries.push({
+              name: `${task.folder}/session.xml`,
+              data: toXmlDocument("export", doc),
+            });
             let html = "";
             try {
-              const response = await fetch(`/api/sessions/${encodeURIComponent(task.sessionId)}/export?format=html`);
+              const response = await fetch(
+                `/api/sessions/${encodeURIComponent(task.sessionId)}/export?format=html`,
+              );
               if (response.ok) html = await response.text();
             } catch {
               html = "";
             }
             if (!html) {
               html = exportDoc
-                ? toHtmlDocument(title, { session: exportDoc.session, messages: exportDoc.messages })
+                ? toHtmlDocument(title, {
+                    session: exportDoc.session,
+                    messages: exportDoc.messages,
+                  })
                 : toHtmlDocument(title, detail);
             }
             entries.push({ name: `${task.folder}/session.html`, data: html });
@@ -100,11 +117,11 @@ OCV.define({
                 formats: ["json", "xml", "html"],
                 projectIds,
                 sessionIds,
-                files: entries.length + 1
+                files: entries.length + 1,
               },
               null,
-              2
-            )
+              2,
+            ),
           });
 
           const blob = host.createZip(entries);
@@ -113,7 +130,7 @@ OCV.define({
         } finally {
           host.clearStatus();
         }
-      }
+      },
     });
 
     api.registerBulkAction({
@@ -123,7 +140,8 @@ OCV.define({
       write: true,
       async handler({ projectIds, sessionIds, host }) {
         const parts = [];
-        if (projectIds.length) parts.push(`${projectIds.length} project(s) (and all their sessions)`);
+        if (projectIds.length)
+          parts.push(`${projectIds.length} project(s) (and all their sessions)`);
         if (sessionIds.length) parts.push(`${sessionIds.length} session(s)`);
         if (!parts.length) return;
 
@@ -146,9 +164,9 @@ OCV.define({
         host.clearSelection();
         host.refresh();
         host.notify(`Deleted ${total} item(s).`);
-      }
+      },
     });
-  }
+  },
 });
 
 function sanitize(value) {
@@ -250,7 +268,8 @@ function renderPartHtml(part) {
     return `${label}<div class="part"><pre>${htmlEscape(stringify(part.text).trim())}</pre></div>`;
   }
   if (type === "tool") {
-    const output = part.state && part.state.output !== undefined ? stringify(part.state.output) : "";
+    const output =
+      part.state && part.state.output !== undefined ? stringify(part.state.output) : "";
     return `<div class="part"><details><summary>Tool: ${htmlEscape(String(part.tool ?? "unknown"))}</summary>
 <pre>${htmlEscape(stringify(part.state && part.state.input) || "{}")}</pre>
 ${output ? `<pre>${htmlEscape(output)}</pre>` : ""}
@@ -272,7 +291,7 @@ function toHtmlDocument(title, detail) {
   const meta = [
     `ID: ${session.id ?? ""}`,
     session.directory ? `Directory: ${session.directory}` : "",
-    Number.isFinite(updated) && updated > 0 ? `Updated: ${new Date(updated).toISOString()}` : ""
+    Number.isFinite(updated) && updated > 0 ? `Updated: ${new Date(updated).toISOString()}` : "",
   ]
     .filter(Boolean)
     .map(htmlEscape)
@@ -285,7 +304,9 @@ function toHtmlDocument(title, detail) {
       }
       const role = String(message.role ?? "unknown");
       const parts = (message.parts ?? []).map(renderPartHtml).join("\n");
-      const model = message.modelID ? `<div class="meta">model: ${htmlEscape(message.modelID)}</div>` : "";
+      const model = message.modelID
+        ? `<div class="meta">model: ${htmlEscape(message.modelID)}</div>`
+        : "";
       return `<div class="role-${htmlEscape(role)}"><h2>${htmlEscape(role)}</h2>${model}${parts}</div>`;
     })
     .join("\n");

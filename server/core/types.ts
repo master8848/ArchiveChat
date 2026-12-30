@@ -121,7 +121,8 @@ export type UnknownPart = PartBase & {
   type: string;
 };
 
-export type Part = TextPart | ReasoningPart | ToolPart | FilePart | AttachmentPart | ControlPart | UnknownPart;
+export type Part =
+  TextPart | ReasoningPart | ToolPart | FilePart | AttachmentPart | ControlPart | UnknownPart;
 
 export type Message = {
   id: string;
@@ -282,7 +283,10 @@ export type SessionStore = {
   updatePart?(id: string, fields: JsonObject): Promise<number>;
   deletePart?(id: string): Promise<{ deleted: number; purged: PurgeEventsResult }>;
 
-  bulkDelete?(projectIds: string[], sessionIds: string[]): Promise<{
+  bulkDelete?(
+    projectIds: string[],
+    sessionIds: string[],
+  ): Promise<{
     deletedProjects: number;
     deletedSessions: number;
     purged: PurgeEventsResult;
@@ -292,7 +296,13 @@ export type SessionStore = {
   eventLogInfo?(): Promise<EventLogInfo>;
   purgeEvents?(): Promise<PurgeEventsResult>;
   vacuum?(mode: string, mb?: number): Promise<VacuumResult>;
-  checkpoint?(): Promise<{ ok: boolean; busy: number; logPages: number; checkpointedPages: number; walSize: number }>;
+  checkpoint?(): Promise<{
+    ok: boolean;
+    busy: number;
+    logPages: number;
+    checkpointedPages: number;
+    walSize: number;
+  }>;
 
   close?(): void;
 };

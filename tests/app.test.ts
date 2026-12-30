@@ -72,7 +72,9 @@ function fakeStore(overrides: Partial<SessionStore> = {}): SessionStore {
 describe("app injection and capability gating", () => {
   test("injects fake store and serves config/projects/detail/export", async () => {
     const handler = createHandler({ store: fakeStore(), write: false });
-    const config = (await (await handler(new Request("http://localhost/api/config"))).json()) as Record<string, any>;
+    const config = (await (
+      await handler(new Request("http://localhost/api/config"))
+    ).json()) as Record<string, any>;
     expect(config).toEqual({
       write: false,
       vendor: "fake",
@@ -92,7 +94,9 @@ describe("app injection and capability gating", () => {
       },
     });
 
-    const projects = (await (await handler(new Request("http://localhost/api/projects"))).json()) as Record<string, any>;
+    const projects = (await (
+      await handler(new Request("http://localhost/api/projects"))
+    ).json()) as Record<string, any>;
     expect(projects.projects[0].id).toBe("fake_proj");
     expect(projects.projects[0].name).toBe("Fake");
 
@@ -102,11 +106,15 @@ describe("app injection and capability gating", () => {
     expect(sessions.total).toBe(1);
     expect(sessions.sessions[0].title).toBe("Fake session");
 
-    const detail = (await (await handler(new Request("http://localhost/api/sessions/fake_ses"))).json()) as Record<string, any>;
+    const detail = (await (
+      await handler(new Request("http://localhost/api/sessions/fake_ses"))
+    ).json()) as Record<string, any>;
     expect(detail.session.id).toBe("fake_ses");
     expect(detail.messages).toEqual([]);
 
-    const exportResponse = await handler(new Request("http://localhost/api/sessions/fake_ses/export?format=json"));
+    const exportResponse = await handler(
+      new Request("http://localhost/api/sessions/fake_ses/export?format=json"),
+    );
     const doc = (await exportResponse.json()) as Record<string, any>;
     expect(doc.schemaVersion).toBe(1);
     expect(doc.vendor).toBe("fake");
@@ -150,9 +158,13 @@ describe("app injection and capability gating", () => {
     const handler = createHandler({ store: writable, write: true });
     const vacuum = await handler(new Request("http://localhost/api/vacuum", { method: "POST" }));
     expect(vacuum.status).toBe(403);
-    const checkpoint = await handler(new Request("http://localhost/api/checkpoint", { method: "POST" }));
+    const checkpoint = await handler(
+      new Request("http://localhost/api/checkpoint", { method: "POST" }),
+    );
     expect(checkpoint.status).toBe(403);
-    const purge = await handler(new Request("http://localhost/api/purge-events", { method: "POST" }));
+    const purge = await handler(
+      new Request("http://localhost/api/purge-events", { method: "POST" }),
+    );
     expect(purge.status).toBe(403);
     const bulk = await handler(
       new Request("http://localhost/api/bulk-delete", {
@@ -201,7 +213,9 @@ describe("app injection and capability gating", () => {
     const projects = await store.listProjects();
     expect(projects[0].id).toBe("p1");
     const handler = createHandler({ store, write: false });
-    const config = (await (await handler(new Request("http://localhost/api/config"))).json()) as Record<string, any>;
+    const config = (await (
+      await handler(new Request("http://localhost/api/config"))
+    ).json()) as Record<string, any>;
     expect(config.vendor).toBe("custom-vendor");
     expect(config.label).toBe("Custom Vendor");
   });

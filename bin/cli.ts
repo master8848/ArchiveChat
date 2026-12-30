@@ -64,8 +64,7 @@ const rawVendor =
   process.env.OCV_VENDOR;
 const vendor = normalizeVendorName(rawVendor);
 const write = Boolean(values.write) || process.env.OCV_WRITE === "1";
-const adaptersDir =
-  (values["adapters-dir"] as string | undefined) ?? process.env.OCV_ADAPTERS_DIR;
+const adaptersDir = (values["adapters-dir"] as string | undefined) ?? process.env.OCV_ADAPTERS_DIR;
 
 function defaultSource() {
   if (vendor === "pi" || vendor === "pi-agent") {
@@ -93,7 +92,9 @@ if (!source) {
 if (source.kind === "sqlite" && !existsSync(source.path) && !vendor) {
   console.error(`\n  ✗ OpenCode database not found at: ${source.path}\n`);
   console.error("  Make sure OpenCode is installed and has been run at least once,");
-  console.error("  or specify a vendor/source: --vendor pi | antigravity | opencode-v1 | opencode-v2");
+  console.error(
+    "  or specify a vendor/source: --vendor pi | antigravity | opencode-v1 | opencode-v2",
+  );
   console.error("  or a custom path: bunx opencode-viewer --db /path/to/opencode.db\n");
   process.exit(1);
 }

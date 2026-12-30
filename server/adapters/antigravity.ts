@@ -200,7 +200,8 @@ export class AntigravityStore implements SessionStore {
   }
 
   private projectFromId(projectId: string): Project {
-    const worktree = projectId.startsWith("antigravity-") && projectId === "antigravity-default" ? "" : projectId;
+    const worktree =
+      projectId.startsWith("antigravity-") && projectId === "antigravity-default" ? "" : projectId;
     const name = worktree ? basename(worktree) || worktree : projectId;
     return {
       id: projectId,
@@ -330,11 +331,13 @@ export class AntigravityStore implements SessionStore {
         (row) => projectIdFor(row) === projectId,
       );
     } else {
-      rows = this.allSummariesStmt.all().filter(
-        (row) =>
-          projectIdFor(row) === projectId &&
-          (!row.parent_conversation_id || !row.parent_conversation_id.trim()),
-      );
+      rows = this.allSummariesStmt
+        .all()
+        .filter(
+          (row) =>
+            projectIdFor(row) === projectId &&
+            (!row.parent_conversation_id || !row.parent_conversation_id.trim()),
+        );
     }
     rows.sort((a, b) => {
       const ta = parseTimestamp(a.last_modified_time) ?? 0;
@@ -434,7 +437,12 @@ export class AntigravityStore implements SessionStore {
 
   private decodeSteps(
     conversationId: string,
-    rows: Array<{ idx: number; step_type: number; status: number; step_payload: Uint8Array | null }>,
+    rows: Array<{
+      idx: number;
+      step_type: number;
+      status: number;
+      step_payload: Uint8Array | null;
+    }>,
   ): Message[] {
     const messages: Message[] = [];
     const toolParts = new Map<string, ToolPart>();
@@ -575,7 +583,8 @@ export class AntigravityStore implements SessionStore {
           const existing = call.callId ? toolParts.get(call.callId) : undefined;
           const status = decoded.statusLabel;
           if (existing) {
-            const state = existing.state && typeof existing.state === "object" ? existing.state : {};
+            const state =
+              existing.state && typeof existing.state === "object" ? existing.state : {};
             existing.output = decoded.output;
             existing.status = status;
             existing.content = decoded.output;
@@ -656,7 +665,8 @@ export const antigravityAdapter: AdapterDefinition = {
   aliases: ["agy", "antigravity-cli"],
   detect(source) {
     if (source.kind !== "directory" && source.kind !== "custom") {
-      if (!(source.kind === "sqlite" && source.path.endsWith("conversation_summaries.db"))) return false;
+      if (!(source.kind === "sqlite" && source.path.endsWith("conversation_summaries.db")))
+        return false;
     }
     return Boolean(looksLikeAntigravityDirectory(source.path));
   },

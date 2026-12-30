@@ -161,7 +161,8 @@ export function extractPartImageDataUri(partData: JsonObject): string | null {
 
     if (attachment && typeof attachment === "object" && !Array.isArray(attachment)) {
       const attachmentObject = attachment as JsonObject;
-      const attachmentUrl = attachmentObject.url ?? attachmentObject.data ?? attachmentObject.content;
+      const attachmentUrl =
+        attachmentObject.url ?? attachmentObject.data ?? attachmentObject.content;
       if (typeof attachmentUrl === "string" && attachmentUrl.startsWith("data:image")) {
         return attachmentUrl;
       }
@@ -314,7 +315,8 @@ export function parseTimestamp(value: unknown): number | null {
     if (Number.isFinite(asNumber) && asNumber > 0) {
       return asNumber < 1e11 ? Math.round(asNumber * 1000) : asNumber;
     }
-    const normalized = value.includes(" ") && !value.includes("T") ? value.replace(" ", "T") : value;
+    const normalized =
+      value.includes(" ") && !value.includes("T") ? value.replace(" ", "T") : value;
     const parsed = Date.parse(normalized);
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
     const parsed2 = Date.parse(value);

@@ -3,12 +3,7 @@ import { randomInt } from "node:crypto";
 import type { CanonicalExporter } from "./core/export";
 import { createExporter } from "./core/export";
 import { StoreError } from "./core/registry";
-import {
-  messageToApi,
-  projectToApi,
-  sessionToApi,
-  withSubagentRefs,
-} from "./core/serialize";
+import { messageToApi, projectToApi, sessionToApi, withSubagentRefs } from "./core/serialize";
 import type { SessionStore } from "./core/types";
 import {
   badRequest,
@@ -199,13 +194,16 @@ export function createHandler(options: AppOptions): (req: Request) => Promise<Re
       if (!target) return notFound();
       let changed = 0;
       if (target.kind === "project") {
-        if (!capabilities.write || !store.updateProject) return forbidden("Update is not supported.");
+        if (!capabilities.write || !store.updateProject)
+          return forbidden("Update is not supported.");
         changed = await store.updateProject(target.id, body);
       } else if (target.kind === "session") {
-        if (!capabilities.write || !store.updateSession) return forbidden("Update is not supported.");
+        if (!capabilities.write || !store.updateSession)
+          return forbidden("Update is not supported.");
         changed = await store.updateSession(target.id, body);
       } else if (target.kind === "message") {
-        if (!capabilities.write || !store.updateMessage) return forbidden("Update is not supported.");
+        if (!capabilities.write || !store.updateMessage)
+          return forbidden("Update is not supported.");
         changed = await store.updateMessage(target.id, body);
       } else {
         if (!capabilities.write || !store.updatePart) return forbidden("Update is not supported.");
@@ -283,7 +281,8 @@ export function createHandler(options: AppOptions): (req: Request) => Promise<Re
       }
 
       if (pathname === "/api/db") {
-        if (!store.getDbInfo) return forbidden("Database maintenance is not supported by this vendor.");
+        if (!store.getDbInfo)
+          return forbidden("Database maintenance is not supported by this vendor.");
         return json(await store.getDbInfo());
       }
 
@@ -409,6 +408,8 @@ export function startServer(options: AppOptions & { port?: number }) {
       `Write mode ENABLED for ${options.store.label}: create/update/delete operations are available.`,
     );
   }
-  console.log(`OpenCode Viewer (${options.store.label}) running at http://localhost:${server.port}`);
+  console.log(
+    `OpenCode Viewer (${options.store.label}) running at http://localhost:${server.port}`,
+  );
   return { server, port: server.port, url: `http://localhost:${server.port}`, handler };
 }

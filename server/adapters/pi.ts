@@ -1,4 +1,12 @@
-import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  readSync,
+  readdirSync,
+  statSync,
+} from "node:fs";
 import { join, relative, basename } from "node:path";
 
 import { StoreError } from "../core/registry";
@@ -19,12 +27,7 @@ import type {
   SourceDescriptor,
   ToolPart,
 } from "../core/types";
-import {
-  dataUriToImage,
-  parseTimestamp,
-  pathBasename,
-  sanitizePartData,
-} from "../core/util";
+import { dataUriToImage, parseTimestamp, pathBasename, sanitizePartData } from "../core/util";
 
 type PiBlock = JsonObject & { type?: string };
 type PiMessage = JsonObject & {
@@ -309,7 +312,12 @@ function normalizeEvents(events: PiEvent[], sessionId: string): Message[] {
         parts.push({
           id: partId,
           type: "reasoning",
-          text: typeof block.thinking === "string" ? block.thinking : typeof block.text === "string" ? block.text : "",
+          text:
+            typeof block.thinking === "string"
+              ? block.thinking
+              : typeof block.text === "string"
+                ? block.text
+                : "",
           raw: block,
         });
         return;
@@ -355,7 +363,12 @@ function normalizeEvents(events: PiEvent[], sessionId: string): Message[] {
       } as Part);
     });
 
-    if (!parts.length && role === "system" && message.sections && typeof message.sections === "object") {
+    if (
+      !parts.length &&
+      role === "system" &&
+      message.sections &&
+      typeof message.sections === "object"
+    ) {
       const sections = message.sections as JsonObject;
       const text = Object.values(sections)
         .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
@@ -464,11 +477,17 @@ function mainPath(events: PiEvent[]): { path: PiEvent[]; mainIds: Set<string>; l
   return { path, mainIds, leaves };
 }
 
-function buildBranches(events: PiEvent[], sessionId: string, mainIds: Set<string>, mainLeafId: string | null): SessionBranch[] {
+function buildBranches(
+  events: PiEvent[],
+  sessionId: string,
+  mainIds: Set<string>,
+  mainLeafId: string | null,
+): SessionBranch[] {
   const { leaves } = mainPath(events);
   const byId = new Map<string, PiEvent>();
   for (const event of events) {
-    if (typeof event.id === "string" && event.id && event.type !== "session") byId.set(event.id, event);
+    if (typeof event.id === "string" && event.id && event.type !== "session")
+      byId.set(event.id, event);
   }
   const branches: SessionBranch[] = [];
   for (const leaf of leaves) {
@@ -480,7 +499,8 @@ function buildBranches(events: PiEvent[], sessionId: string, mainIds: Set<string
       if (mainIds.has(current.id)) break;
       seen.add(current.id);
       path.push(current);
-      const parentId: string | null = typeof current.parentId === "string" ? current.parentId : null;
+      const parentId: string | null =
+        typeof current.parentId === "string" ? current.parentId : null;
       current = parentId ? byId.get(parentId) : undefined;
     }
     if (!path.length) continue;
@@ -522,7 +542,11 @@ function extractHeadInfo(text: string) {
       if (ts) result.timestamp = ts;
     } else if (parsed.type === "session_info") {
       if (typeof parsed.name === "string" && parsed.name.trim()) result.title = parsed.name.trim();
-    } else if (parsed.type === "message" && parsed.message?.role === "user" && !result.firstUserText) {
+    } else if (
+      parsed.type === "message" &&
+      parsed.message?.role === "user" &&
+      !result.firstUserText
+    ) {
       const textValue = textFromBlocks(blocksFrom(parsed.message.content));
       if (textValue.trim()) result.firstUserText = textValue.trim();
     }
@@ -657,7 +681,10 @@ export class PiSessionStore implements SessionStore, SessionIndex<PiEntry> {
           title = `Subagent ${runId ?? sessionId.slice(0, 8)}`;
         }
       }
-      if (!title) title = info.firstUserText ? firstLine(info.firstUserText, 90) : fileName.replace(/\.jsonl$/, "");
+      if (!title)
+        title = info.firstUserText
+          ? firstLine(info.firstUserText, 90)
+          : fileName.replace(/\.jsonl$/, "");
       const vendorMeta: JsonObject = {};
       if (meta) Object.assign(vendorMeta, meta);
       if (runId) vendorMeta.runId = runId;
@@ -720,10 +747,16 @@ export class PiSessionStore implements SessionStore, SessionIndex<PiEntry> {
           raw: { id: entry.projectId, worktree, name: pathBasename(worktree) },
         });
       } else {
-        if (entry.createdAt !== null && (existing.createdAt === null || entry.createdAt < existing.createdAt)) {
+        if (
+          entry.createdAt !== null &&
+          (existing.createdAt === null || entry.createdAt < existing.createdAt)
+        ) {
           existing.createdAt = entry.createdAt;
         }
-        if (entry.updatedAt !== null && (existing.updatedAt === null || entry.updatedAt > existing.updatedAt)) {
+        if (
+          entry.updatedAt !== null &&
+          (existing.updatedAt === null || entry.updatedAt > existing.updatedAt)
+        ) {
           existing.updatedAt = entry.updatedAt;
         }
       }
@@ -752,7 +785,8 @@ export class PiSessionStore implements SessionStore, SessionIndex<PiEntry> {
     const events = this.eventsFor(entry);
     const { path, mainIds } = mainPath(events);
     const messages = normalizeEvents(path, entry.id);
-    const mainLeafId = typeof path[path.length - 1]?.id === "string" ? String(path[path.length - 1].id) : null;
+    const mainLeafId =
+      typeof path[path.length - 1]?.id === "string" ? String(path[path.length - 1].id) : null;
     const branches = buildBranches(events, entry.id, mainIds, mainLeafId);
     const parsed = { mtimeMs: entry.mtimeMs, messages, branches };
     this.parsedCache.set(entry.id, parsed);
@@ -798,7 +832,9 @@ export class PiSessionStore implements SessionStore, SessionIndex<PiEntry> {
         sessions: sessions.slice(query.offset, query.offset + query.limit),
       };
     }
-    const matched = sessions.filter((session) => this.sessionMatches(session, qRaw, query.scope ?? "all"));
+    const matched = sessions.filter((session) =>
+      this.sessionMatches(session, qRaw, query.scope ?? "all"),
+    );
     return {
       total: matched.length,
       sessions: matched.slice(query.offset, query.offset + query.limit),
@@ -836,8 +872,10 @@ export class PiSessionStore implements SessionStore, SessionIndex<PiEntry> {
         if (text) userParts.push(text);
       } else if (message.role === "assistant") {
         for (const block of blocks) {
-          if (block.type === "text" && typeof block.text === "string") assistantParts.push(block.text);
-          else if (block.type === "thinking" && typeof block.thinking === "string") assistantParts.push(block.thinking);
+          if (block.type === "text" && typeof block.text === "string")
+            assistantParts.push(block.text);
+          else if (block.type === "thinking" && typeof block.thinking === "string")
+            assistantParts.push(block.thinking);
         }
       }
     }
@@ -968,7 +1006,8 @@ export const piAdapter: AdapterDefinition = {
   description: "Pi JSONL append-only session tree directory",
   aliases: ["pi-agent", "pi-coding-agent"],
   detect(source) {
-    if (source.kind !== "jsonl-dir" && source.kind !== "directory" && source.kind !== "custom") return false;
+    if (source.kind !== "jsonl-dir" && source.kind !== "directory" && source.kind !== "custom")
+      return false;
     return looksLikePiDirectory(source.path);
   },
   open(context) {

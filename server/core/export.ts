@@ -8,12 +8,7 @@ import type {
   SessionStore,
   SubagentExport,
 } from "./types";
-import {
-  dataUriToImage,
-  extractPartImageDataUri,
-  slugify,
-  stringifyValue,
-} from "./util";
+import { dataUriToImage, extractPartImageDataUri, slugify, stringifyValue } from "./util";
 
 function imageToDataUri(data: Uint8Array, mime: string): string {
   return `data:${mime};base64,${Buffer.from(data).toString("base64")}`;
@@ -237,9 +232,16 @@ export class CanonicalExporter {
       const status = record.status ?? (record.state as Record<string, unknown> | undefined)?.status;
       if (status) lines.push(`*status: ${String(status)}*`);
       lines.push("```json");
-      lines.push(stringifyValue(record.input ?? (record.state as Record<string, unknown> | undefined)?.input) || "{}");
+      lines.push(
+        stringifyValue(
+          record.input ?? (record.state as Record<string, unknown> | undefined)?.input,
+        ) || "{}",
+      );
       lines.push("```");
-      const output = record.output ?? (record.state as Record<string, unknown> | undefined)?.output ?? record.content;
+      const output =
+        record.output ??
+        (record.state as Record<string, unknown> | undefined)?.output ??
+        record.content;
       if (output !== undefined && output !== null) {
         lines.push("");
         lines.push("Output:");
@@ -287,7 +289,11 @@ export class CanonicalExporter {
     }
   }
 
-  private renderSubagentsMarkdown(subagents: SubagentExport[], lines: string[], level: number): void {
+  private renderSubagentsMarkdown(
+    subagents: SubagentExport[],
+    lines: string[],
+    level: number,
+  ): void {
     const hashes = "#".repeat(Math.min(6, level));
     for (const subagent of subagents) {
       lines.push(`${hashes} Subagent: ${subagent.session.title ?? subagent.session.id}`);
@@ -329,15 +335,21 @@ export class CanonicalExporter {
       }
       if (type === "tool") {
         const name = String(record.name ?? record.tool ?? "unknown");
-        const state = (record.state && typeof record.state === "object" ? record.state : {}) as Record<string, unknown>;
+        const state = (
+          record.state && typeof record.state === "object" ? record.state : {}
+        ) as Record<string, unknown>;
         const input = record.input ?? state.input;
         const output = record.output ?? state.output ?? record.content;
         return `<div class="part"><details><summary>Tool: ${escape(name)}</summary><pre>${escape(stringifyValue(input) || "{}")}</pre>${
-          output !== undefined && output !== null ? `<pre>${escape(stringifyValue(output))}</pre>` : ""
+          output !== undefined && output !== null
+            ? `<pre>${escape(stringifyValue(output))}</pre>`
+            : ""
         }</details></div>`;
       }
       if (type === "patch") {
-        const files = Array.isArray(record.files) ? record.files.map((f) => escape(f)).join(", ") : "";
+        const files = Array.isArray(record.files)
+          ? record.files.map((f) => escape(f)).join(", ")
+          : "";
         return `<div class="part"><h4>Patch <code>${escape(String(record.hash ?? "").slice(0, 7))}</code></h4>${files ? `<div>${files}</div>` : ""}</div>`;
       }
       if (type === "file" || type === "attachment") {
@@ -357,7 +369,9 @@ export class CanonicalExporter {
     const renderMessage = (message: Message): string => {
       const role = String(message.role ?? "unknown");
       const parts = message.parts.map(renderPart).join("\n");
-      const model = message.modelId ? `<div class="meta">model: ${escape(message.modelId)}</div>` : "";
+      const model = message.modelId
+        ? `<div class="meta">model: ${escape(message.modelId)}</div>`
+        : "";
       return `<article class="message role-${escape(role)}"><h2>${escape(role)}</h2>${model}${parts}</article>`;
     };
 

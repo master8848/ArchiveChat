@@ -136,7 +136,9 @@ describe("OpenCode v1 adapter", () => {
     expect(JSON.parse(json).schemaVersion).toBe(1);
 
     const handler = createHandler({ store, write: false });
-    const response = await handler(new Request("http://localhost/api/sessions/ses_1/export?format=json"));
+    const response = await handler(
+      new Request("http://localhost/api/sessions/ses_1/export?format=json"),
+    );
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain("application/json");
     const body = (await response.json()) as Record<string, any>;
@@ -158,7 +160,9 @@ describe("OpenCode v1 adapter", () => {
 
     const writable = setup(true);
     const handler = createHandler({ store: writable.store, write: true });
-    const config = (await (await handler(new Request("http://localhost/api/config"))).json()) as Record<string, any>;
+    const config = (await (
+      await handler(new Request("http://localhost/api/config"))
+    ).json()) as Record<string, any>;
     expect(config.write).toBe(true);
     expect(config.capabilities.delete).toBe(true);
 
@@ -219,9 +223,13 @@ describe("OpenCode v1 adapter", () => {
     expect(deletedBody.deleted).toBeGreaterThan(0);
     expect(deletedBody.purged.events).toBe(1);
 
-    const checkpoint = await handler(new Request("http://localhost/api/checkpoint", { method: "POST" }));
+    const checkpoint = await handler(
+      new Request("http://localhost/api/checkpoint", { method: "POST" }),
+    );
     expect(checkpoint.status).toBe(200);
-    const purged = await handler(new Request("http://localhost/api/purge-events", { method: "POST" }));
+    const purged = await handler(
+      new Request("http://localhost/api/purge-events", { method: "POST" }),
+    );
     const purgedBody = (await purged.json()) as Record<string, any>;
     expect(purgedBody.ok).toBe(true);
     expect(purgedBody.events).toBe(0);

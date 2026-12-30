@@ -11,10 +11,11 @@ import { startServer } from "./app";
 
 const write = process.env.OCV_WRITE === "1";
 const vendor = normalizeVendorName(process.env.OCV_VENDOR);
-const source =
-  parseSourceString(process.env.OCV_SOURCE, vendor) ??
-  parseSourceString(undefined, vendor) ??
-  { kind: "sqlite" as const, path: process.env.OCV_DB_PATH || defaultOpenCodeDb() };
+const source = parseSourceString(process.env.OCV_SOURCE, vendor) ??
+  parseSourceString(undefined, vendor) ?? {
+    kind: "sqlite" as const,
+    path: process.env.OCV_DB_PATH || defaultOpenCodeDb(),
+  };
 
 if (source.kind === "sqlite" && !existsSync(source.path) && !vendor) {
   console.error(`OpenCode database not found at: ${source.path}`);

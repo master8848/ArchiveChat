@@ -53,7 +53,7 @@ OCV.define({
           lines.push("");
         }
         return lines.join("\n");
-      }
+      },
     });
 
     // 3. Custom session action: copy the session id.
@@ -64,12 +64,12 @@ OCV.define({
         if (ctx.session?.id && navigator.clipboard) {
           navigator.clipboard.writeText(String(ctx.session.id));
         }
-      }
+      },
     });
   },
 
   teardown() {
     // registrations returned by api.register* are removed automatically;
     // release any listeners/timers here if needed.
-  }
+  },
 });

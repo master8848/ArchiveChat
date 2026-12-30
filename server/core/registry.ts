@@ -30,10 +30,7 @@ export class AdapterRegistry {
   }
 
   vendors(): string[] {
-    return [
-      ...Array.from(this.adapters.keys()),
-      ...Array.from(this.aliases.keys()),
-    ];
+    return [...Array.from(this.adapters.keys()), ...Array.from(this.aliases.keys())];
   }
 
   find(vendor: string): AdapterDefinition | undefined {
@@ -116,7 +113,11 @@ export async function loadExternalAdapters(
       const moduleUrl = pathToFileURL(join(absolute, entry)).href;
       const imported = (await import(moduleUrl)) as Record<string, unknown>;
       const exported = imported.default ?? imported.adapter ?? imported.definition;
-      if (exported && typeof exported === "object" && typeof (exported as AdapterDefinition).vendor === "string") {
+      if (
+        exported &&
+        typeof exported === "object" &&
+        typeof (exported as AdapterDefinition).vendor === "string"
+      ) {
         const definition = exported as AdapterDefinition;
         if (typeof definition.open === "function") {
           registry.register(definition);

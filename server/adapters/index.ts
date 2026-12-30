@@ -39,10 +39,7 @@ const opencodeAutoAdapter: AdapterDefinition = {
   open(context) {
     const variant = detectOpencodeVariant(context.source.path);
     if (!variant) {
-      throw new StoreError(
-        `No OpenCode v1 or v2 schema found in ${context.source.path}`,
-        400,
-      );
+      throw new StoreError(`No OpenCode v1 or v2 schema found in ${context.source.path}`, 400);
     }
     if (variant === "v2") {
       return opencodeV2Adapter.open(context);

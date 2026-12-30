@@ -73,14 +73,14 @@ bunx @homescriptone/opencode-viewer-extender --no-open
 
 You can also configure via environment variables instead of CLI flags:
 
-| Variable | Purpose | Default |
-|---|---|---|
-| `OCV_PORT` | Server port | `3456` (CLI), random (direct `server/launch.ts`) |
-| `OCV_VENDOR` | Adapter/vendor (`opencode`, `opencode-v1`, `opencode-v2`, `pi`, `antigravity`, custom) | auto-detect |
-| `OCV_SOURCE` | Source path or `kind:path` | vendor default |
-| `OCV_DB_PATH` | Path to OpenCode SQLite DB | `~/.local/share/opencode/opencode.db` |
-| `OCV_ADAPTERS_DIR` | Directory of external adapter modules | — |
-| `OCV_WRITE` | Enable edit mode (`1`/`true`) | `0` |
+| Variable           | Purpose                                                                                | Default                                          |
+| ------------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `OCV_PORT`         | Server port                                                                            | `3456` (CLI), random (direct `server/launch.ts`) |
+| `OCV_VENDOR`       | Adapter/vendor (`opencode`, `opencode-v1`, `opencode-v2`, `pi`, `antigravity`, custom) | auto-detect                                      |
+| `OCV_SOURCE`       | Source path or `kind:path`                                                             | vendor default                                   |
+| `OCV_DB_PATH`      | Path to OpenCode SQLite DB                                                             | `~/.local/share/opencode/opencode.db`            |
+| `OCV_ADAPTERS_DIR` | Directory of external adapter modules                                                  | —                                                |
+| `OCV_WRITE`        | Enable edit mode (`1`/`true`)                                                          | `0`                                              |
 
 ## Edit Mode
 
@@ -108,6 +108,7 @@ These operations are also available via HTTP: `GET /api/db` reports DB size and 
 ### Single Session
 
 In the message header, open the **Export ▾** menu to download a session as:
+
 - **Markdown** (`.md`) — Human-readable export
 - **JSON** (`.json`) — Canonical versioned export document
 - **HTML** (`.html`) — Standalone rendered export
@@ -125,7 +126,11 @@ The canonical JSON document is the source of truth for all vendors and renderers
   "project": { "id": "...", "name": "...", "worktree": "..." },
   "session": { "id": "...", "title": "...", "parentId": null },
   "messages": [
-    { "id": "...", "role": "assistant", "parts": [{ "type": "tool", "name": "shell", "input": {}, "output": "..." }] }
+    {
+      "id": "...",
+      "role": "assistant",
+      "parts": [{ "type": "tool", "name": "shell", "input": {}, "output": "..." }]
+    }
   ],
   "subagents": [{ "session": {}, "messages": [], "subagents": [] }],
   "attachments": [{ "partId": "...", "mime": "image/png", "dataUri": "data:image/png;base64,..." }],
@@ -175,14 +180,14 @@ OCV.define({
       label: "Plain text (.txt)",
       extension: "txt",
       mime: "text/plain",
-      build: ({ session, messages }) => "..."
+      build: ({ session, messages }) => "...",
     });
 
     // Add a button in the session header
     api.registerSessionAction({
       id: "copy",
       label: "Copy ID",
-      handler: ({ session }) => {}
+      handler: ({ session }) => {},
     });
 
     // Add a bulk action shown when items are selected
@@ -191,9 +196,11 @@ OCV.define({
       label: "Delete selected",
       danger: true,
       write: true, // only shown/enabled in Edit mode
-      handler: async ({ projectIds, sessionIds, host }) => { /* ... */ }
+      handler: async ({ projectIds, sessionIds, host }) => {
+        /* ... */
+      },
     });
-  }
+  },
 });
 ```
 
@@ -204,17 +211,17 @@ Every `register*` call returns an `unregister()` function. Registrations are aut
 `api.host` (also `OCV.host`) exposes data and actions for plugins:
 
 ```js
-host.getProjects()                       // [{ id, name, worktree }]
-host.getSessions()                       // current session list
-host.getSelection()                      // { projectIds, sessionIds }
-host.clearSelection()
-host.api.getProjectSessions(projectId)   // all sessions for a project
-host.api.getSessionDetail(sessionId)     // { session, messages }
-host.api.deleteProject(id)
-host.api.deleteSession(id)
-host.download(name, content, mime)       // download Blob/string
-host.createZip([{ name, data }])         // -> Blob (no external deps)
-host.refresh()                           // reload projects/sessions
+host.getProjects(); // [{ id, name, worktree }]
+host.getSessions(); // current session list
+host.getSelection(); // { projectIds, sessionIds }
+host.clearSelection();
+host.api.getProjectSessions(projectId); // all sessions for a project
+host.api.getSessionDetail(sessionId); // { session, messages }
+host.api.deleteProject(id);
+host.api.deleteSession(id);
+host.download(name, content, mime); // download Blob/string
+host.createZip([{ name, data }]); // -> Blob (no external deps)
+host.refresh(); // reload projects/sessions
 ```
 
 ## How It Works

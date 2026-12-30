@@ -264,8 +264,7 @@ export class OpenCodeV1Store implements SessionStore {
   }
 
   private buildProjectSearchStatements(scope: Scope): ScopedStatements {
-    const roleClause =
-      scope === "all" ? "" : `AND json_extract(m.data, '$.role') = '${scope}'`;
+    const roleClause = scope === "all" ? "" : `AND json_extract(m.data, '$.role') = '${scope}'`;
     const commonWhere = `
       WHERE s.project_id = ?
         AND s.parent_id IS NULL
@@ -301,8 +300,7 @@ export class OpenCodeV1Store implements SessionStore {
   }
 
   private buildGlobalSearchStatements(scope: Scope): ScopedStatements {
-    const roleClause =
-      scope === "all" ? "" : `AND json_extract(m.data, '$.role') = '${scope}'`;
+    const roleClause = scope === "all" ? "" : `AND json_extract(m.data, '$.role') = '${scope}'`;
     const commonWhere = `
       WHERE s.parent_id IS NULL
         AND (
@@ -527,14 +525,16 @@ export class OpenCodeV1Store implements SessionStore {
       } as Part;
     }
     if (partType === "tool") {
-      const state = sanitized.state && typeof sanitized.state === "object" && !Array.isArray(sanitized.state)
-        ? (sanitized.state as JsonObject)
-        : undefined;
+      const state =
+        sanitized.state && typeof sanitized.state === "object" && !Array.isArray(sanitized.state)
+          ? (sanitized.state as JsonObject)
+          : undefined;
       const output = state?.output;
       return {
         ...base,
         type: "tool",
-        callId: typeof raw.callID === "string" ? raw.callID : typeof raw.id === "string" ? raw.id : null,
+        callId:
+          typeof raw.callID === "string" ? raw.callID : typeof raw.id === "string" ? raw.id : null,
         name: typeof raw.tool === "string" ? raw.tool : "unknown",
         input: state?.input,
         output,
@@ -616,7 +616,17 @@ export class OpenCodeV1Store implements SessionStore {
     const version = typeof fields.version === "string" ? fields.version : "0.0.0";
     const now = Date.now();
     try {
-      this.insertSessionStmt.run(id, projectId, parentId, slug, directory, title, version, now, now);
+      this.insertSessionStmt.run(
+        id,
+        projectId,
+        parentId,
+        slug,
+        directory,
+        title,
+        version,
+        now,
+        now,
+      );
     } catch (error) {
       throw new StoreError(`Failed to create session: ${String(error)}`, 400);
     }
@@ -684,7 +694,10 @@ export class OpenCodeV1Store implements SessionStore {
     return this.updateRow("part", id, fields);
   }
 
-  private deleteAndPurge(kind: "project" | "session", id: string): { deleted: number; purged: PurgeEventsResult } {
+  private deleteAndPurge(
+    kind: "project" | "session",
+    id: string,
+  ): { deleted: number; purged: PurgeEventsResult } {
     const statement = kind === "project" ? this.deleteProjectStmt : this.deleteSessionStmt;
     const result = statement.run(id);
     return {

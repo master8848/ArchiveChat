@@ -16,12 +16,7 @@ import type {
   SessionStore,
   SourceDescriptor,
 } from "../core/types";
-import {
-  extractToolOutput,
-  parseJSON,
-  parseJsonValue,
-  sanitizePartData,
-} from "../core/util";
+import { extractToolOutput, parseJSON, parseJsonValue, sanitizePartData } from "../core/util";
 import { hasTables } from "./opencode-v1";
 
 type ProjectRow = {
@@ -144,11 +139,7 @@ function partFromRow(row: PartRow): Part | null {
           ? raw.status
           : null;
     const name =
-      typeof raw.name === "string"
-        ? raw.name
-        : typeof raw.tool === "string"
-          ? raw.tool
-          : "unknown";
+      typeof raw.name === "string" ? raw.name : typeof raw.tool === "string" ? raw.tool : "unknown";
     return {
       ...base,
       type: "tool",
@@ -167,7 +158,12 @@ function partFromRow(row: PartRow): Part | null {
       ...base,
       type,
       filename: typeof raw.filename === "string" ? raw.filename : null,
-      mime: typeof raw.mime === "string" ? raw.mime : typeof raw.mimeType === "string" ? raw.mimeType : null,
+      mime:
+        typeof raw.mime === "string"
+          ? raw.mime
+          : typeof raw.mimeType === "string"
+            ? raw.mimeType
+            : null,
       url: typeof sanitized.url === "string" ? sanitized.url : null,
       hasImage: sanitized.hasImage === true,
     } as Part;

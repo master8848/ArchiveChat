@@ -45,7 +45,11 @@ describe("Antigravity adapter and protobuf codec", () => {
     expect(projects.length).toBe(1);
     expect(projects[0].worktree).toBe("/Users/demo/antigravity-project");
 
-    const sessions = await store.listProjectSessions(projects[0].id, { page: 1, limit: 50, offset: 0 });
+    const sessions = await store.listProjectSessions(projects[0].id, {
+      page: 1,
+      limit: 50,
+      offset: 0,
+    });
     expect(sessions.total).toBe(1);
     expect(sessions.sessions[0].id).toBe("agy-main");
     expect(sessions.sessions[0].title).toBe("Agy Main Session");
@@ -74,7 +78,13 @@ describe("Antigravity adapter and protobuf codec", () => {
     expect(broken.kind).toBe("control");
     expect((broken.parts[0] as any).text).toContain("undecodable");
 
-    const search = await store.searchSessions({ page: 1, limit: 20, offset: 0, q: "ftsneedle", scope: "user" });
+    const search = await store.searchSessions({
+      page: 1,
+      limit: 20,
+      offset: 0,
+      q: "ftsneedle",
+      scope: "user",
+    });
     expect(search.total).toBe(1);
     expect(search.sessions[0].id).toBe("agy-main");
     const assistantSearch = await store.searchSessions({
@@ -93,14 +103,22 @@ describe("Antigravity adapter and protobuf codec", () => {
       scope: "user",
     });
     expect(userMiss.total).toBe(0);
-    const childSearch = await store.searchSessions({ page: 1, limit: 20, offset: 0, q: "child preview", scope: "all" });
+    const childSearch = await store.searchSessions({
+      page: 1,
+      limit: 20,
+      offset: 0,
+      q: "child preview",
+      scope: "all",
+    });
     expect(childSearch.total).toBe(0);
   });
 
   test("app route capability gating and canonical export", async () => {
     const { store } = setup();
     const handler = createHandler({ store, write: true });
-    const config = (await (await handler(new Request("http://localhost/api/config"))).json()) as Record<string, any>;
+    const config = (await (
+      await handler(new Request("http://localhost/api/config"))
+    ).json()) as Record<string, any>;
     expect(config.vendor).toBe("antigravity");
     expect(config.label).toBe("Antigravity CLI");
     expect(config.write).toBe(false);
@@ -112,20 +130,28 @@ describe("Antigravity adapter and protobuf codec", () => {
     );
     expect(denied.status).toBe(403);
 
-    const detail = (await (await handler(new Request("http://localhost/api/sessions/agy-main"))).json()) as Record<string, any>;
-    expect(detail.messages.some((m: any) => m._type === "subagent" && m.id === "agy-child")).toBe(true);
+    const detail = (await (
+      await handler(new Request("http://localhost/api/sessions/agy-main"))
+    ).json()) as Record<string, any>;
+    expect(detail.messages.some((m: any) => m._type === "subagent" && m.id === "agy-child")).toBe(
+      true,
+    );
     const assistant = detail.messages.find((m: any) => m.role === "assistant");
     const tool = assistant.parts.find((p: any) => p.type === "tool");
     expect(tool.state.output).toBe("agy tool output content");
 
-    const exportResponse = await handler(new Request("http://localhost/api/sessions/agy-main/export?format=json"));
+    const exportResponse = await handler(
+      new Request("http://localhost/api/sessions/agy-main/export?format=json"),
+    );
     const doc = (await exportResponse.json()) as Record<string, any>;
     expect(doc.schemaVersion).toBe(1);
     expect(doc.vendor).toBe("antigravity");
     expect(doc.messages.length).toBe(4);
     expect(doc.subagents[0].session.id).toBe("agy-child");
 
-    const md = await (await handler(new Request("http://localhost/api/sessions/agy-main/export?format=md"))).text();
+    const md = await (
+      await handler(new Request("http://localhost/api/sessions/agy-main/export?format=md"))
+    ).text();
     expect(md).toContain("# Agy Main Session");
     expect(md).toContain("Tool: view_file");
     expect(md).toContain("## Subagents");

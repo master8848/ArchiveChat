@@ -2,7 +2,7 @@
   "name": "archive-chat",
   "version": "0.0.1",
   "type": "module",
-  "description": "Local-first archive for AI agent chats: browse, search, export, and clean sessions by stripping tool calls, reasoning, and other bulky data.",
+  "description": "Local-first archive and cleaner for AI agent chats: browse, export, and compress session logs into a portable format by stripping tool calls, reasoning traces, and other bulky payloads.",
   "scripts": {
     "dev": "bun run --parallel --no-orphans dev:server dev:web",
     "dev:server": "OCV_PORT=3456 OCV_DEV_PORT_FILE=node_modules/.ocv-dev-port bun run --watch server/launch.ts",
@@ -87,12 +87,18 @@
     "server/"
   ],
   "keywords": [
-    "ai-agents",
-    "agent-chat",
-    "chat-archive",
+    "ai-chat-archive",
+    "chat-transcript-archiver",
+    "agent-session-logs",
+    "llm-conversation-export",
+    "transcript-cleaner",
+    "strip-tool-calls",
+    "remove-reasoning-traces",
+    "tool-output-pruning",
+    "chat-history-compressor",
+    "transcript-sanitizer",
+    "offline-archive",
     "local-first",
-    "session-cleanup",
-    "data-cleanup",
     "claude-code"
   ],
   "author": "master8848",

@@ -10,12 +10,12 @@ Measured from the working tree, excluding `node_modules/` and `public/`:
 
 | Area | Files | LOC |
 | --- | ---: | ---: |
-| Total TypeScript/TSX (including tests) | 139 | 47,646 |
-| Non-test TypeScript/TSX | 118 | 41,167 |
+| Total TypeScript/TSX (including tests) | 145 | 48,419 |
+| Non-test TypeScript/TSX | 123 | 41,734 |
 | `server/` | 44 | 22,309 |
-| `src/` (frontend and standalone) | 69 | 18,622 |
-| `src/` excluding `src/standalone/` | 66 | 18,274 |
-| `tests/` | 21 | 6,479 |
+| `src/` (frontend and standalone) | 74 | 19,189 |
+| `src/` excluding `src/standalone/` | 71 | 18,841 |
+| `tests/` | 22 | 6,685 |
 | `shared/` | 1 | 59 |
 | `bin/` | 1 | 114 |
 | App CSS (`src/index.css` + `src/standalone/standalone.css`) | 2 | 261 |
@@ -34,7 +34,7 @@ Largest maintained files:
 - `src/components/layout/SidebarBrowser.tsx` 1,100 lines
 - `src/components/ui/FilterToolbar.tsx` 929 lines
 
-Baseline verification before starting a migration: `bun test` passes 104 tests across 19 files, and `bun run typecheck` is the expected type gate (`bun check` plus `tsc -p tsconfig.frontend.json --noEmit`). `bun run build` succeeds. `bun run lint` still reports the 47 `max-lines-per-function` errors over 150 lines plus warnings; the only remaining suppressions are `@ts-nocheck` in `src/transcript/renderer.ts` and one `react-hooks/exhaustive-deps` disable in `src/components/library/ArchiveImportPanel.tsx`.
+Baseline verification before starting a migration: `bun test` passes 104 tests across 19 files, and `bun run typecheck` is the expected type gate (`bun check` plus `tsc -p tsconfig.frontend.json --noEmit`). `bun run build` succeeds. `bun run lint` still reports the 47 `max-lines-per-function` errors over 150 lines plus warnings; the only remaining suppressions are `@ts-nocheck` in `src/transcript/renderer.ts` and one `react-hooks/exhaustive-deps` disable in `src/components/library/ArchiveImportPanel.tsx`. The chat viewer migration adds `tests/ui/message-viewer.test.tsx`, bringing the UI suite to 107 tests across 20 files.
 
 ## 2. Layer Map and Dependency Rules
 
@@ -252,6 +252,15 @@ shadcn and Radix:
 - Use Sonner via `src/components/ui/sonner.tsx` and `src/components/ui/Primitives.tsx` instead of adding another toast system.
 - `src/components/ui/FilterSearchInput.tsx` owns the Downshift combobox used by `FilterToolbar.tsx` for live filter suggestions derived from chats. Keep combobox behavior and `data-testid="github-filter-input"` stable, covered by `tests/ui/filter-search-input.test.tsx`.
 
+Chat transcript:
+
+- `ChatReader.tsx` renders the transcript with shadcn `MessageScrollerProvider`, `MessageScroller`, `MessageScrollerViewport`, `MessageScrollerContent`, `MessageScrollerItem`, `MessageScrollerButton`, and `useMessageScroller`. Keep each transcript row as a direct `MessageScrollerItem` child with a stable `messageId`; user rows set `scrollAnchor`.
+- The scroller opens at `defaultScrollPosition="last-anchor"` and remounts per chat via `key={selectedChat.chat_id}`. `ReaderScrollToMessage` drives the primitive scroll command for `highlightMessageId` instead of DOM `scrollIntoView`.
+- `MessageRow.tsx` uses `Message`, `MessageAvatar`, `MessageContent`, `MessageHeader`, `MessageFooter`, `Avatar`, and `Bubble`/`BubbleContent`. User messages use `Bubble variant="secondary"`; assistant messages use `Bubble variant="ghost"` so rich content remains open. Stubbed/tool/thinking rendering stays in `MessagePart.tsx`.
+- `MessageScroller` replaces the old manual `cv-scroll` transcript container. Do not add a second custom scroll implementation or virtualization layer for the reader.
+- `Marker` is used for the metadata divider and loading status. `@shadcn/react` supplies the unstyled `MessageScroller` behavior.
+- The chat sidebar remains a bespoke `<aside>` layout in `SidebarBrowser.tsx` using shadcn `Button`/`Input` controls, not shadcn `Sidebar`. Its ribbon, collapse rail, drag/drop folders, tags, and lists are app-specific; migrate to `Sidebar` primitives only in a focused change with layout tests.
+
 Design-system lint:
 
 - `.oxlintrc.json` registers `@shadcn/lint` through Oxlint `jsPlugins`. `bun run lint:shadcn` runs `oxlint src`.
@@ -348,7 +357,7 @@ Phase 5: extension hardening
 
 The UI kit is intentionally small. Active shadcn-generated components are:
 
-- `alert-dialog.tsx`, `button.tsx`, `checkbox.tsx`, `command.tsx`, `dialog.tsx`, `field.tsx`, `input.tsx`, `label.tsx`, `popover.tsx`, `select.tsx`, `separator.tsx`, `sonner.tsx`, `switch.tsx`, `textarea.tsx`, `toggle.tsx`, `toggle-group.tsx`.
+- `alert-dialog.tsx`, `avatar.tsx`, `bubble.tsx`, `button.tsx`, `checkbox.tsx`, `command.tsx`, `dialog.tsx`, `field.tsx`, `input.tsx`, `label.tsx`, `marker.tsx`, `message.tsx`, `message-scroller.tsx`, `popover.tsx`, `select.tsx`, `separator.tsx`, `sonner.tsx`, `switch.tsx`, `textarea.tsx`, `toggle.tsx`, `toggle-group.tsx`.
 - `table.tsx` is kept as the approved shadcn table primitive for upcoming table views.
 
 App-level components live beside them:
@@ -356,6 +365,7 @@ App-level components live beside them:
 - `Primitives.tsx` wraps alert-dialog, switch, toggle-group, and sonner.
 - `CommandPalette.tsx` uses shadcn `command.tsx` (cmdk) inside `dialog.tsx`.
 - `FilterToolbar.tsx` uses shadcn `popover.tsx` and Downshift for live filter suggestions.
+- `ChatReader.tsx`, `MessageRow.tsx`, and `MessagePart.tsx` use the new shadcn chat components with standard semantic tokens.
 
 Unused generated components already removed: badge, card, dropdown-menu, scroll-area, skeleton, spinner, tabs, tooltip. The old `GitHubFilterBar.tsx` was removed after Downshift moved into the live filter search. `components.json` now points `aliases.utils` at the installed `cn` package.
 

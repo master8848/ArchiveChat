@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import {
   ArrowLeft,
   Info,
+  LoaderCircle,
   Pencil,
   Plus,
   Search,
@@ -26,6 +27,20 @@ import {
 import { InlineMetaRow } from '../ui/Primitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
+import {
+  Marker,
+  MarkerContent,
+  MarkerIcon,
+} from '../ui/marker';
+import {
+  MessageScroller,
+  MessageScrollerButton,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerProvider,
+  MessageScrollerViewport,
+  useMessageScroller,
+} from '../ui/message-scroller';
 import {
   getLivePartCounts,
   getMessageClipboardText,
@@ -72,6 +87,20 @@ export interface ChatReaderProps {
   onCreateListAndAdd: (listName: string, item: ListReferenceItem) => void;
   onDeleteMessage?: (chatId: string, messageId: string) => void;
   onDeleteChat?: (chatId: string) => void;
+}
+
+function ReaderScrollToMessage({ messageId }: { messageId: string | null }) {
+  const { scrollToMessage } = useMessageScroller();
+
+  useEffect(() => {
+    if (!messageId) return;
+    const frame = window.requestAnimationFrame(() => {
+      scrollToMessage(messageId, { align: 'center', behavior: 'smooth' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [messageId, scrollToMessage]);
+
+  return null;
 }
 
 export function ChatReader({
@@ -236,14 +265,6 @@ export function ChatReader({
     return () => document.removeEventListener('mousedown', onOutside);
   }, []);
 
-  useEffect(() => {
-    if (!highlightMessageId) return;
-    const el = document.getElementById(`msg-${highlightMessageId}`);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }, [highlightMessageId, selectedChat.chat_id]);
-
   const availableProjects = useMemo(() => {
     const s = new Set<string>();
     chats
@@ -312,9 +333,9 @@ export function ChatReader({
   const liveChatCounts = getLivePartCounts(selectedChat);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--cv-surface)]">
+    <div className="flex h-full min-h-0 flex-col bg-card">
       {/* Top Bar: Back + Editable Chat Title (No breadcrumb) + View Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--cv-border)] px-6 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-6 py-2.5">
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <Button
             type="button"
@@ -323,7 +344,7 @@ export function ChatReader({
             data-testid="reader-back-btn"
             variant="ghost"
             size="icon-sm"
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer"
+            className="text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
           </Button>
@@ -353,7 +374,7 @@ export function ChatReader({
               }}
               aria-label="Edit chat title"
               data-testid="reader-title-input"
-              className="h-8 min-w-0 flex-1 rounded-md border-[var(--cv-accent)] bg-[var(--cv-surface-tonal)] px-2.5 py-1 font-display text-sm font-semibold text-[var(--cv-ink)] focus:outline-none"
+              className="h-8 min-w-0 flex-1 border-primary bg-muted font-display text-sm font-semibold"
             />
           ) : (
             <Button
@@ -368,10 +389,10 @@ export function ChatReader({
               size="xs"
               className="group/title flex min-w-0 items-center gap-2 text-left cursor-pointer"
             >
-              <h1 className="truncate font-display text-base font-semibold tracking-tight text-[var(--cv-ink)] group-hover/title:text-[var(--cv-accent)] transition-colors">
+              <h1 className="truncate font-display text-base font-semibold tracking-tight text-foreground transition-colors group-hover/title:text-primary">
                 {selectedChat.title}
               </h1>
-              <Pencil className="h-3 w-3 shrink-0 text-[var(--cv-ink-subtle)] opacity-60 group-hover/title:opacity-100 group-hover/title:text-[var(--cv-accent)]" />
+              <Pencil className="h-3 w-3 shrink-0 text-muted-foreground/70 opacity-60 group-hover/title:text-primary group-hover/title:opacity-100" />
             </Button>
           )}
         </div>
@@ -387,7 +408,7 @@ export function ChatReader({
             data-testid="reader-copy-resume-btn"
             variant="ghost"
             size="sm"
-            className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] transition-colors cursor-pointer"
+            className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
           >
             <Terminal className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Resume</span>
@@ -406,8 +427,8 @@ export function ChatReader({
             size="icon-sm"
             className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
               showFindBar
-                ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
-                : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
+                ? 'bg-accent text-accent-foreground'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
             }`}
           >
             <Search className="h-4 w-4" />
@@ -423,8 +444,8 @@ export function ChatReader({
             size="icon-sm"
             className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
               showInspector
-                ? 'bg-[var(--cv-surface-tonal)] text-[var(--cv-ink)]'
-                : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
+                ? 'bg-muted text-foreground'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
             }`}
           >
             <Info className="h-4 w-4" />
@@ -443,8 +464,8 @@ export function ChatReader({
             ).length
           : 0;
         return (
-          <div className="flex items-center gap-2 border-b border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/50 px-6 py-2">
-            <Search className="h-3.5 w-3.5 shrink-0 text-[var(--cv-ink-subtle)]" />
+          <div className="flex items-center gap-2 border-b border-border bg-muted/50 px-6 py-2">
+            <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
             <Input
               ref={findInputRef}
               type="text"
@@ -453,10 +474,10 @@ export function ChatReader({
               placeholder="Find in this chat…"
               aria-label="Find in this chat"
               data-testid="reader-find-input"
-              className="h-8 min-w-0 flex-1 border-transparent bg-transparent text-xs text-[var(--cv-ink)] placeholder:text-[var(--cv-ink-subtle)] shadow-none focus:outline-none"
+              className="h-8 min-w-0 flex-1 border-transparent bg-transparent text-xs text-foreground placeholder:text-muted-foreground shadow-none"
             />
             {q && (
-              <span className="font-mono text-[11px] tabular-nums text-[var(--cv-ink-subtle)]">
+              <span className="font-mono text-[11px] tabular-nums text-muted-foreground/70">
                 {matchCount} {matchCount === 1 ? 'match' : 'matches'}
               </span>
             )}
@@ -469,7 +490,7 @@ export function ChatReader({
               }}
               variant="ghost"
               size="icon-xs"
-              className="rounded p-1 text-[var(--cv-ink-subtle)] hover:text-[var(--cv-ink)] cursor-pointer"
+              className="text-muted-foreground hover:text-foreground"
             >
               <X className="h-3.5 w-3.5" />
             </Button>
@@ -477,169 +498,191 @@ export function ChatReader({
         );
       })()}
 
-      {/* Open Flat Reading Surface (Zero card borders around messages) */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div className="cv-scroll flex-1 overflow-y-auto px-6 py-8">
-          <div className="mx-auto max-w-3xl space-y-6">
-            <div className="space-y-2 pb-1">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <InlineMetaRow
-                  items={[
-                    SOURCE_LABELS[selectedChat.source],
-                    selectedChat.project_name,
-                    formatShortDate(selectedChat.created_at),
-                    selectedChat.has_ascii
-                      ? `ASCII ${Math.round(selectedChat.ascii_ratio * 100)}%`
-                      : null,
-                  ]}
-                />
-                <span
-                  data-testid="reader-chat-storage"
-                  className="font-mono text-xs tabular-nums text-[var(--cv-ink-muted)]"
-                >
-                  {formatBytes(totals.compressed)}{' '}
-                  <span className="text-[var(--cv-ink-subtle)]">
-                    ({formatBytes(totals.raw)} raw)
-                  </span>
-                </span>
-              </div>
-
-              {/* Inline editable tags */}
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
-                <Tag className="h-3 w-3 text-[var(--cv-ink-subtle)]" />
-                {selectedChat.import_tags.map((tag) => (
-                  <span
-                    key={tag}
-                    className="group/tag inline-flex items-center gap-1 font-mono text-[11px] text-[var(--cv-ink-muted)]"
-                  >
-                    <Button
-                      type="button"
-                      onClick={() => {
-                        onChangeTokens([{ key: 'tag', value: tag }]);
-                        onBackToList();
-                      }}
-                      title={`Filter all chats tagged "${tag}"`}
-                      variant="ghost"
-                      size="xs"
-                      className="hover:text-[var(--cv-accent)] hover:underline cursor-pointer"
+        <MessageScrollerProvider
+          key={selectedChat.chat_id}
+          defaultScrollPosition="last-anchor"
+        >
+          <MessageScroller className="min-w-0 flex-1">
+            <MessageScrollerViewport className="px-6 py-8">
+              <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-6">
+                <MessageScrollerItem>
+                  <div className="space-y-2 pb-1">
+                    <Marker
+                      variant="border"
+                      className="justify-between gap-3 text-xs text-muted-foreground"
                     >
-                      {tag}
-                    </Button>
-                    <Button
-                      type="button"
-                      onClick={() =>
-                        onUpdateChatTags(
-                          selectedChat.chat_id,
-                          selectedChat.import_tags.filter((t) => t !== tag)
-                        )
-                      }
-                      aria-label={`Remove tag ${tag}`}
-                      variant="ghost"
-                      size="icon-xs"
-                      className="opacity-40 hover:opacity-100 hover:text-[var(--cv-danger)] cursor-pointer"
-                    >
-                      <X className="h-2.5 w-2.5" />
-                    </Button>
-                  </span>
-                ))}
+                      <InlineMetaRow
+                        items={[
+                          SOURCE_LABELS[selectedChat.source],
+                          selectedChat.project_name,
+                          formatShortDate(selectedChat.created_at),
+                          selectedChat.has_ascii
+                            ? `ASCII ${Math.round(selectedChat.ascii_ratio * 100)}%`
+                            : null,
+                        ]}
+                      />
+                      <span
+                        data-testid="reader-chat-storage"
+                        className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground"
+                      >
+                        {formatBytes(totals.compressed)}{' '}
+                        <span className="text-muted-foreground/70">
+                          ({formatBytes(totals.raw)} raw)
+                        </span>
+                      </span>
+                    </Marker>
 
-                {addingTag ? (
-                  <Input
-                    type="text"
-                    autoFocus
-                    value={newTagDraft}
-                    onChange={(e) => setNewTagDraft(e.target.value)}
-                    onBlur={() => handleCommitInlineTag(selectedChat)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleCommitInlineTag(selectedChat);
-                      if (e.key === 'Escape') {
-                        setNewTagDraft('');
-                        setAddingTag(false);
-                      }
-                    }}
-                    placeholder="new-tag"
-                    data-testid="reader-inline-tag-input"
-                    className="h-5 w-24 rounded border-[var(--cv-accent)] bg-[var(--cv-surface-tonal)] px-1.5 font-mono text-[11px] text-[var(--cv-ink)] focus:outline-none"
-                  />
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+                      <Tag className="h-3 w-3 text-muted-foreground/70" />
+                      {selectedChat.import_tags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="group/tag inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground"
+                        >
+                          <Button
+                            type="button"
+                            onClick={() => {
+                              onChangeTokens([{ key: 'tag', value: tag }]);
+                              onBackToList();
+                            }}
+                            title={`Filter all chats tagged "${tag}"`}
+                            variant="ghost"
+                            size="xs"
+                            className="hover:text-primary hover:underline"
+                          >
+                            {tag}
+                          </Button>
+                          <Button
+                            type="button"
+                            onClick={() =>
+                              onUpdateChatTags(
+                                selectedChat.chat_id,
+                                selectedChat.import_tags.filter((t) => t !== tag)
+                              )
+                            }
+                            aria-label={`Remove tag ${tag}`}
+                            variant="ghost"
+                            size="icon-xs"
+                            className="opacity-40 hover:text-destructive hover:opacity-100"
+                          >
+                            <X className="h-2.5 w-2.5" />
+                          </Button>
+                        </span>
+                      ))}
+
+                      {addingTag ? (
+                        <Input
+                          type="text"
+                          autoFocus
+                          value={newTagDraft}
+                          onChange={(e) => setNewTagDraft(e.target.value)}
+                          onBlur={() => handleCommitInlineTag(selectedChat)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleCommitInlineTag(selectedChat);
+                            if (e.key === 'Escape') {
+                              setNewTagDraft('');
+                              setAddingTag(false);
+                            }
+                          }}
+                          placeholder="new-tag"
+                          data-testid="reader-inline-tag-input"
+                          className="h-6 w-24 border-primary bg-muted px-1.5 font-mono text-[11px]"
+                        />
+                      ) : (
+                        <Button
+                          type="button"
+                          onClick={() => setAddingTag(true)}
+                          data-testid="reader-add-tag-btn"
+                          variant="ghost"
+                          size="xs"
+                          className="gap-0.5 text-[11px] text-primary hover:underline"
+                        >
+                          <Plus className="h-3 w-3" />
+                          <span>Add tag</span>
+                        </Button>
+                      )}
+                    </div>
+
+                    {selectedChat.note && (
+                      <p className="text-xs text-muted-foreground italic">
+                        {selectedChat.note}
+                      </p>
+                    )}
+                  </div>
+                </MessageScrollerItem>
+
+                {detailLoading && selectedChat.messages.length === 0 ? (
+                  <MessageScrollerItem>
+                    <Marker role="status" className="justify-center py-10 text-xs">
+                      <MarkerIcon>
+                        <LoaderCircle className="animate-spin" />
+                      </MarkerIcon>
+                      <MarkerContent>Loading conversation…</MarkerContent>
+                    </Marker>
+                  </MessageScrollerItem>
+                ) : detailError && selectedChat.messages.length === 0 ? (
+                  <MessageScrollerItem>
+                    <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-xs text-destructive">
+                      Failed to load conversation: {detailError}
+                    </div>
+                  </MessageScrollerItem>
                 ) : (
-                  <Button
-                    type="button"
-                    onClick={() => setAddingTag(true)}
-                    data-testid="reader-add-tag-btn"
-                    variant="ghost"
-                    size="xs"
-                    className="inline-flex items-center gap-0.5 text-[11px] text-[var(--cv-accent)] hover:underline cursor-pointer"
-                  >
-                    <Plus className="h-3 w-3" />
-                    <span>Add tag</span>
-                  </Button>
+                  selectedChat.messages.map((msg) => (
+                    <MessageScrollerItem
+                      key={msg.message_id}
+                      messageId={msg.message_id}
+                      scrollAnchor={msg.role === 'user'}
+                    >
+                      <MessageRow
+                        msg={msg}
+                        chatId={selectedChat.chat_id}
+                        chatTitle={selectedChat.title}
+                        sourceLabel={SOURCE_LABELS[selectedChat.source]}
+                        alignRight={chatLayout === 'aligned' && msg.role === 'user'}
+                        highlightMessageId={highlightMessageId}
+                        findQuery={findQuery}
+                        showThinking={showThinking}
+                        showTools={showTools}
+                        showAsciiHint={showAsciiHint}
+                        savedLists={savedLists}
+                        expandedBlocks={expandedBlocks}
+                        editingPartId={editingPartId}
+                        partDraft={partDraft}
+                        copiedMsgId={copiedMsgId}
+                        menuOpen={openMenuMsgId === msg.message_id}
+                        listPickerMode={listPickerMode}
+                        newListName={newListName}
+                        menuRef={menuRef}
+                        onToggleMenu={toggleMenu}
+                        onCloseMenu={closeMenu}
+                        onSetListPickerMode={setListPickerMode}
+                        onChangeNewListName={setNewListName}
+                        onCopyMessage={handleCopyMessage}
+                        onStartEditPart={startEditPart}
+                        onCancelEditPart={() => setEditingPartId(null)}
+                        onSaveEditPart={saveEditPart}
+                        onChangePartDraft={setPartDraft}
+                        onToggleBlock={toggleBlock}
+                        onPrunePart={(messageId, part) =>
+                          onPrunePart(selectedChat.chat_id, messageId, part)
+                        }
+                        onPurgePart={(messageId, part) =>
+                          onPurgePart(selectedChat.chat_id, messageId, part)
+                        }
+                        onAddToList={onAddToList}
+                        onCreateListAndAdd={onCreateListAndAdd}
+                        onDeleteMessage={onDeleteMessage}
+                      />
+                    </MessageScrollerItem>
+                  ))
                 )}
-              </div>
-
-              {selectedChat.note && (
-                <p className="text-xs text-[var(--cv-ink-muted)] italic">
-                  {selectedChat.note}
-                </p>
-              )}
-            </div>
-
-            {detailLoading && selectedChat.messages.length === 0 ? (
-              <div className="py-10 text-center text-xs text-[var(--cv-ink-subtle)]">
-                Loading conversation…
-              </div>
-            ) : detailError && selectedChat.messages.length === 0 ? (
-              <div className="rounded-lg border border-[var(--cv-danger)]/30 bg-[var(--cv-danger-bg)]/40 p-4 text-xs text-[var(--cv-danger)]">
-                Failed to load conversation: {detailError}
-              </div>
-            ) : (
-            <div className="space-y-7">
-              {selectedChat.messages.map((msg) => (
-                <MessageRow
-                  key={msg.message_id}
-                  msg={msg}
-                  chatId={selectedChat.chat_id}
-                  chatTitle={selectedChat.title}
-                  sourceLabel={SOURCE_LABELS[selectedChat.source]}
-                  alignRight={chatLayout === 'aligned' && msg.role === 'user'}
-                  highlightMessageId={highlightMessageId}
-                  findQuery={findQuery}
-                  showThinking={showThinking}
-                  showTools={showTools}
-                  showAsciiHint={showAsciiHint}
-                  savedLists={savedLists}
-                  expandedBlocks={expandedBlocks}
-                  editingPartId={editingPartId}
-                  partDraft={partDraft}
-                  copiedMsgId={copiedMsgId}
-                  menuOpen={openMenuMsgId === msg.message_id}
-                  listPickerMode={listPickerMode}
-                  newListName={newListName}
-                  menuRef={menuRef}
-                  onToggleMenu={toggleMenu}
-                  onCloseMenu={closeMenu}
-                  onSetListPickerMode={setListPickerMode}
-                  onChangeNewListName={setNewListName}
-                  onCopyMessage={handleCopyMessage}
-                  onStartEditPart={startEditPart}
-                  onCancelEditPart={() => setEditingPartId(null)}
-                  onSaveEditPart={saveEditPart}
-                  onChangePartDraft={setPartDraft}
-                  onToggleBlock={toggleBlock}
-                  onPrunePart={(messageId, part) =>
-                    onPrunePart(selectedChat.chat_id, messageId, part)
-                  }
-                  onPurgePart={(messageId, part) =>
-                    onPurgePart(selectedChat.chat_id, messageId, part)
-                  }
-                  onAddToList={onAddToList}
-                  onCreateListAndAdd={onCreateListAndAdd}
-                  onDeleteMessage={onDeleteMessage}
-                />
-              ))}
-            </div>
-            )}
-          </div>
-        </div>
+              </MessageScrollerContent>
+            </MessageScrollerViewport>
+            <ReaderScrollToMessage messageId={highlightMessageId} />
+            <MessageScrollerButton />
+          </MessageScroller>
+        </MessageScrollerProvider>
 
         {/* Right Info Drawer (show/hide + delete thinking/tools + shortcuts) */}
         {showInspector && (

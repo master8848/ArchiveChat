@@ -1,6 +1,7 @@
 import type { RefObject } from 'react';
 import {
   BookmarkPlus,
+  Bot,
   Check,
   Clock,
   Copy,
@@ -9,13 +10,23 @@ import {
   Pencil,
   Plus,
   Trash2,
+  UserRound,
 } from 'lucide-react';
 import type { Message, Part, SavedList } from '../../types/vault';
 import { getFirstTextSnippet } from './helpers';
 import { MessagePart } from './MessagePart';
 import type { ListPickerMode, ListReferenceItem } from './types';
+import { Avatar, AvatarFallback } from '../ui/avatar';
+import { Bubble, BubbleContent } from '../ui/bubble';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
+import {
+  Message as ChatMessage,
+  MessageAvatar,
+  MessageContent,
+  MessageFooter,
+  MessageHeader,
+} from '../ui/message';
 
 export interface MessageRowProps {
   msg: Message;
@@ -136,29 +147,70 @@ export function MessageRow({
       }
     : null;
 
-  return (
-    <article
-      id={`msg-${msg.message_id}`}
-      className={`group relative rounded-lg transition-colors ${
-        isHighlighted
-          ? 'bg-[var(--cv-accent-container)]/40 px-3 py-2 -mx-3'
-          : ''
-      } ${alignRight ? 'flex flex-col items-end' : ''}`}
-    >
-      {/* Turn header row: quiet role + three-dot menu */}
-      <div
-        className={`mb-1.5 flex items-center gap-2 ${
-          alignRight ? 'flex-row-reverse' : 'justify-between w-full'
-        }`}
-      >
-        <div className="flex items-center gap-2 text-xs text-[var(--cv-ink-subtle)]">
-          <span className="font-medium text-[var(--cv-ink-muted)]">
-            {isUser ? 'You' : sourceLabel}
-          </span>
-        </div>
+  const messageAlign = alignRight ? 'end' : 'start';
+  const bubbleVariant = isUser ? 'secondary' : 'ghost';
 
-        {/* Always-visible Copy, Edit, and Three-dot message actions */}
-        <div className="flex items-center gap-1">
+  return (
+    <ChatMessage
+      id={`msg-${msg.message_id}`}
+      align={messageAlign}
+      className={`rounded-xl transition-colors ${
+        isHighlighted ? '-mx-3 bg-accent/40 px-3 py-2' : ''
+      }`}
+    >
+      <MessageAvatar>
+        <Avatar size="sm">
+          <AvatarFallback>
+            {isUser ? (
+              <UserRound className="h-3.5 w-3.5" />
+            ) : (
+              <Bot className="h-3.5 w-3.5" />
+            )}
+          </AvatarFallback>
+        </Avatar>
+      </MessageAvatar>
+
+      <MessageContent className="gap-1.5">
+        <MessageHeader>{isUser ? 'You' : sourceLabel}</MessageHeader>
+
+        {visibleParts.length > 0 && (
+          <Bubble
+            variant={bubbleVariant}
+            align={messageAlign}
+            className={isUser ? 'max-w-[85%]' : undefined}
+          >
+            <BubbleContent
+              className={isUser ? 'px-4 py-2.5' : 'overflow-visible'}
+            >
+              <div className="space-y-2.5">
+                {visibleParts.map((part) => (
+                  <MessagePart
+                    key={part.part_id}
+                    part={part}
+                    showAsciiHint={showAsciiHint}
+                    expanded={Boolean(expandedBlocks[part.part_id])}
+                    isEditing={editingPartId === part.part_id}
+                    draft={partDraft}
+                    onToggleExpanded={() => onToggleBlock(part.part_id)}
+                    onEditBlock={() =>
+                      onStartEditPart(part.part_id, part.content ?? '', true)
+                    }
+                    onEditText={() =>
+                      onStartEditPart(part.part_id, part.content ?? '')
+                    }
+                    onDraftChange={onChangePartDraft}
+                    onCancelEdit={onCancelEditPart}
+                    onSaveEdit={() => onSaveEditPart(msg.message_id, part.part_id)}
+                    onPrune={() => onPrunePart(msg.message_id, part)}
+                    onPurge={() => onPurgePart(msg.message_id, part)}
+                  />
+                ))}
+              </div>
+            </BubbleContent>
+          </Bubble>
+        )}
+
+        <MessageFooter className="gap-1">
           <Button
             type="button"
             aria-label="Copy message"
@@ -167,11 +219,11 @@ export function MessageRow({
             onClick={() => onCopyMessage(msg.message_id, msg.parts)}
             variant="ghost"
             size="xs"
-            className={`inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+            className={
               copiedMsgId === msg.message_id
-                ? 'text-[var(--cv-accent)] bg-[var(--cv-accent-container)]/60'
-                : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
-            }`}
+                ? 'bg-accent text-accent-foreground'
+                : 'text-muted-foreground hover:text-foreground'
+            }
           >
             {copiedMsgId === msg.message_id ? (
               <>
@@ -200,7 +252,7 @@ export function MessageRow({
               }
               variant="ghost"
               size="icon-xs"
-              className="flex h-6 w-6 items-center justify-center rounded text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer"
+              className="text-muted-foreground hover:text-foreground"
             >
               <Pencil className="h-3 w-3" />
             </Button>
@@ -214,8 +266,8 @@ export function MessageRow({
               onClick={() => onToggleMenu(msg.message_id)}
               variant="ghost"
               size="icon-xs"
-              className={`flex h-6 w-6 items-center justify-center rounded text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer ${
-                menuOpen ? 'bg-[var(--cv-surface-tonal)]' : ''
+              className={`text-muted-foreground hover:text-foreground ${
+                menuOpen ? 'bg-muted text-foreground' : ''
               }`}
             >
               <MoreHorizontal className="h-4 w-4" />
@@ -225,33 +277,32 @@ export function MessageRow({
               <div
                 role="menu"
                 data-testid={`msg-menu-${msg.message_id}`}
-                className={`absolute top-7 z-30 w-64 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-1.5 shadow-lg ${
+                className={`absolute top-7 z-30 w-64 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg ${
                   alignRight ? 'left-0' : 'right-0'
                 }`}
               >
-                {/* Exact Date & Time */}
-                <div className="flex items-start gap-2.5 border-b border-[var(--cv-border)] px-2.5 py-2 text-xs">
-                  <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--cv-ink-subtle)]" />
+                <div className="flex items-start gap-2.5 border-b border-border px-2.5 py-2 text-xs">
+                  <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                   <div className="min-w-0">
-                    <div className="font-mono text-[11px] font-medium tabular-nums text-[var(--cv-ink)]">
+                    <div className="font-mono text-[11px] font-medium tabular-nums text-foreground">
                       {exactTimestamp}
                     </div>
-                    <div className="font-mono text-[10px] text-[var(--cv-ink-subtle)]">
+                    <div className="font-mono text-[10px] text-muted-foreground">
                       {msg.message_id}
                     </div>
                   </div>
                 </div>
 
                 {!listPickerMode ? (
-                  <div className="pt-1 space-y-0.5">
+                  <div className="space-y-0.5 pt-1">
                     <Button
                       type="button"
                       role="menuitem"
                       onClick={() => onSetListPickerMode('message')}
                       variant="ghost"
-                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+                      className="w-full justify-start gap-2.5 text-xs font-normal"
                     >
-                      <BookmarkPlus className="h-3.5 w-3.5 text-[var(--cv-ink-muted)]" />
+                      <BookmarkPlus className="h-3.5 w-3.5 text-muted-foreground" />
                       <span>Add message to list…</span>
                     </Button>
                     <Button
@@ -259,14 +310,14 @@ export function MessageRow({
                       role="menuitem"
                       onClick={() => onSetListPickerMode('chat')}
                       variant="ghost"
-                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+                      className="w-full justify-start gap-2.5 text-xs font-normal"
                     >
-                      <MessageSquare className="h-3.5 w-3.5 text-[var(--cv-ink-muted)]" />
+                      <MessageSquare className="h-3.5 w-3.5 text-muted-foreground" />
                       <span>Add entire chat to list…</span>
                     </Button>
                     {onDeleteMessage && (
                       <>
-                        <div className="my-1 border-t border-[var(--cv-border)]" />
+                        <div className="my-1 border-t border-border" />
                         <Button
                           type="button"
                           role="menuitem"
@@ -274,8 +325,8 @@ export function MessageRow({
                             onCloseMenu();
                             onDeleteMessage(chatId, msg.message_id);
                           }}
-                          variant="destructive"
-                          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--cv-danger)] hover:bg-[var(--cv-danger-bg)] cursor-pointer"
+                          variant="ghost"
+                          className="w-full justify-start gap-2.5 text-xs font-normal text-destructive hover:bg-destructive/10 hover:text-destructive"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                           <span>Delete message permanently…</span>
@@ -285,8 +336,8 @@ export function MessageRow({
                   </div>
                 ) : (
                   pickerItem && (
-                    <div className="pt-1.5 space-y-1.5">
-                      <div className="flex items-center justify-between px-2 text-[11px] font-medium text-[var(--cv-ink-subtle)]">
+                    <div className="space-y-1.5 pt-1.5">
+                      <div className="flex items-center justify-between px-2 text-[11px] font-medium text-muted-foreground">
                         <span>
                           {listPickerMode === 'message'
                             ? 'Save message reference to:'
@@ -297,7 +348,7 @@ export function MessageRow({
                           onClick={() => onSetListPickerMode(null)}
                           variant="ghost"
                           size="xs"
-                          className="text-[var(--cv-accent)] hover:underline cursor-pointer"
+                          className="text-primary hover:underline"
                         >
                           Back
                         </Button>
@@ -312,16 +363,16 @@ export function MessageRow({
                               onCloseMenu();
                             }}
                             variant="ghost"
-                            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+                            className="w-full justify-between text-xs font-normal"
                           >
                             <span className="truncate">{list.name}</span>
-                            <span className="font-mono text-[10px] text-[var(--cv-ink-subtle)]">
+                            <span className="font-mono text-[10px] text-muted-foreground">
                               {list.items.length}
                             </span>
                           </Button>
                         ))}
                       </div>
-                      <div className="flex gap-1 border-t border-[var(--cv-border)] pt-1.5 px-1">
+                      <div className="flex gap-1 border-t border-border px-1 pt-1.5">
                         <Input
                           type="text"
                           value={newListName}
@@ -334,7 +385,7 @@ export function MessageRow({
                             }
                           }}
                           placeholder="New list name…"
-                          className="h-8 flex-1 rounded border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] px-2 text-[11px] text-[var(--cv-ink)] focus:outline-none focus:border-[var(--cv-accent)]"
+                          className="h-8 flex-1 text-[11px]"
                         />
                         <Button
                           type="button"
@@ -346,7 +397,6 @@ export function MessageRow({
                             onChangeNewListName('');
                           }}
                           size="icon-sm"
-                          className="flex h-7 w-7 items-center justify-center rounded bg-[var(--cv-accent)] text-white cursor-pointer"
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </Button>
@@ -357,37 +407,8 @@ export function MessageRow({
               </div>
             )}
           </div>
-        </div>
-      </div>
-
-      {/* Message Parts — NO bordered card boxes */}
-      <div
-        className={`space-y-2.5 ${
-          alignRight ? 'max-w-[78%] items-end' : 'w-full'
-        }`}
-      >
-        {visibleParts.map((part) => (
-          <MessagePart
-            key={part.part_id}
-            part={part}
-            isUser={isUser}
-            showAsciiHint={showAsciiHint}
-            expanded={Boolean(expandedBlocks[part.part_id])}
-            isEditing={editingPartId === part.part_id}
-            draft={partDraft}
-            onToggleExpanded={() => onToggleBlock(part.part_id)}
-            onEditBlock={() =>
-              onStartEditPart(part.part_id, part.content ?? '', true)
-            }
-            onEditText={() => onStartEditPart(part.part_id, part.content ?? '')}
-            onDraftChange={onChangePartDraft}
-            onCancelEdit={onCancelEditPart}
-            onSaveEdit={() => onSaveEditPart(msg.message_id, part.part_id)}
-            onPrune={() => onPrunePart(msg.message_id, part)}
-            onPurge={() => onPurgePart(msg.message_id, part)}
-          />
-        ))}
-      </div>
-    </article>
+        </MessageFooter>
+      </MessageContent>
+    </ChatMessage>
   );
 }

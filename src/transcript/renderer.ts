@@ -325,8 +325,12 @@
 
   function renderMarkdown(text, options) {
     const placeholders = [];
+    // Random nonce prevents user content that literally contains a placeholder
+    // token from colliding with generated markup and being substituted.
+    const nonce = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    const tokenPrefix = `@@OCV_PH_${nonce}_`;
     const ph = (html) => {
-      const token = `@@OCV_PH_${placeholders.length}@@`;
+      const token = `${tokenPrefix}${placeholders.length}@@`;
       placeholders.push(html);
       return token;
     };
@@ -337,7 +341,8 @@
     html = renderInlineMarkdown(html);
     html = extractBlocks(html, ph);
     html = html.replace(/\n/g, "<br>");
-    html = html.replace(/@@OCV_PH_(\d+)@@/g, (_, idx) => placeholders[Number(idx)] || "");
+    const tokenRegex = new RegExp(`@@OCV_PH_${nonce}_(\\d+)@@`, "g");
+    html = html.replace(tokenRegex, (_, idx) => placeholders[Number(idx)] || "");
     if (options && options.searchQuery) {
       html = applySearchHighlight(html, options.searchQuery);
     }

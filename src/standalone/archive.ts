@@ -76,8 +76,14 @@ function parseTar(bytes: Uint8Array): Map<string, Uint8Array> {
     const size = Number.parseInt(sizeRaw || "0", 8);
     const type = String.fromCharCode(header[156] || 0x30);
     const full = prefix ? `${prefix}/${name}` : name;
+    if (!Number.isFinite(size) || size < 0) {
+      throw new Error(`Invalid tar entry size for ${full}`);
+    }
     offset += 512;
     if (type === "0" || type === "") {
+      if (offset + size > bytes.length) {
+        throw new Error(`Truncated tar entry: ${full}`);
+      }
       entries.set(safePath(full), bytes.slice(offset, offset + size));
     }
     offset += Math.ceil(size / 512) * 512;
@@ -121,6 +127,13 @@ export type ParsedArchive = {
   assets: Map<string, ArchiveAsset>;
 };
 
+const SAFE_ASSET_MIME = /^(?:image\/(?:png|jpe?g|gif|webp|avif|bmp)|text\/plain|application\/pdf)$/;
+
+function sanitizeAssetMime(value: unknown): string {
+  const mime = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return SAFE_ASSET_MIME.test(mime) ? mime : "application/octet-stream";
+}
+
 export async function readArchive(bytes: Uint8Array): Promise<ParsedArchive> {
   const entries = await unpackArchive(bytes);
   const manifestBytes = entries.get("manifest.json");
@@ -153,7 +166,7 @@ export async function readArchive(bytes: Uint8Array): Promise<ParsedArchive> {
     if (!sha || !path || !entries.has(path)) continue;
     assets.set(sha, {
       data: entries.get(path)!,
-      mime: typeof item.mime === "string" ? item.mime : "application/octet-stream",
+      mime: sanitizeAssetMime(item.mime),
     });
   }
   return { manifest, projects, sessions, assets };

@@ -19,7 +19,6 @@ import {
   removeSavedListItem,
   restoreSession,
   scopedUrl,
-  searchSessions,
   trashSession,
   updateSavedList,
   updateSmartList,
@@ -928,55 +927,6 @@ export function useSessionMetadataFor(chatId: string | null) {
     staleTime: 60_000,
     retry: 0,
   });
-}
-
-export function useServerSearch(options: {
-  sourceId: string | null;
-  query: string;
-  role: 'all' | 'user' | 'assistant' | 'tools';
-  enabled: boolean;
-  projects: Project[];
-}) {
-  const { sourceId, query, role, enabled, projects } = options;
-  const debouncedValue = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
-  const debounced = query.trim() ? debouncedValue : '';
-
-  const scope = role === 'user' ? 'user' : role === 'assistant' ? 'assistant' : 'all';
-  const trimmed = debounced.trim();
-  const active = enabled && trimmed.length > 0;
-
-  const searchQuery = useQuery({
-    queryKey: vaultKeys.search(sourceId, trimmed, scope),
-    queryFn: () =>
-      searchSessions(
-        { sourceId, query: trimmed, scope, page: 1, limit: 200 },
-        projects,
-      ),
-    enabled: active,
-    staleTime: 15_000,
-    retry: 0,
-  });
-
-  const ids = useMemo(() => {
-    const set = new Set<string>();
-    if (!searchQuery.data) return set;
-    for (const session of searchQuery.data.sessions) {
-      set.add(encodeChatId(sourceId, session.id));
-    }
-    return set;
-  }, [searchQuery.data, sourceId]);
-
-  return {
-    query: trimmed,
-    ids,
-    loading: active && searchQuery.isFetching,
-    error: searchQuery.error
-      ? searchQuery.error instanceof Error
-        ? searchQuery.error.message
-        : String(searchQuery.error)
-      : null,
-    total: searchQuery.data?.total ?? null,
-  };
 }
 
 export interface LibrarySearchUiHit extends LibrarySearchHit {

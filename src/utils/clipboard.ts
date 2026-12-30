@@ -452,10 +452,6 @@ export function getMessageMarkdown(
     .trim();
 }
 
-export function getMessagePlainText(parts: Part[]): string {
-  return getMessageMarkdown(parts);
-}
-
 export function getChatMarkdown(chat: Chat, options?: ChatCopyOptions): string {
   const lines: string[] = [
     `# ${chat.title}`,
@@ -558,5 +554,3 @@ export function buildStyledMessageHtml(parts: Part[]): string {
 export function buildStyledChatHtml(chat: Chat): string {
   return buildStyledDocumentHtml(getChatMarkdown(chat));
 }
-
-export type ChatCopyFormat = 'text' | 'markdown' | 'styled';

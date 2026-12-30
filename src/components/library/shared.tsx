@@ -13,18 +13,6 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function warningText(warning: unknown): string {
-  if (!warning) return '';
-  if (typeof warning === 'string') return warning;
-  if (typeof warning === 'object') {
-    const record = warning as Record<string, unknown>;
-    const severity = record.severity ? `${String(record.severity)}: ` : '';
-    const message = record.message ?? record.code ?? JSON.stringify(record);
-    return `${severity}${String(message)}`;
-  }
-  return String(warning);
-}
-
 export interface RuleState {
   toolCalls: string;
   reasoning: string;

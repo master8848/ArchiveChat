@@ -320,11 +320,3 @@ export interface PluginInfo {
   description: string;
   enabled: boolean;
 }
-
-export interface StatusState {
-  label?: string;
-  current?: number;
-  total?: number;
-  notice?: boolean;
-  jobId?: string;
-}

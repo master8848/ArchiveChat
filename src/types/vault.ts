@@ -139,29 +139,6 @@ export interface BatchSummary {
   compression_preset: 'standard' | 'balanced' | 'ascii_compact';
 }
 
-export interface ImportBundlePreset {
-  id: string;
-  filename: string;
-  source: SourcePlatform;
-  workspace_hint?: string;
-  chat_count: number;
-  duplicate_count: number;
-  merged_count: number;
-  tombstone_blocked: number;
-  raw_bytes: number;
-  by_class: Record<PartClass, number>;
-  ascii_share: number;
-}
-
-export interface TombstoneRecord {
-  tombstone_id: string;
-  target_type: 'part' | 'chat';
-  target_id: string;
-  label: string;
-  purged_at: string;
-  reason: string;
-}
-
 export interface SnackbarItem {
   id: string;
   message: string;

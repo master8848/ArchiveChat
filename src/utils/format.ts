@@ -3,11 +3,9 @@ import type {
   Message,
   ParsedFilterToken,
   PartClass,
-  QuarantineEntry,
   SearchRole,
   SearchScope,
   SourcePlatform,
-  StorageStats,
   TagMatchMode,
 } from '../types/vault';
 
@@ -205,15 +203,6 @@ export function formatShortDate(iso: string): string {
   });
 }
 
-export function formatTime(iso: string): string {
-  const d = new Date(iso);
-  return d.toLocaleTimeString('en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
-}
-
 export function getChatByteTotals(chat: Chat): {
   raw: number;
   compressed: number;
@@ -248,16 +237,6 @@ export function getChatByteTotals(chat: Chat): {
   }
 
   return { raw, compressed, liveRaw, partCount, classes, stubCount, prunedCount };
-}
-
-export function getChatSizeBytes(chat: Chat): number {
-  return chat.size_bytes ?? getChatByteTotals(chat).compressed;
-}
-
-export function compressionRatio(raw: number, compressed: number): string {
-  if (raw <= 0 || compressed <= 0) return '—';
-  const saved = Math.max(0, Math.round((1 - compressed / raw) * 100));
-  return `${saved}% smaller`;
 }
 
 export function chatMatchesFilters(
@@ -497,48 +476,6 @@ export function chatMatchesFilters(
   return { matched: true, snippet, snippetLabel, matchedMessageId, partClass };
 }
 
-export function buildResumeCommand(chat: Chat): string {
-  const cdPrefix = chat.workspace_path ? `cd ${chat.workspace_path} && ` : '';
-  switch (chat.source) {
-    case 'claude_code':
-      return `${cdPrefix}claude --resume ${chat.source_session_id}`;
-    case 'opencode':
-      return `${cdPrefix}opencode -s ${chat.source_session_id}`;
-    case 'codex':
-      return `${cdPrefix}codex resume ${chat.source_session_id}`;
-    case 'pi':
-      return `${cdPrefix}pi --session ${chat.source_session_id}`;
-    case 'jcode':
-      return `${cdPrefix}jcode replay ${chat.source_session_id}`;
-    default:
-      return `# ${SOURCE_LABELS[chat.source]} session ${chat.source_session_id}`;
-  }
-}
-
-export function buildCompactContextMarkdown(chat: Chat): string {
-  const lines: string[] = [
-    `# ${chat.title}`,
-    `Source: ${SOURCE_LABELS[chat.source]} · Project: ${chat.project_name} · ${formatShortDate(chat.created_at)}`,
-  ];
-  if (chat.note?.trim()) {
-    lines.push('', `> Note: ${chat.note.trim()}`);
-  }
-  if (chat.files_touched && chat.files_touched.length > 0) {
-    lines.push('', `Files touched: ${chat.files_touched.join(', ')}`);
-  }
-  lines.push('');
-  for (const msg of chat.messages) {
-    const textParts = msg.parts
-      .filter((p) => p.state === 'live' && p.class === 'text' && p.content)
-      .map((p) => p.content!.trim());
-    if (textParts.length === 0) continue;
-    lines.push(`## ${msg.role === 'user' ? 'User' : 'Assistant'}`);
-    lines.push(textParts.join('\n\n'));
-    lines.push('');
-  }
-  return lines.join('\n');
-}
-
 export function formatFilterQuerySummary(
   tokens: ParsedFilterToken[],
   freeText: string,
@@ -553,112 +490,4 @@ export function formatFilterQuerySummary(
   }
   if (freeText.trim()) parts.push(`"${freeText.trim()}"`);
   return parts.join(' ') || 'All active chats';
-}
-
-export function computeStorageStats(
-  chats: Chat[],
-  quarantine: QuarantineEntry[],
-  dedupSavedBytes: number,
-  sharedBytes: number,
-  compactedOffset: number
-): StorageStats {
-  const bytesByClass: Record<PartClass, { raw: number; compressed: number }> = {
-    text: { raw: 0, compressed: 0 },
-    thinking: { raw: 0, compressed: 0 },
-    tool_call: { raw: 0, compressed: 0 },
-    tool_output: { raw: 0, compressed: 0 },
-    attachment: { raw: 0, compressed: 0 },
-  };
-
-  let liveChats = 0;
-  let coldChats = 0;
-  let hiddenChats = 0;
-  let trashedChats = 0;
-  let totalMessages = 0;
-  let totalParts = 0;
-  let stubParts = 0;
-  let prunedParts = 0;
-  let purgedParts = 0;
-  let totalRawBytes = 0;
-  let totalCompressedBytes = 0;
-  let trashBytes = 0;
-  let liveThinkingCount = 0;
-  let liveThinkingBytes = 0;
-  let liveToolOutputCount = 0;
-  let liveToolOutputBytes = 0;
-
-  for (const chat of chats) {
-    if (chat.trashed) {
-      trashedChats += 1;
-      const totals = getChatByteTotals(chat);
-      trashBytes += totals.compressed;
-    } else {
-      if (chat.tier === 'cold') coldChats += 1;
-      else liveChats += 1;
-      if (chat.hidden) hiddenChats += 1;
-    }
-
-    totalMessages += chat.messages.length;
-    for (const msg of chat.messages) {
-      for (const part of msg.parts) {
-        totalParts += 1;
-        if (part.state === 'live') {
-          bytesByClass[part.class].raw += part.raw_bytes;
-          bytesByClass[part.class].compressed += part.compressed_bytes;
-          totalRawBytes += part.raw_bytes;
-          totalCompressedBytes += part.compressed_bytes;
-          if (!chat.trashed && part.class === 'thinking') {
-            liveThinkingCount += 1;
-            liveThinkingBytes += part.raw_bytes;
-          }
-          if (!chat.trashed && part.class === 'tool_output') {
-            liveToolOutputCount += 1;
-            liveToolOutputBytes += part.raw_bytes;
-          }
-        } else if (part.state === 'stub') {
-          stubParts += 1;
-        } else if (part.state === 'pruned') {
-          prunedParts += 1;
-        } else if (part.state === 'purged') {
-          purgedParts += 1;
-        }
-      }
-    }
-  }
-
-  const quarantineBytes = quarantine.reduce((sum, q) => sum + q.bytes, 0);
-  const reclaimableBytes = Math.max(
-    0,
-    quarantineBytes + trashBytes + 148200 - compactedOffset
-  );
-
-  const asciiCandidateChats = chats
-    .filter((c) => !c.trashed && c.has_ascii)
-    .sort((a, b) => b.ascii_ratio - a.ascii_ratio);
-
-  return {
-    totalChats: chats.length,
-    liveChats,
-    coldChats,
-    hiddenChats,
-    trashedChats,
-    totalMessages,
-    totalParts,
-    stubParts,
-    prunedParts,
-    purgedParts,
-    totalRawBytes,
-    totalCompressedBytes,
-    bytesByClass,
-    sharedBytes,
-    dedupSavedBytes,
-    quarantineBytes,
-    trashBytes,
-    reclaimableBytes,
-    asciiCandidateChats,
-    liveThinkingCount,
-    liveThinkingBytes,
-    liveToolOutputCount,
-    liveToolOutputBytes,
-  };
 }

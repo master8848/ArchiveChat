@@ -1,15 +1,8 @@
 {
   "name": "archive-chat",
-  "version": "1.7.0",
-  "description": "Local-first app to browse, search, archive, and export AI coding sessions across OpenCode, Pi, Antigravity, Jcode, and an app-owned Library",
-  "bin": {
-    "archive-chat": "bin/cli.js"
-  },
-  "files": [
-    "bin/",
-    "public/",
-    "server/"
-  ],
+  "version": "0.0.1",
+  "type": "module",
+  "description": "Local-first archive for AI agent chats: browse, search, export, and clean sessions by stripping tool calls, reasoning, and other bulky data.",
   "scripts": {
     "dev": "bun run --parallel --no-orphans dev:server dev:web",
     "dev:server": "OCV_PORT=3456 OCV_DEV_PORT_FILE=node_modules/.ocv-dev-port bun run --watch server/launch.ts",
@@ -27,32 +20,6 @@
     "clean:web": "bun -e \"import { rmSync } from 'node:fs'; rmSync('public/assets', { recursive: true, force: true }); rmSync('public/standalone', { recursive: true, force: true });\"",
     "build": "bun run clean:web && vite build && vite build --config vite.standalone.config.ts",
     "dev:web": "vite"
-  },
-  "keywords": [
-    "opencode",
-    "opencode-viewer",
-    "viewer",
-    "sqlite",
-    "sessions",
-    "ai",
-    "cli",
-    "bun",
-    "plugins"
-  ],
-  "author": "master8848",
-  "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/master8848/ArchiveChat.git"
-  },
-  "bugs": {
-    "url": "https://github.com/master8848/ArchiveChat/issues"
-  },
-  "engines": {
-    "bun": ">=1.0.0"
-  },
-  "publishConfig": {
-    "access": "public"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",
@@ -110,5 +77,36 @@
   },
   "patchedDependencies": {
     "@elysia/openapi@2.0.0-rc.2": "patches/@elysia%2Fopenapi@2.0.0-rc.2.patch"
+  },
+  "bin": {
+    "archive-chat": "bin/cli.js"
+  },
+  "files": [
+    "bin/",
+    "public/",
+    "server/"
+  ],
+  "keywords": [
+    "ai-agents",
+    "agent-chat",
+    "chat-archive",
+    "local-first",
+    "session-cleanup",
+    "data-cleanup"
+  ],
+  "author": "master8848",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/master8848/ArchiveChat.git"
+  },
+  "bugs": {
+    "url": "https://github.com/master8848/ArchiveChat/issues"
+  },
+  "engines": {
+    "bun": ">=1.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

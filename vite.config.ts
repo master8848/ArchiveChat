@@ -7,6 +7,11 @@ export default defineConfig({
   root: resolve(import.meta.dirname, "src"),
   publicDir: resolve(import.meta.dirname, "public"),
   plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: {
+      "@": resolve(import.meta.dirname, "src"),
+    },
+  },
   build: {
     outDir: resolve(import.meta.dirname, "public"),
     emptyOutDir: false,

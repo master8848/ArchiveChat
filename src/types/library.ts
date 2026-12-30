@@ -18,6 +18,8 @@ export type ImportSelection = {
   sessionIds?: string[];
   last?: ImportWindow;
   before?: ImportWindow;
+  after?: number;
+  beforeAt?: number;
   timeBasis?: ImportTimeBasis;
 };
 
@@ -50,6 +52,8 @@ export type ImportSelectionBody = {
   selection?: ImportSelection;
   newerThan?: ImportWindow;
   olderThan?: ImportWindow;
+  after?: number;
+  before?: number;
   timeBasis?: ImportTimeBasis;
   presetId?: string;
   includeSubagents?: boolean;

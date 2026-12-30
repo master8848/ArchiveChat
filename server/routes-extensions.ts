@@ -1748,6 +1748,20 @@ function parseImportWindow(raw: unknown): StreamImportDateFilter | undefined {
   return { value, unit };
 }
 
+function parseImportTimestamp(raw: unknown): number | undefined {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) return raw;
+  if (typeof raw === "string" && raw.trim()) {
+    const trimmed = raw.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const numeric = Number(trimmed);
+      if (Number.isFinite(numeric) && numeric >= 0) return numeric;
+    }
+    const parsed = Date.parse(trimmed);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
 async function resolveStreamImportRequest(
   url: URL,
   body: JsonBody,
@@ -1783,6 +1797,8 @@ async function resolveStreamImportRequest(
   const sessionIds = stringList(body.sessionIds) ?? stringList(rawSelection.sessionIds);
   let newerThan = parseImportWindow(body.newerThan) ?? parseImportWindow(rawSelection.last);
   let olderThan = parseImportWindow(body.olderThan) ?? parseImportWindow(rawSelection.before);
+  const after = parseImportTimestamp(body.after) ?? parseImportTimestamp(rawSelection.after);
+  const before = parseImportTimestamp(body.before) ?? parseImportTimestamp(rawSelection.beforeAt);
   const timeBasis =
     body.timeBasis === "created" || rawSelection.timeBasis === "created" ? "created" : "updated";
   if (selectionMode === "all" || selectionMode === "chats") {
@@ -1804,6 +1820,8 @@ async function resolveStreamImportRequest(
     ...(sessionIds ? { sessionIds } : {}),
     ...(newerThan ? { newerThan } : {}),
     ...(olderThan ? { olderThan } : {}),
+    ...(after !== undefined ? { after } : {}),
+    ...(before !== undefined ? { before } : {}),
     timeBasis,
     ...(rulesRequested ? { rules: resolvedRules.rules } : {}),
     ...(resolvedRules.presetId ? { presetId: resolvedRules.presetId } : {}),
@@ -1827,6 +1845,8 @@ async function resolveStreamImportRequest(
       ...(sessionIds ? { sessionIds } : {}),
       ...(newerThan ? { last: newerThan } : {}),
       ...(olderThan ? { before: olderThan } : {}),
+      ...(after !== undefined ? { after } : {}),
+      ...(before !== undefined ? { beforeAt: before } : {}),
       timeBasis,
     },
   };

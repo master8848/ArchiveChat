@@ -482,6 +482,58 @@ describe("StreamImportService selection", () => {
     });
     expect(ids(byCreated)).toEqual(["updated-old-created-recent"]);
   });
+
+  test("filters by absolute after and before timestamps", async () => {
+    const source = buildFixture(now);
+    const service = new StreamImportService();
+
+    const range = await service.preflight({
+      sourceStore: source.store,
+      after: now - 4 * DAY,
+      before: now - DAY,
+      now,
+    });
+    expect(ids(range)).toEqual(["s-mid"]);
+
+    const afterOnly = await service.preflight({
+      sourceStore: source.store,
+      after: now - 4 * DAY,
+      now,
+    });
+    expect(ids(afterOnly)).toEqual(["s-mid", "s-recent"]);
+
+    const beforeOnly = await service.preflight({
+      sourceStore: source.store,
+      before: now - 4 * DAY,
+      now,
+    });
+    expect(ids(beforeOnly)).toEqual(["s-old"]);
+  });
+
+  test("absolute date range respects created time basis", async () => {
+    const source = fakeSource({
+      sessions: [
+        makeSession("updated-recent-created-old", now - HOUR, { createdAt: now - 10 * DAY }),
+        makeSession("updated-old-created-recent", now - 10 * DAY, { createdAt: now - HOUR }),
+      ],
+    });
+    const service = new StreamImportService();
+
+    const byUpdated = await service.preflight({
+      sourceStore: source.store,
+      after: now - 2 * HOUR,
+      now,
+    });
+    expect(ids(byUpdated)).toEqual(["updated-recent-created-old"]);
+
+    const byCreated = await service.preflight({
+      sourceStore: source.store,
+      after: now - 2 * HOUR,
+      timeBasis: "created",
+      now,
+    });
+    expect(ids(byCreated)).toEqual(["updated-old-created-recent"]);
+  });
 });
 
 describe("StreamImportService execute", () => {

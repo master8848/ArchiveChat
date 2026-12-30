@@ -40,6 +40,8 @@ export type StreamImportSelection = {
   sessionIds?: string[];
   olderThan?: StreamImportDateFilter;
   newerThan?: StreamImportDateFilter;
+  after?: number;
+  beforeAt?: number;
   timeBasis?: StreamImportTimeBasis;
   includeSubagents?: boolean;
 };
@@ -108,6 +110,8 @@ export type StreamImportInput = {
   sessionIds?: string[];
   olderThan?: StreamImportDateFilter;
   newerThan?: StreamImportDateFilter;
+  after?: number;
+  before?: number;
   olderThanDays?: number;
   timeBasis?: StreamImportTimeBasis;
   rules?: CleanupRules;
@@ -525,6 +529,10 @@ export class StreamImportService {
     const rules = options.rules ?? input.rules;
     const olderThan = options.olderThan ?? normalizeOlderThan(input);
     const newerThan = options.newerThan ?? input.newerThan;
+    const after =
+      typeof input.after === "number" && Number.isFinite(input.after) ? input.after : undefined;
+    const before =
+      typeof input.before === "number" && Number.isFinite(input.before) ? input.before : undefined;
     const timeBasis: StreamImportTimeBasis =
       input.timeBasis === "created" ? "created" : "updated";
     const tagMap =
@@ -573,6 +581,12 @@ export class StreamImportService {
       if (!reason && olderThan) {
         const cutoff = now - Math.max(0, olderThan.value) * unitMs(olderThan.unit);
         if (filterTime === null || filterTime > cutoff) reason = "too_recent";
+      }
+      if (!reason && after !== undefined) {
+        if (filterTime === null || filterTime < after) reason = "too_old";
+      }
+      if (!reason && before !== undefined) {
+        if (filterTime === null || filterTime > before) reason = "too_recent";
       }
       const eligible = reason === undefined;
       entries.push({
@@ -1181,6 +1195,12 @@ export class StreamImportService {
         ...(input.sessionIds?.length ? { sessionIds: Array.from(new Set(input.sessionIds)) } : {}),
         ...(normalizeOlderThan(input) ? { olderThan: normalizeOlderThan(input)! } : {}),
         ...(input.newerThan ? { newerThan: input.newerThan } : {}),
+        ...(typeof input.after === "number" && Number.isFinite(input.after)
+          ? { after: input.after }
+          : {}),
+        ...(typeof input.before === "number" && Number.isFinite(input.before)
+          ? { beforeAt: input.before }
+          : {}),
         timeBasis: input.timeBasis === "created" ? "created" : "updated",
         includeSubagents,
       },

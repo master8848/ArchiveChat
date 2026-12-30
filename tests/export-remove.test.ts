@@ -315,6 +315,47 @@ describe("library export route removal and vendor import", () => {
       store.close?.();
     }
   });
+
+  test("POST /api/imports/preview filters by absolute dates and explicit chat ids", async () => {
+    const dir = makeTempDir("ocv-import-dates-");
+    const path = join(dir, "v1.db");
+    const db = createV1Db(path);
+    db.close();
+    const store = new OpenCodeV1Store({ kind: "sqlite", path }, false);
+    const library = new DrizzleLibraryStore(join(dir, "lib.db"));
+    const handler = createHandler({ store, library, fullMode: true });
+    const preview = async (body: Record<string, unknown>) => {
+      const res = await handler(
+        new Request("http://local/api/imports/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sourceId: "opencode-v1", ...body }),
+        }),
+      );
+      expect(res.status).toBe(200);
+      return (await res.json()) as Record<string, any>;
+    };
+    try {
+      const ts = 1_700_000_000_000;
+      const after = await preview({ after: ts + 850 });
+      expect(after.preflight.eligibleRoots).toEqual(["ses_1"]);
+      expect(after.selection.after).toBe(ts + 850);
+
+      const before = await preview({ before: ts + 850 });
+      expect(before.preflight.eligibleRoots).toEqual(["ses_2"]);
+      expect(before.selection.beforeAt).toBe(ts + 850);
+
+      const created = await preview({ after: ts + 150, timeBasis: "created" });
+      expect(created.preflight.eligibleRoots).toEqual(["ses_2"]);
+
+      const picked = await preview({
+        selection: { mode: "chats", sessionIds: ["ses_2"] },
+      });
+      expect(picked.preflight.eligibleRoots).toEqual(["ses_2"]);
+    } finally {
+      store.close?.();
+    }
+  });
 });
 
 describe("job retry", () => {

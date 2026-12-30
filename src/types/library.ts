@@ -4,6 +4,8 @@ export type ImportMode = 'copy' | 'clear';
 
 export type ImportUnit = 'days' | 'hours';
 
+export type ImportTimeBasis = 'updated' | 'created';
+
 export type ImportWindow = {
   value: number;
   unit: ImportUnit;
@@ -16,6 +18,7 @@ export type ImportSelection = {
   sessionIds?: string[];
   last?: ImportWindow;
   before?: ImportWindow;
+  timeBasis?: ImportTimeBasis;
 };
 
 export type ImportRecord = {
@@ -47,6 +50,7 @@ export type ImportSelectionBody = {
   selection?: ImportSelection;
   newerThan?: ImportWindow;
   olderThan?: ImportWindow;
+  timeBasis?: ImportTimeBasis;
   presetId?: string;
   includeSubagents?: boolean;
   confirmIrreversible?: boolean;

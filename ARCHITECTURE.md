@@ -264,8 +264,8 @@ Chat transcript:
 
 Design-system lint:
 
-- `.oxlintrc.json` registers `@shadcn/lint` through Oxlint `jsPlugins`. `bun run lint:shadcn` runs `oxlint src`.
-- No `@shadcn/lint` rules are enabled yet. Choose and configure rules in `.oxlintrc.json`; see the plugin rules documentation. Keep `bun run lint` for the existing Bun linter.
+- `.oxlintrc.json` registers `@shadcn/lint` through `jsPlugins`, which Bun's native linter reads and runs in JavaScript. `bun run lint` covers Bun's built-in rules and the plugin; `bun run lint:shadcn` runs the same setup over `src`.
+- No `@shadcn/lint` rules are enabled yet. Choose and configure rules in `.oxlintrc.json`; see the plugin rules documentation.
 - `components.json` provides the component directory and theme discovery used by the plugin. Resolve any future design-system findings in component variants or feature code instead of adding lint suppressions.
 
 Streamdown and KaTeX:

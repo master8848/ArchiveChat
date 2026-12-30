@@ -517,7 +517,15 @@ describe("collection policies", () => {
     const path = join(dir, "mixed.db");
     const db = createV1Db(path, true);
     db.close();
-    const store = new OpenCodeV2Store({ kind: "sqlite", path });
+    const baseStore = new OpenCodeV2Store({ kind: "sqlite", path });
+    const store = Object.assign(
+      Object.create(Object.getPrototypeOf(baseStore)),
+      baseStore,
+      {
+        capabilities: { ...baseStore.capabilities, evict: false, evictAlpha: false },
+        evictSessions: undefined,
+      },
+    ) as OpenCodeV2Store;
     const library = new DrizzleLibraryStore(join(dir, "lib.db"));
     const handler = createHandler({ store, library, fullMode: true });
 

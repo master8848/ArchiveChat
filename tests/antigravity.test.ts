@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { AntigravityStore } from "../server/adapters/antigravity";
 import { antigravityPayloadCodec } from "../server/adapters/codecs/antigravity";
@@ -155,5 +157,35 @@ describe("Antigravity adapter and protobuf codec", () => {
     expect(md).toContain("# Agy Main Session");
     expect(md).toContain("Tool: view_file");
     expect(md).toContain("## Subagents");
+  });
+
+  test("alpha evict removes the conversation tree, FTS entries, and related artifacts", async () => {
+    const { root, store } = setup();
+    expect(store.capabilities.evict).toBe(true);
+    expect(store.capabilities.evictAlpha).toBe(true);
+    const brainDir = join(root, "brain", "agy-main");
+    mkdirSync(brainDir, { recursive: true });
+    writeFileSync(join(brainDir, "note.txt"), "artifact");
+    const annotationsDir = join(root, "annotations");
+    mkdirSync(annotationsDir, { recursive: true });
+    writeFileSync(join(annotationsDir, "agy-main.pbtxt"), 'title:"Agy Main Session"');
+
+    const result = await store.evictSessions!(["agy-main"], { includeSubagents: true });
+    expect(result.evicted).toEqual(["agy-main"]);
+    expect(result.failed).toEqual([]);
+    expect(await store.getSession("agy-main")).toBeNull();
+    expect(await store.getSession("agy-child")).toBeNull();
+    expect(existsSync(join(root, "conversations", "agy-main.db"))).toBe(false);
+    expect(existsSync(join(root, "conversations", "agy-child.db"))).toBe(false);
+    expect(existsSync(brainDir)).toBe(false);
+    expect(existsSync(join(annotationsDir, "agy-main.pbtxt"))).toBe(false);
+    const search = await store.searchSessions({
+      page: 1,
+      limit: 20,
+      offset: 0,
+      q: "ftsneedle",
+      scope: "all",
+    });
+    expect(search.total).toBe(0);
   });
 });

@@ -31,6 +31,7 @@ export type Capabilities = {
   checkpoint: boolean;
   live: boolean;
   evict?: boolean;
+  evictAlpha?: boolean;
 };
 
 export type Project = {

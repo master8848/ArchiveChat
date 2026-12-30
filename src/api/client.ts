@@ -121,6 +121,10 @@ export async function openSource(path: string, vendor?: string): Promise<any> {
   return fetchJson("/api/sources/open", jsonBody("POST", { path, vendor }));
 }
 
+export async function revealSourceFolder(sourceId: string): Promise<any> {
+  return fetchJson("/api/sources/reveal", jsonBody("POST", { sourceId }));
+}
+
 export async function getProjects(sourceId?: string | null): Promise<Project[]> {
   const payload = await fetchJson(scopedUrl("/api/projects", sourceId));
   return extractProjects(payload).map((item, index) => normalizeProject(item, index));

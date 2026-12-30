@@ -457,6 +457,31 @@ describe("StreamImportService selection", () => {
     expect(result.counts.messages).toBe(2);
     expect(result.counts.events).toBe(1);
   });
+
+  test("timeBasis created filters by creation time instead of last modified", async () => {
+    const source = fakeSource({
+      sessions: [
+        makeSession("updated-recent-created-old", now - 2 * HOUR, { createdAt: now - 10 * DAY }),
+        makeSession("updated-old-created-recent", now - 10 * DAY, { createdAt: now - 2 * HOUR }),
+      ],
+    });
+    const service = new StreamImportService();
+
+    const byUpdated = await service.preflight({
+      sourceStore: source.store,
+      newerThan: { value: 24, unit: "hours" },
+      now,
+    });
+    expect(ids(byUpdated)).toEqual(["updated-recent-created-old"]);
+
+    const byCreated = await service.preflight({
+      sourceStore: source.store,
+      newerThan: { value: 24, unit: "hours" },
+      timeBasis: "created",
+      now,
+    });
+    expect(ids(byCreated)).toEqual(["updated-old-created-recent"]);
+  });
 });
 
 describe("StreamImportService execute", () => {

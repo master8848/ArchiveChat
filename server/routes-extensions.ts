@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 
 import { applyCleanupToPack } from "./cleanup";
 import type { LibraryStore, SessionStore } from "./core/ports";
@@ -784,6 +784,33 @@ async function handleSourceRoutes(
     const vendor = typeof body.vendor === "string" ? body.vendor : undefined;
     const source = await ctx.sourceHub.openPath(path, vendor);
     return json({ ok: true, source, activeSourceId: ctx.sourceHub.activeSourceId });
+  }
+  if (pathname === "/api/sources/reveal" && req.method === "POST") {
+    const body = (await readJson(req)) ?? {};
+    const sourceId = typeof body.sourceId === "string" ? body.sourceId.trim() : "";
+    if (!sourceId) return badRequest("sourceId is required");
+    const source = ctx.sourceHub.getRegistration(sourceId);
+    if (!source) return notFound("Source not found");
+    const target = source.path ? resolve(source.path) : "";
+    if (!target || !existsSync(target)) return notFound("Source path not found");
+    const stat = statSync(target);
+    const isDir = stat.isDirectory();
+    const cmd =
+      process.platform === "darwin"
+        ? isDir
+          ? ["open", target]
+          : ["open", "-R", target]
+        : process.platform === "win32"
+          ? isDir
+            ? ["explorer.exe", target]
+            : ["explorer.exe", `/select,${target}`]
+          : ["xdg-open", isDir ? target : dirname(target)];
+    try {
+      Bun.spawn(cmd, { stdout: "ignore", stderr: "ignore" });
+    } catch (error) {
+      throw new StoreError(`Unable to open source folder: ${String(error)}`, 500);
+    }
+    return json({ ok: true, path: target });
   }
   return null;
 }
@@ -1756,6 +1783,8 @@ async function resolveStreamImportRequest(
   const sessionIds = stringList(body.sessionIds) ?? stringList(rawSelection.sessionIds);
   let newerThan = parseImportWindow(body.newerThan) ?? parseImportWindow(rawSelection.last);
   let olderThan = parseImportWindow(body.olderThan) ?? parseImportWindow(rawSelection.before);
+  const timeBasis =
+    body.timeBasis === "created" || rawSelection.timeBasis === "created" ? "created" : "updated";
   if (selectionMode === "all" || selectionMode === "chats") {
     newerThan = undefined;
     olderThan = undefined;
@@ -1775,6 +1804,7 @@ async function resolveStreamImportRequest(
     ...(sessionIds ? { sessionIds } : {}),
     ...(newerThan ? { newerThan } : {}),
     ...(olderThan ? { olderThan } : {}),
+    timeBasis,
     ...(rulesRequested ? { rules: resolvedRules.rules } : {}),
     ...(resolvedRules.presetId ? { presetId: resolvedRules.presetId } : {}),
     ...(resolvedRules.presetName ? { presetName: resolvedRules.presetName } : {}),
@@ -1797,6 +1827,7 @@ async function resolveStreamImportRequest(
       ...(sessionIds ? { sessionIds } : {}),
       ...(newerThan ? { last: newerThan } : {}),
       ...(olderThan ? { before: olderThan } : {}),
+      timeBasis,
     },
   };
 }

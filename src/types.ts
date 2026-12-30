@@ -7,6 +7,7 @@ export interface Capabilities {
   vacuum?: boolean;
   checkpoint?: boolean;
   evict?: boolean;
+  evictAlpha?: boolean;
   [key: string]: unknown;
 }
 
@@ -187,7 +188,15 @@ export interface MovePreflight {
   eligibleRoots?: string[];
   counts?: { sessions?: number; messages?: number; events?: number; bytes?: number };
   skipped?: { sessionId: string; reason: string }[];
-  entries?: { rootId: string; eligible: boolean; reason?: string }[];
+  entries?: {
+    rootId: string;
+    eligible: boolean;
+    reason?: string;
+    title?: string | null;
+    active?: boolean;
+    createdAt?: number | null;
+    updatedAt?: number | null;
+  }[];
   [key: string]: unknown;
 }
 

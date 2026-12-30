@@ -34,10 +34,13 @@ export type StreamImportDateFilter = {
   unit: "days" | "hours";
 };
 
+export type StreamImportTimeBasis = "updated" | "created";
+
 export type StreamImportSelection = {
   sessionIds?: string[];
   olderThan?: StreamImportDateFilter;
   newerThan?: StreamImportDateFilter;
+  timeBasis?: StreamImportTimeBasis;
   includeSubagents?: boolean;
 };
 
@@ -106,6 +109,7 @@ export type StreamImportInput = {
   olderThan?: StreamImportDateFilter;
   newerThan?: StreamImportDateFilter;
   olderThanDays?: number;
+  timeBasis?: StreamImportTimeBasis;
   rules?: CleanupRules;
   presetId?: string;
   presetName?: string;
@@ -253,6 +257,13 @@ async function collectTree(
 function parseUpdatedAt(session: Session): number | null {
   if (typeof session.updatedAt === "number" && Number.isFinite(session.updatedAt)) {
     return session.updatedAt;
+  }
+  return null;
+}
+
+function parseCreatedAt(session: Session): number | null {
+  if (typeof session.createdAt === "number" && Number.isFinite(session.createdAt)) {
+    return session.createdAt;
   }
   return null;
 }
@@ -514,6 +525,8 @@ export class StreamImportService {
     const rules = options.rules ?? input.rules;
     const olderThan = options.olderThan ?? normalizeOlderThan(input);
     const newerThan = options.newerThan ?? input.newerThan;
+    const timeBasis: StreamImportTimeBasis =
+      input.timeBasis === "created" ? "created" : "updated";
     const tagMap =
       rules?.scope && (rules.scope.tags?.length || this.library || input.library)
         ? await this.collectTagMap(this.library ?? input.library!)
@@ -537,10 +550,15 @@ export class StreamImportService {
       const sessions = tree.sessions;
       const active = (await Promise.all(sessions.map((s) => sessionIsActive(source, s)))).some(Boolean);
       let maxUpdated: number | null = null;
+      let maxCreated: number | null = null;
       for (const s of sessions) {
         const updated = parseUpdatedAt(s);
         if (updated !== null && (maxUpdated === null || updated > maxUpdated)) maxUpdated = updated;
+        const created = parseCreatedAt(s);
+        if (created !== null && (maxCreated === null || created > maxCreated)) maxCreated = created;
       }
+      const rootCreated = parseCreatedAt(root) ?? maxCreated;
+      const filterTime = timeBasis === "created" ? rootCreated : maxUpdated;
       let reason: string | undefined;
       if (!supported) {
         reason = "not_supported";
@@ -550,17 +568,18 @@ export class StreamImportService {
         reason = "scope";
       } else if (newerThan) {
         const cutoff = now - Math.max(0, newerThan.value) * unitMs(newerThan.unit);
-        if (maxUpdated === null || maxUpdated < cutoff) reason = "too_old";
+        if (filterTime === null || filterTime < cutoff) reason = "too_old";
       }
       if (!reason && olderThan) {
         const cutoff = now - Math.max(0, olderThan.value) * unitMs(olderThan.unit);
-        if (maxUpdated === null || maxUpdated > cutoff) reason = "too_recent";
+        if (filterTime === null || filterTime > cutoff) reason = "too_recent";
       }
       const eligible = reason === undefined;
       entries.push({
         rootId,
         treeIds,
         updatedAt: maxUpdated,
+        createdAt: rootCreated,
         title: root.title,
         active,
         eligible,
@@ -1162,6 +1181,7 @@ export class StreamImportService {
         ...(input.sessionIds?.length ? { sessionIds: Array.from(new Set(input.sessionIds)) } : {}),
         ...(normalizeOlderThan(input) ? { olderThan: normalizeOlderThan(input)! } : {}),
         ...(input.newerThan ? { newerThan: input.newerThan } : {}),
+        timeBasis: input.timeBasis === "created" ? "created" : "updated",
         includeSubagents,
       },
       rules: input.rules ?? null,

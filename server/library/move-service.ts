@@ -18,6 +18,7 @@ export type MovePreflightEntry = {
   rootId: string;
   treeIds: string[];
   updatedAt: number | null;
+  createdAt?: number | null;
   title: string | null;
   active: boolean;
   eligible: boolean;

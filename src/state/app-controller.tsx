@@ -54,9 +54,11 @@ import type {
   SourcePlatform,
   TagMatchMode,
   ThemeMode,
+  ThemePreset,
+  ThemeRadius,
 } from '../types/vault';
 import type { LibraryPruneClass, LibraryPruneScope } from '../types/library';
-import { formatBytes } from '../utils/format';
+import { formatBytes, isPlaceholderTitle, titleFromMessages } from '../utils/format';
 
 type CleanupClass = 'thinking' | 'tool_call' | 'tool_output' | 'all_tools';
 
@@ -92,6 +94,53 @@ function screenForPathname(pathname: string): ScreenId {
 }
 
 const SETTINGS_TABS: SettingsTabId[] = ['general', 'storage', 'export'];
+const THEME_MODE_STORAGE_KEY = 'ocv.theme';
+const THEME_PRESET_STORAGE_KEY = 'ocv.themePreset';
+const THEME_RADIUS_STORAGE_KEY = 'ocv.themeRadius';
+const THEME_PRESETS: ThemePreset[] = [
+  'luma',
+  'github',
+  'chatgpt',
+  'claude',
+  'classic',
+];
+const THEME_RADIUS_VALUES: Record<ThemeRadius, string> = {
+  sharp: '0rem',
+  small: '0.45rem',
+  medium: '0.625rem',
+  large: '0.8rem',
+};
+
+function readStoredThemeMode(): ThemeMode {
+  try {
+    const stored = window.localStorage.getItem(THEME_MODE_STORAGE_KEY);
+    return stored === 'light' || stored === 'dark' ? stored : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+function readStoredThemePreset(): ThemePreset {
+  try {
+    const stored = window.localStorage.getItem(THEME_PRESET_STORAGE_KEY);
+    return stored && (THEME_PRESETS as string[]).includes(stored)
+      ? (stored as ThemePreset)
+      : 'luma';
+  } catch {
+    return 'luma';
+  }
+}
+
+function readStoredThemeRadius(): ThemeRadius {
+  try {
+    const stored = window.localStorage.getItem(THEME_RADIUS_STORAGE_KEY);
+    return stored && stored in THEME_RADIUS_VALUES
+      ? (stored as ThemeRadius)
+      : 'small';
+  } catch {
+    return 'small';
+  }
+}
 
 function useAppControllerState() {
   const navigate = useNavigate();
@@ -126,7 +175,9 @@ function useAppControllerState() {
   const activeScreen = screenForPathname(location.pathname);
   const settingsTab: SettingsTabId = routeSettingsTab ?? 'general';
 
-  const [theme, setTheme] = useState<ThemeMode>('dark');
+  const [theme, setTheme] = useState<ThemeMode>(readStoredThemeMode);
+  const [themePreset, setThemePreset] = useState<ThemePreset>(readStoredThemePreset);
+  const [themeRadius, setThemeRadius] = useState<ThemeRadius>(readStoredThemeRadius);
   const [railSide, setRailSide] = useState<RailSide>('left');
   const [chatLayout, setChatLayout] = useState<ChatLayoutMode>('stacked');
   const [drawerExpanded, setDrawerExpanded] = useState(true);
@@ -203,8 +254,12 @@ function useAppControllerState() {
         }
         const cached = detailCache[chat.chat_id];
         if (cached) {
+          const fallbackTitle = isPlaceholderTitle(next.title)
+            ? titleFromMessages(cached.messages)
+            : null;
           next = {
             ...next,
+            ...(fallbackTitle ? { title: fallbackTitle } : {}),
             messages: cached.messages,
             has_ascii: cached.hasAscii || next.has_ascii,
             ascii_ratio: cached.hasAscii ? cached.asciiRatio : next.ascii_ratio,
@@ -259,8 +314,19 @@ function useAppControllerState() {
   }, []);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
-  }, [theme]);
+    const root = document.documentElement;
+    root.classList.toggle('dark', theme === 'dark');
+    root.dataset.themePreset = themePreset;
+    root.style.colorScheme = theme;
+    root.style.setProperty('--radius', THEME_RADIUS_VALUES[themeRadius]);
+    try {
+      window.localStorage.setItem(THEME_MODE_STORAGE_KEY, theme);
+      window.localStorage.setItem(THEME_PRESET_STORAGE_KEY, themePreset);
+      window.localStorage.setItem(THEME_RADIUS_STORAGE_KEY, themeRadius);
+    } catch {
+      /* localStorage unavailable */
+    }
+  }, [theme, themePreset, themeRadius]);
 
   useEffect(() => {
     if (vault.error) {
@@ -322,6 +388,13 @@ function useAppControllerState() {
 
   const handleFilterByTag = (tag: string) => {
     setFilterTokens([{ key: 'tag', value: tag }]);
+    setFilterFreeText('');
+    void navigate({ to: '/chats', search: {} });
+    setFocusSearchToken((t) => t + 1);
+  };
+
+  const handleFilterByImport = (importId: string) => {
+    setFilterTokens([{ key: 'import', value: importId }]);
     setFilterFreeText('');
     void navigate({ to: '/chats', search: {} });
     setFocusSearchToken((t) => t + 1);
@@ -692,10 +765,13 @@ function useAppControllerState() {
     }
   };
 
-  const performDeleteMessage = async (chatId: string, messageId: string) => {
+  const performDeleteMessage = async (chatId: string, messageIds: string | string[]) => {
     const { sourceId, sessionId } = decodeChatId(chatId);
+    const ids = Array.isArray(messageIds) ? messageIds : [messageIds];
     try {
-      await deleteLibraryMessage(sessionId, messageId);
+      for (const messageId of ids) {
+        await deleteLibraryMessage(sessionId, messageId);
+      }
       setDetailCache((prev) => {
         const entry = prev[chatId];
         if (!entry) return prev;
@@ -703,7 +779,11 @@ function useAppControllerState() {
           ...prev,
           [chatId]: {
             ...entry,
-            messages: entry.messages.filter((m) => m.message_id !== messageId),
+            messages: entry.messages.filter(
+              (m) =>
+                !ids.includes(m.message_id) &&
+                !m.source_message_ids?.some((id) => ids.includes(id))
+            ),
           },
         };
       });
@@ -714,16 +794,18 @@ function useAppControllerState() {
     }
   };
 
-  const handleDeleteMessage = (chatId: string, messageId: string) => {
+  const handleDeleteMessage = (chatId: string, messageIds: string | string[]) => {
+    const ids = Array.isArray(messageIds) ? messageIds : [messageIds];
     setConfirmConfig({
       title: 'Delete message permanently?',
       description:
         'This removes the message and its parts from the Library copy. This cannot be undone.',
-      detailNote: `Message: ${messageId}`,
+      detailNote:
+        ids.length === 1 ? `Message: ${ids[0]}` : `Messages: ${ids.join(', ')}`,
       confirmLabel: 'Delete message',
       destructive: true,
       onConfirm: () => {
-        void performDeleteMessage(chatId, messageId);
+        void performDeleteMessage(chatId, ids);
       },
     });
   };
@@ -913,8 +995,12 @@ function useAppControllerState() {
         format: exportFormat,
         sourceId,
       });
-      downloadBlob(blob, filename);
-      showSnackbar(`Exported "${chat.title}" to ${filename}`);
+      const expectedExt = exportFormat === 'mbsksacc' ? 'mbsksacc' : 'md';
+      const safeFilename = filename.toLowerCase().endsWith(`.${expectedExt}`)
+        ? filename
+        : `${filename.replace(/\.[^./\\]+$/, '') || chat.title || 'session'}.${expectedExt}`;
+      downloadBlob(blob, safeFilename);
+      showSnackbar(`Exported "${chat.title}" to ${safeFilename}`);
     } catch (error) {
       showSnackbar(`Export failed: ${(error as Error).message}`);
     }
@@ -1006,6 +1092,10 @@ function useAppControllerState() {
     // ui state
     theme,
     setTheme,
+    themePreset,
+    setThemePreset,
+    themeRadius,
+    setThemeRadius,
     railSide,
     setRailSide,
     chatLayout,
@@ -1036,6 +1126,7 @@ function useAppControllerState() {
     // handlers
     handleSwitchSource,
     handleFilterByTag,
+    handleFilterByImport,
     handleToggleHidden,
     handleRenameProject,
     handleRenameChat,

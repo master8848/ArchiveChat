@@ -1,10 +1,15 @@
+import { useEffect, useState } from 'react';
 import type { RefObject } from 'react';
 import {
+  Activity as ActivityIcon,
   BookmarkPlus,
   Bot,
   Check,
+  ClipboardCopy,
   Clock,
   Copy,
+  FileCode2,
+  FileText,
   MessageSquare,
   MoreHorizontal,
   Pencil,
@@ -12,14 +17,38 @@ import {
   Trash2,
   UserRound,
 } from 'lucide-react';
-import type { Message, Part, SavedList } from '../../types/vault';
-import { getFirstTextSnippet } from './helpers';
+import type {
+  Message,
+  MessageComment,
+  Part,
+  SavedList,
+  SourcePlatform,
+} from '../../types/vault';
+import {
+  getFirstTextSnippet,
+  getVisibleParts,
+  isActivityPart,
+  messageMatchesId,
+  summarizeActivity,
+} from './helpers';
+import { loadCommentAuthor, saveCommentAuthor } from './comments';
 import { MessagePart } from './MessagePart';
 import type { ListPickerMode, ListReferenceItem } from './types';
 import { Avatar, AvatarFallback } from '../ui/avatar';
 import { Bubble, BubbleContent } from '../ui/bubble';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
+import { SourceIcon } from '../ui/source-icon';
+import { Textarea } from '../ui/textarea';
+import {
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceDescription,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from '../ui/trace';
 import {
   Message as ChatMessage,
   MessageAvatar,
@@ -33,12 +62,13 @@ export interface MessageRowProps {
   chatId: string;
   chatTitle: string;
   sourceLabel: string;
+  source?: SourcePlatform;
   alignRight: boolean;
   highlightMessageId: string | null;
   findQuery: string;
   showThinking: boolean;
   showTools: boolean;
-  showAsciiHint: boolean;
+  showAsciiHint?: boolean;
   savedLists: SavedList[];
   expandedBlocks: Record<string, boolean>;
   editingPartId: string | null;
@@ -53,6 +83,8 @@ export interface MessageRowProps {
   onSetListPickerMode: (mode: ListPickerMode | null) => void;
   onChangeNewListName: (value: string) => void;
   onCopyMessage: (msgId: string, parts: Part[]) => void;
+  onCopyMessageMarkdown?: (msgId: string, parts: Part[]) => void;
+  onCopyMessageStyled?: (msgId: string, parts: Part[]) => void;
   onStartEditPart: (partId: string, content: string, expand?: boolean) => void;
   onCancelEditPart: () => void;
   onSaveEditPart: (msgId: string, partId: string) => void;
@@ -62,7 +94,9 @@ export interface MessageRowProps {
   onPurgePart: (msgId: string, part: Part) => void;
   onAddToList: (listId: string, item: ListReferenceItem) => void;
   onCreateListAndAdd: (listName: string, item: ListReferenceItem) => void;
-  onDeleteMessage?: (chatId: string, messageId: string) => void;
+  onDeleteMessage?: (chatId: string, messageIds: string | string[]) => void;
+  comments?: MessageComment[];
+  onAddComment?: (msgId: string, text: string, author: string) => void;
 }
 
 export function MessageRow({
@@ -70,12 +104,12 @@ export function MessageRow({
   chatId,
   chatTitle,
   sourceLabel,
+  source,
   alignRight,
   highlightMessageId,
   findQuery,
   showThinking,
   showTools,
-  showAsciiHint,
   savedLists,
   expandedBlocks,
   editingPartId,
@@ -90,6 +124,8 @@ export function MessageRow({
   onSetListPickerMode,
   onChangeNewListName,
   onCopyMessage,
+  onCopyMessageMarkdown,
+  onCopyMessageStyled,
   onStartEditPart,
   onCancelEditPart,
   onSaveEditPart,
@@ -100,8 +136,22 @@ export function MessageRow({
   onAddToList,
   onCreateListAndAdd,
   onDeleteMessage,
+  comments,
+  onAddComment,
 }: MessageRowProps) {
+  const [commentOpen, setCommentOpen] = useState(false);
+  const [commentText, setCommentText] = useState('');
+  const [commentAuthor, setCommentAuthor] = useState(() => loadCommentAuthor());
+
+  useEffect(() => {
+    if (!menuOpen) {
+      setCommentOpen(false);
+      setCommentText('');
+    }
+  }, [menuOpen]);
+
   const isUser = msg.role === 'user';
+  const isSystem = Boolean(msg.system);
   const q = findQuery.trim().toLowerCase();
   const matchesFind =
     Boolean(q) &&
@@ -109,18 +159,58 @@ export function MessageRow({
       (p) =>
         p.state === 'live' && (p.content ?? '').toLowerCase().includes(q)
     );
-  const isHighlighted = highlightMessageId === msg.message_id || matchesFind;
+  const isHighlighted = messageMatchesId(msg, highlightMessageId) || matchesFind;
 
-  const visibleParts = msg.parts.filter((p) => {
-    if (p.class === 'thinking' && !showThinking) return false;
-    if (
-      (p.class === 'tool_call' || p.class === 'tool_output') &&
-      !showTools
-    ) {
-      return false;
-    }
-    return true;
-  });
+  const visibleParts = getVisibleParts(msg.parts, showThinking, showTools);
+
+  if (visibleParts.length === 0) return null;
+
+  const activityParts =
+    !isUser && !isSystem ? visibleParts.filter((part) => isActivityPart(part)) : [];
+  const textParts =
+    !isUser && !isSystem
+      ? visibleParts.filter((part) => !isActivityPart(part))
+      : visibleParts;
+  const groupKey = `group:${msg.message_id}`;
+  const groupExpanded = expandedBlocks[groupKey] ?? false;
+  const systemKey = `system:${msg.message_id}`;
+  const systemExpanded = expandedBlocks[systemKey] ?? false;
+  const messageComments = comments?.filter(
+    (comment) => messageMatchesId(msg, comment.message_id)
+  );
+
+  const ownerMessageId = (part: Part) =>
+    msg.part_message_ids?.[part.part_id] ?? msg.message_id;
+
+  const renderPart = (part: Part) => (
+    <MessagePart
+      key={part.part_id}
+      part={part}
+      expanded={expandedBlocks[part.part_id] ?? false}
+      isEditing={editingPartId === part.part_id}
+      draft={partDraft}
+      onToggleExpanded={() => onToggleBlock(part.part_id)}
+      onEditBlock={() =>
+        onStartEditPart(part.part_id, part.content ?? '', true)
+      }
+      onEditText={() => onStartEditPart(part.part_id, part.content ?? '')}
+      onDraftChange={onChangePartDraft}
+      onCancelEdit={onCancelEditPart}
+      onSaveEdit={() => onSaveEditPart(msg.message_id, part.part_id)}
+      onPrune={() => onPrunePart(ownerMessageId(part), part)}
+      onPurge={() => onPurgePart(ownerMessageId(part), part)}
+    />
+  );
+
+  const submitComment = () => {
+    const text = commentText.trim();
+    if (!text || !onAddComment) return;
+    onAddComment(msg.message_id, text, commentAuthor);
+    if (commentAuthor.trim()) saveCommentAuthor(commentAuthor);
+    setCommentText('');
+    setCommentOpen(false);
+    onCloseMenu();
+  };
 
   const firstTextSnippet = getFirstTextSnippet(msg.parts, msg.role);
 
@@ -150,6 +240,53 @@ export function MessageRow({
   const messageAlign = alignRight ? 'end' : 'start';
   const bubbleVariant = isUser ? 'secondary' : 'ghost';
 
+  if (isSystem) {
+    return (
+      <ChatMessage
+        id={`msg-${msg.message_id}`}
+        align="start"
+        className={`rounded-xl transition-colors ${
+          isHighlighted ? '-mx-3 bg-accent/40 px-3 py-2' : ''
+        }`}
+      >
+        <MessageAvatar>
+          <Avatar size="sm">
+            <AvatarFallback>
+              <Bot className="h-3.5 w-3.5" />
+            </AvatarFallback>
+          </Avatar>
+        </MessageAvatar>
+        <MessageContent className="gap-1.5">
+          <MessageHeader>System</MessageHeader>
+          <div className="w-full min-w-0" data-testid={`system-prompt-${msg.message_id}`}>
+            <TraceCollapsible
+              open={systemExpanded}
+              onOpenChange={(next) => {
+                if (next !== systemExpanded) onToggleBlock(systemKey);
+              }}
+            >
+              <TraceCollapsibleTrigger>
+                <TraceLine>
+                  <TraceIcon>
+                    <FileText />
+                  </TraceIcon>
+                  <TraceTitle>System prompt</TraceTitle>
+                  <TraceDescription className="font-mono text-[11px]">
+                    · {visibleParts.length}{' '}
+                    {visibleParts.length === 1 ? 'part' : 'parts'}
+                  </TraceDescription>
+                </TraceLine>
+              </TraceCollapsibleTrigger>
+              <TraceCollapsibleContent>
+                <div className="space-y-2">{visibleParts.map(renderPart)}</div>
+              </TraceCollapsibleContent>
+            </TraceCollapsible>
+          </div>
+        </MessageContent>
+      </ChatMessage>
+    );
+  }
+
   return (
     <ChatMessage
       id={`msg-${msg.message_id}`}
@@ -171,46 +308,83 @@ export function MessageRow({
       </MessageAvatar>
 
       <MessageContent className="gap-1.5">
-        <MessageHeader>{isUser ? 'You' : sourceLabel}</MessageHeader>
+        <MessageHeader className="gap-1.5">
+          {isUser ? (
+            <UserRound className="h-3.5 w-3.5" />
+          ) : (
+            source && <SourceIcon source={source} className="h-3.5 w-3.5" />
+          )}
+          <span>{isUser ? 'You' : sourceLabel}</span>
+        </MessageHeader>
 
         {visibleParts.length > 0 && (
           <Bubble
             variant={bubbleVariant}
             align={messageAlign}
-            className={isUser ? 'max-w-[85%]' : undefined}
+            className={isUser ? 'max-w-[85%]' : 'w-full'}
           >
             <BubbleContent
-              className={isUser ? 'px-4 py-2.5' : 'overflow-visible'}
+              className={isUser ? 'px-4 py-2.5' : 'w-full overflow-visible'}
             >
-              <div className="space-y-2.5">
-                {visibleParts.map((part) => (
-                  <MessagePart
-                    key={part.part_id}
-                    part={part}
-                    showAsciiHint={showAsciiHint}
-                    expanded={Boolean(expandedBlocks[part.part_id])}
-                    isEditing={editingPartId === part.part_id}
-                    draft={partDraft}
-                    onToggleExpanded={() => onToggleBlock(part.part_id)}
-                    onEditBlock={() =>
-                      onStartEditPart(part.part_id, part.content ?? '', true)
-                    }
-                    onEditText={() =>
-                      onStartEditPart(part.part_id, part.content ?? '')
-                    }
-                    onDraftChange={onChangePartDraft}
-                    onCancelEdit={onCancelEditPart}
-                    onSaveEdit={() => onSaveEditPart(msg.message_id, part.part_id)}
-                    onPrune={() => onPrunePart(msg.message_id, part)}
-                    onPurge={() => onPurgePart(msg.message_id, part)}
-                  />
-                ))}
+              <div
+                className={
+                  isUser
+                    ? 'space-y-2.5'
+                    : 'flex w-full min-w-0 flex-col gap-2'
+                }
+              >
+                {activityParts.length > 0 && (
+                  <div
+                    className="w-full min-w-0"
+                    data-testid={`activity-group-${msg.message_id}`}
+                  >
+                    <TraceCollapsible
+                      open={groupExpanded}
+                      onOpenChange={(next) => {
+                        if (next !== groupExpanded) onToggleBlock(groupKey);
+                      }}
+                    >
+                      <TraceCollapsibleTrigger>
+                        <TraceLine>
+                          <TraceIcon>
+                            <ActivityIcon />
+                          </TraceIcon>
+                          <TraceTitle>Activity</TraceTitle>
+                          <TraceDescription className="font-mono text-[11px]">
+                            · {activityParts.length}{' '}
+                            {activityParts.length === 1 ? 'item' : 'items'}
+                            {summarizeActivity(activityParts)
+                              ? ` · ${summarizeActivity(activityParts)}`
+                              : ''}
+                          </TraceDescription>
+                        </TraceLine>
+                      </TraceCollapsibleTrigger>
+                      <TraceCollapsibleContent>
+                        <div className="space-y-2">
+                          {activityParts.map(renderPart)}
+                        </div>
+                      </TraceCollapsibleContent>
+                    </TraceCollapsible>
+                  </div>
+                )}
+                {textParts.map(renderPart)}
               </div>
             </BubbleContent>
           </Bubble>
         )}
 
         <MessageFooter className="gap-1">
+          {messageComments && messageComments.length > 0 && (
+            <span
+              className="inline-flex items-center gap-1 px-1.5 font-mono text-[11px] text-muted-foreground"
+              title={`${messageComments.length} ${
+                messageComments.length === 1 ? 'comment' : 'comments'
+              }`}
+            >
+              <MessageSquare className="h-3 w-3" />
+              {messageComments.length}
+            </span>
+          )}
           <Button
             type="button"
             aria-label="Copy message"
@@ -295,6 +469,55 @@ export function MessageRow({
 
                 {!listPickerMode ? (
                   <div className="space-y-0.5 pt-1">
+                    <div className="px-2.5 pb-0.5 pt-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      Copy
+                    </div>
+                    <Button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onCopyMessage(msg.message_id, msg.parts);
+                        onCloseMenu();
+                      }}
+                      variant="ghost"
+                      className="w-full justify-start gap-2.5 text-xs font-normal"
+                    >
+                      <FileText className="h-3.5 w-3.5 text-muted-foreground" />
+                      <span>Copy as text</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        (onCopyMessageMarkdown ?? onCopyMessage)(
+                          msg.message_id,
+                          msg.parts
+                        );
+                        onCloseMenu();
+                      }}
+                      variant="ghost"
+                      className="w-full justify-start gap-2.5 text-xs font-normal"
+                    >
+                      <FileCode2 className="h-3.5 w-3.5 text-muted-foreground" />
+                      <span>Copy as Markdown</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        (onCopyMessageStyled ?? onCopyMessage)(
+                          msg.message_id,
+                          msg.parts
+                        );
+                        onCloseMenu();
+                      }}
+                      variant="ghost"
+                      className="w-full justify-start gap-2.5 text-xs font-normal"
+                    >
+                      <ClipboardCopy className="h-3.5 w-3.5 text-muted-foreground" />
+                      <span>Copy with styling</span>
+                    </Button>
+                    <div className="my-1 border-t border-border" />
                     <Button
                       type="button"
                       role="menuitem"
@@ -315,6 +538,70 @@ export function MessageRow({
                       <MessageSquare className="h-3.5 w-3.5 text-muted-foreground" />
                       <span>Add entire chat to list…</span>
                     </Button>
+                    {onAddComment && (
+                      <>
+                        <div className="my-1 border-t border-border" />
+                        <Button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => setCommentOpen((open) => !open)}
+                          variant="ghost"
+                          className="w-full justify-start gap-2.5 text-xs font-normal"
+                        >
+                          <MessageSquare className="h-3.5 w-3.5 text-muted-foreground" />
+                          <span>Add comment…</span>
+                        </Button>
+                        {commentOpen && (
+                          <div className="space-y-1.5 px-1.5 pb-1.5" data-testid="comment-composer">
+                            <Input
+                              type="text"
+                              value={commentAuthor}
+                              onChange={(e) => setCommentAuthor(e.target.value)}
+                              placeholder="Your name (optional)"
+                              aria-label="Comment author"
+                              className="h-7 rounded-lg text-[11px]"
+                            />
+                            <Textarea
+                              autoFocus
+                              rows={3}
+                              value={commentText}
+                              onChange={(e) => setCommentText(e.target.value)}
+                              onKeyDown={(e) => {
+                                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                                  e.preventDefault();
+                                  submitComment();
+                                }
+                              }}
+                              placeholder="Write a comment…"
+                              aria-label="Comment text"
+                              className="min-h-16 rounded-lg px-2 py-1.5 text-xs"
+                            />
+                            <div className="flex justify-end gap-1.5">
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => {
+                                  setCommentOpen(false);
+                                  setCommentText('');
+                                }}
+                              >
+                                Cancel
+                              </Button>
+                              <Button
+                                type="button"
+                                size="xs"
+                                data-testid="comment-add-submit"
+                                disabled={!commentText.trim()}
+                                onClick={submitComment}
+                              >
+                                Add comment
+                              </Button>
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    )}
                     {onDeleteMessage && (
                       <>
                         <div className="my-1 border-t border-border" />
@@ -323,7 +610,12 @@ export function MessageRow({
                           role="menuitem"
                           onClick={() => {
                             onCloseMenu();
-                            onDeleteMessage(chatId, msg.message_id);
+                            onDeleteMessage(
+                              chatId,
+                              msg.source_message_ids && msg.source_message_ids.length > 1
+                                ? msg.source_message_ids
+                                : msg.message_id
+                            );
                           }}
                           variant="ghost"
                           className="w-full justify-start gap-2.5 text-xs font-normal text-destructive hover:bg-destructive/10 hover:text-destructive"

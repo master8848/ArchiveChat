@@ -45,6 +45,7 @@ import type {
 import type {
   Chat,
   ChatTier,
+  Message,
   Part,
   PartClass,
   ParsedFilterToken,
@@ -281,6 +282,71 @@ function mapMessageParts(message: NormalizedMessage): Part[] {
   return parts;
 }
 
+function isActivityOnlyMessage(message: Message): boolean {
+  if (message.role !== 'assistant' || message.system || message.subagent) return false;
+  if (message.parts.length === 0) return false;
+  return message.parts.every((part) => part.class !== 'text');
+}
+
+function mergeActivityRun(run: Message[]): Message {
+  if (run.length === 1) return run[0];
+  const parts: Part[] = [];
+  const partMessageIds: Record<string, string> = {};
+  for (const message of run) {
+    for (const part of message.parts) {
+      parts.push(part);
+      partMessageIds[part.part_id] = message.message_id;
+    }
+  }
+  return {
+    message_id: run[0].message_id,
+    role: 'assistant',
+    timestamp: run[0].timestamp,
+    parts,
+    source_message_ids: run.map((message) => message.message_id),
+    part_message_ids: partMessageIds,
+  };
+}
+
+/**
+ * OpenCode stores each assistant step (thinking, tool call, tool output) as its
+ * own message. Consecutive activity-only steps belong to the same turn, so
+ * collapse them into one row and keep a final text-bearing step attached to the
+ * end (its activity stays before its visible text).
+ */
+export function groupConsecutiveActivityMessages(messages: Message[]): Message[] {
+  const grouped: Message[] = [];
+  let index = 0;
+  while (index < messages.length) {
+    const current = messages[index];
+    if (!isActivityOnlyMessage(current)) {
+      grouped.push(current);
+      index += 1;
+      continue;
+    }
+    const run: Message[] = [current];
+    let nextIndex = index + 1;
+    while (nextIndex < messages.length) {
+      const next = messages[nextIndex];
+      if (
+        !next ||
+        next.role !== 'assistant' ||
+        next.system ||
+        next.subagent ||
+        next.parts.length === 0
+      ) {
+        break;
+      }
+      run.push(next);
+      nextIndex += 1;
+      if (next.parts.some((part) => part.class === 'text')) break;
+    }
+    grouped.push(mergeActivityRun(run));
+    index = nextIndex;
+  }
+  return grouped;
+}
+
 export function mapSessionDetailToMessages(detail: SessionDetail | undefined | null): {
   messages: Chat['messages'];
   hasAscii: boolean;
@@ -302,12 +368,15 @@ export function mapSessionDetailToMessages(detail: SessionDetail | undefined | n
       messages.push({
         message_id: `subagent:${item.id}`,
         role: 'assistant',
+        subagent: true,
         timestamp: toIso(item.timestamp ?? detail.updatedAt, fallbackTime),
         parts: [part],
       });
       continue;
     }
-    const role = String(item.role ?? '').toLowerCase() === 'user' ? 'user' : 'assistant';
+    const rawRole = String(item.role ?? '').toLowerCase();
+    const isSystem = rawRole === 'system' || rawRole === 'developer';
+    const role = rawRole === 'user' ? 'user' : 'assistant';
     const parts = mapMessageParts(item);
     if (parts.length === 0) continue;
     for (const part of parts) {
@@ -322,13 +391,14 @@ export function mapSessionDetailToMessages(detail: SessionDetail | undefined | n
     messages.push({
       message_id: item.id,
       role,
+      ...(isSystem ? { system: true } : {}),
       timestamp: toIso(item.timestamp ?? detail.updatedAt, fallbackTime),
       parts,
     });
   }
 
   return {
-    messages,
+    messages: groupConsecutiveActivityMessages(messages),
     hasAscii,
     asciiRatio: totalBytes > 0 ? Math.round((asciiBytes / totalBytes) * 100) / 100 : 0,
   };
@@ -360,7 +430,8 @@ export function platformForSource(
     if (candidate.includes('opencode')) return 'opencode';
     if (/^pi($|[-_: ])/.test(candidate)) return 'pi';
     if (candidate.includes('jcode') || candidate.includes('j-code')) return 'jcode';
-    if (candidate.includes('antigravity') || candidate.includes('gemini')) return 'gemini';
+    if (candidate.includes('antigravity') || candidate === 'agy') return 'antigravity';
+    if (candidate.includes('gemini')) return 'gemini';
     if (
       candidate.includes('claude-code') ||
       candidate.includes('claude_code') ||
@@ -423,6 +494,7 @@ export function sessionToChat(
   const noteValue = meta?.note ?? (typeof raw.note === 'string' ? raw.note : null);
   const lifecycle = typeof raw.lifecycle === 'string' ? raw.lifecycle : null;
   const provenance = isRecord(raw.provenance) ? raw.provenance : {};
+  const importIdRaw = session.importId ?? raw.import_id ?? raw.importId ?? '';
   const createdIso = toIso(createdMs);
   const importedMs =
     parseMs(raw.imported_at ?? raw.importedAt ?? provenance.importedAt) ?? createdMs;
@@ -442,6 +514,7 @@ export function sessionToChat(
     batch_id: String(
       raw.pack_id ?? raw.packId ?? raw.batch_id ?? provenance.packId ?? '',
     ),
+    import_id: typeof importIdRaw === 'string' ? importIdRaw : String(importIdRaw ?? ''),
     import_tags: Array.isArray(tags) ? tags : [],
     created_at: createdIso,
     imported_at: toIso(importedMs, createdMs),
@@ -909,7 +982,9 @@ export function buildLibrarySearchRequest(input: {
     if (!value) continue;
     if (token.key === 'tag') tags.push(value);
     else if (token.key === 'excludeTag') excludeTags.push(value);
-    else if (token.key === 'provider') providers.push(value);
+    else if (token.key === 'import') {
+      request.tokens = [...(request.tokens ?? []), { key: 'import', value }];
+    } else if (token.key === 'provider') providers.push(value);
     else if (token.key === 'project') {
       const project = input.projects.find((item) => {
         const candidates = [
@@ -1000,7 +1075,9 @@ export function useLibrarySearch(options: {
     [debounced, tokens, tagMatchMode, searchScope, role, projects, limit],
   );
   const trimmed = debounced.trim();
-  const active = enabled && (trimmed.length > 0 || tokens.length > 0);
+  const tokenNeedsRemote = (token: ParsedFilterToken) =>
+    token.key === 'has' || (token.key === 'is' && token.value.toLowerCase() === 'stub');
+  const active = enabled && (trimmed.length > 0 || tokens.some(tokenNeedsRemote));
   const requestKey = useMemo(() => JSON.stringify(request), [request]);
 
   const searchQuery = useQuery({

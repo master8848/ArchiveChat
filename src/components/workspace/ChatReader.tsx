@@ -1,29 +1,46 @@
-import { useEffect, useMemo, useRef } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ArrowLeft,
+  Brain,
+  ChevronDown,
+  ChevronUp,
   Info,
   LoaderCircle,
   Pencil,
   Plus,
   Search,
   Tag,
-  Terminal,
+  Wrench,
   X,
 } from 'lucide-react';
 import type {
   Chat,
   ChatLayoutMode,
+  Message,
+  MessageComment,
   ParsedFilterToken,
   Part,
   SavedList,
 } from '../../types/vault';
 import {
-  buildResumeCommand,
   formatBytes,
   formatShortDate,
   getChatByteTotals,
   SOURCE_LABELS,
 } from '../../utils/format';
+import {
+  buildStyledMessageHtml,
+  copyRichText,
+  getMessageMarkdown,
+} from '../../utils/clipboard';
 import { InlineMetaRow } from '../ui/Primitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -41,12 +58,27 @@ import {
   MessageScrollerViewport,
   useMessageScroller,
 } from '../ui/message-scroller';
+import { SourceIcon } from '../ui/source-icon';
 import {
+  computeFindMatches,
+  getFirstTextSnippet,
   getLivePartCounts,
   getMessageClipboardText,
+  hasVisibleMessageParts,
+  isActivityPart,
+  isSubstantiveMarkerMessage,
+  messageMatchesId,
+  resolveMessageId,
 } from './helpers';
+import {
+  createComment,
+  loadComments,
+  saveComments,
+} from './comments';
 import { MessageRow } from './MessageRow';
 import { ReaderInspector } from './ReaderInspector';
+import { ScrollMarkers } from './ScrollMarkers';
+import type { ScrollMarkerEntry } from './ScrollMarkers';
 import type {
   ListReferenceItem,
   PruneClass,
@@ -83,22 +115,43 @@ export interface ChatReaderProps {
   onExportChat: (chat: Chat, format: 'bin' | 'markdown_zip') => void;
   onCopyMessage: () => void;
   onCopyText: (text: string, label: string) => void;
+  onCopyLabel?: (label: string) => void;
   onAddToList: (listId: string, item: ListReferenceItem) => void;
   onCreateListAndAdd: (listName: string, item: ListReferenceItem) => void;
-  onDeleteMessage?: (chatId: string, messageId: string) => void;
+  onDeleteMessage?: (chatId: string, messageIds: string | string[]) => void;
   onDeleteChat?: (chatId: string) => void;
+  onSelectChat?: (chatId: string, messageId?: string) => void;
 }
 
-function ReaderScrollToMessage({ messageId }: { messageId: string | null }) {
+interface ScrollRequest {
+  messageId: string;
+  align: 'center' | 'start';
+  token: number;
+}
+
+const VIRTUALIZE_THRESHOLD = 40;
+
+function ReaderScrollToMessage({
+  request,
+  virtual,
+  ready,
+}: {
+  request: ScrollRequest | null;
+  virtual: boolean;
+  ready: boolean;
+}) {
   const { scrollToMessage } = useMessageScroller();
 
   useEffect(() => {
-    if (!messageId) return;
+    if (!request || virtual || !ready) return;
     const frame = window.requestAnimationFrame(() => {
-      scrollToMessage(messageId, { align: 'center', behavior: 'smooth' });
+      scrollToMessage(request.messageId, {
+        align: request.align,
+        behavior: 'smooth',
+      });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [messageId, scrollToMessage]);
+  }, [request, scrollToMessage, virtual, ready]);
 
   return null;
 }
@@ -123,23 +176,22 @@ export function ChatReader({
   onPruneChatByClass,
   onRenameChat,
   onUpdateChatTags,
-  onUpdateChatNote,
   onEditPartContent,
   onExportChat,
   onCopyMessage,
   onCopyText,
+  onCopyLabel,
   onAddToList,
   onCreateListAndAdd,
   onDeleteMessage,
   onDeleteChat,
+  onSelectChat,
 }: ChatReaderProps) {
   const {
     showThinking,
     setShowThinking,
     showTools,
     setShowTools,
-    showAsciiHint,
-    setShowAsciiHint,
     showInspector,
     setShowInspector,
     expandedBlocks,
@@ -171,12 +223,156 @@ export function ChatReader({
   } = reader;
   const findInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const scrollerHostRef = useRef<HTMLDivElement>(null);
+  const scrollTokenRef = useRef(0);
+  const [viewportEl, setViewportEl] = useState<HTMLDivElement | null>(null);
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+  const [scrollRequest, setScrollRequest] = useState<ScrollRequest | null>(null);
+  const [localHighlightId, setLocalHighlightId] = useState<string | null>(null);
+  const [findMatchIndex, setFindMatchIndex] = useState(0);
+  const [comments, setComments] = useState<MessageComment[]>(() => loadComments());
+
+  const displayMessages = useMemo(
+    () =>
+      selectedChat.messages.filter((message) =>
+        hasVisibleMessageParts(message, showThinking, showTools)
+      ),
+    [selectedChat.messages, showThinking, showTools]
+  );
+
+  const findMatches = useMemo(
+    () => computeFindMatches(displayMessages, findQuery, showThinking, showTools),
+    [displayMessages, findQuery, showThinking, showTools]
+  );
+
+  const shouldVirtualize = displayMessages.length > VIRTUALIZE_THRESHOLD;
+
+  const virtualizer = useVirtualizer({
+    count: displayMessages.length,
+    getScrollElement: () => viewportEl,
+    estimateSize: () => 200,
+    overscan: 6,
+    initialRect: { width: 800, height: 800 },
+    getItemKey: (index) => displayMessages[index]?.message_id ?? index,
+    scrollMargin,
+    enabled: shouldVirtualize,
+  });
+
+  const requestScrollToMessage = useCallback(
+    (messageId: string, align: 'center' | 'start' = 'center') => {
+      scrollTokenRef.current += 1;
+      setScrollRequest({ messageId, align, token: scrollTokenRef.current });
+    },
+    []
+  );
+
+  useEffect(() => {
+    setExpandedBlocks({});
+    setEditingPartId(null);
+    setLocalHighlightId(null);
+  }, [selectedChat.chat_id, setEditingPartId, setExpandedBlocks]);
+
+  useEffect(() => {
+    if (!highlightMessageId) return;
+    setLocalHighlightId(null);
+    requestScrollToMessage(highlightMessageId, 'center');
+  }, [highlightMessageId, selectedChat.chat_id, requestScrollToMessage]);
+
+  useEffect(() => {
+    if (!scrollRequest) return;
+    if (!shouldVirtualize) return;
+    const index = displayMessages.findIndex(
+      (message) => messageMatchesId(message, scrollRequest.messageId)
+    );
+    if (index < 0) return;
+    const frame = window.requestAnimationFrame(() => {
+      virtualizer.scrollToIndex(index, {
+        align: scrollRequest.align,
+        behavior: 'smooth',
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [scrollRequest, displayMessages, shouldVirtualize, virtualizer]);
+
+  useLayoutEffect(() => {
+    if (!viewportEl || !listEl || !shouldVirtualize) return;
+    const measure = () => {
+      const next = Math.max(
+        0,
+        listEl.getBoundingClientRect().top -
+          viewportEl.getBoundingClientRect().top +
+          viewportEl.scrollTop
+      );
+      setScrollMargin((prev) => (Math.abs(prev - next) > 0.5 ? next : prev));
+    };
+    measure();
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    resizeObserver?.observe(viewportEl);
+    resizeObserver?.observe(listEl);
+    window.addEventListener('resize', measure);
+    return () => {
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [
+    viewportEl,
+    listEl,
+    shouldVirtualize,
+    selectedChat.chat_id,
+    selectedChat.import_tags.length,
+    selectedChat.note,
+    detailLoading,
+    detailError,
+    displayMessages.length,
+  ]);
+
+  const jumpToMatch = useCallback(
+    (index: number) => {
+      if (findMatches.length === 0) return;
+      const safeIndex = ((index % findMatches.length) + findMatches.length) % findMatches.length;
+      const target = findMatches[safeIndex];
+      if (!target) return;
+      setFindMatchIndex(safeIndex);
+      const message = displayMessages[target.messageIndex];
+      if (message) {
+        setExpandedBlocks((prev) => {
+          const next = { ...prev };
+          if (message.system) next[`system:${message.message_id}`] = true;
+          if (
+            message.role === 'assistant' &&
+            message.parts.some(
+              (part) =>
+                target.partIds.includes(part.part_id) && isActivityPart(part)
+            )
+          ) {
+            next[`group:${message.message_id}`] = true;
+          }
+          for (const partId of target.partIds) next[partId] = true;
+          return next;
+        });
+        setLocalHighlightId(message.message_id);
+      }
+      requestScrollToMessage(target.messageId, 'center');
+    },
+    [displayMessages, findMatches, requestScrollToMessage, setExpandedBlocks]
+  );
+
+  useEffect(() => {
+    if (!findQuery.trim()) {
+      setFindMatchIndex(0);
+      return;
+    }
+    if (findMatches.length === 0) return;
+    jumpToMatch(0);
+  }, [findQuery, showThinking, showTools, selectedChat.chat_id, findMatches, jumpToMatch]);
 
   useEffect(() => {
     if (openInspectorToken && openInspectorToken > 0) {
       setShowInspector(true);
     }
-  }, [openInspectorToken]);
+  }, [openInspectorToken, setShowInspector]);
 
   useEffect(() => {
     if (showFindBar) {
@@ -251,6 +447,15 @@ export function ChatReader({
     showFindBar,
     showInspector,
     onPruneChatByClass,
+    setEditingPartId,
+    setEditingTitle,
+    setListPickerMode,
+    setOpenMenuMsgId,
+    setShowFindBar,
+    setShowInspector,
+    setShowThinking,
+    setShowTools,
+    setFindQuery,
   ]);
 
   useEffect(() => {
@@ -263,7 +468,7 @@ export function ChatReader({
     };
     document.addEventListener('mousedown', onOutside);
     return () => document.removeEventListener('mousedown', onOutside);
-  }, []);
+  }, [setOpenMenuMsgId, setListPickerMode, setNewListName]);
 
   const availableProjects = useMemo(() => {
     const s = new Set<string>();
@@ -272,6 +477,17 @@ export function ChatReader({
       .forEach((c) => s.add(c.project_name));
     return Array.from(s).sort();
   }, [chats]);
+
+  const resolvedComments = useMemo(
+    () =>
+      comments.map((comment) => ({
+        ...comment,
+        chat_title:
+          chats.find((chat) => chat.chat_id === comment.chat_id)?.title ??
+          comment.chat_title,
+      })),
+    [comments, chats]
+  );
 
   const handleCopyMessage = (msgId: string, parts: Part[]) => {
     const text = getMessageClipboardText(parts);
@@ -283,6 +499,80 @@ export function ChatReader({
     window.setTimeout(() => {
       setCopiedMsgId((prev) => (prev === msgId ? null : prev));
     }, 1500);
+  };
+
+  const handleCopyMessageMarkdown = (msgId: string, parts: Part[]) => {
+    onCopyText(getMessageMarkdown(parts), 'Copied message as Markdown');
+    setCopiedMsgId(msgId);
+    window.setTimeout(() => {
+      setCopiedMsgId((prev) => (prev === msgId ? null : prev));
+    }, 1500);
+  };
+
+  const handleCopyMessageStyled = (msgId: string, parts: Part[]) => {
+    const html = buildStyledMessageHtml(parts);
+    const plain = getMessageClipboardText(parts);
+    setCopiedMsgId(msgId);
+    void copyRichText(html, plain).then(() => {
+      onCopyLabel?.('Copied message with styling');
+    });
+    window.setTimeout(() => {
+      setCopiedMsgId((prev) => (prev === msgId ? null : prev));
+    }, 1500);
+  };
+
+  const handleAddComment = (messageId: string, text: string, author: string) => {
+    const message = selectedChat.messages.find(
+      (item) => messageMatchesId(item, messageId)
+    );
+    if (!message) return;
+    const comment = createComment({
+      chat: selectedChat,
+      message,
+      text,
+      author,
+    });
+    setComments((prev) => {
+      const next = [comment, ...prev];
+      saveComments(next);
+      return next;
+    });
+    onCopyLabel?.('Comment added');
+  };
+
+  const handleDeleteComment = (commentId: string) => {
+    setComments((prev) => {
+      const next = prev.filter((comment) => comment.id !== commentId);
+      saveComments(next);
+      return next;
+    });
+  };
+
+  const handleJumpToComment = (comment: MessageComment) => {
+    if (comment.chat_id !== selectedChat.chat_id) {
+      onSelectChat?.(comment.chat_id, comment.message_id);
+      return;
+    }
+    if (!displayMessages.some((message) => messageMatchesId(message, comment.message_id))) {
+      const raw = selectedChat.messages.find(
+        (message) => messageMatchesId(message, comment.message_id)
+      );
+      if (raw) {
+        if (raw.parts.some((part) => part.class === 'thinking')) {
+          setShowThinking(true);
+        }
+        if (
+          raw.parts.some(
+            (part) => part.class === 'tool_call' || part.class === 'tool_output'
+          )
+        ) {
+          setShowTools(true);
+        }
+      }
+    }
+    const resolvedId = resolveMessageId(displayMessages, comment.message_id);
+    setLocalHighlightId(resolvedId);
+    requestScrollToMessage(resolvedId, 'center');
   };
 
   const handleCommitInlineTag = (chat: Chat) => {
@@ -325,12 +615,147 @@ export function ChatReader({
   const toggleBlock = (partId: string) => {
     setExpandedBlocks((prev) => ({
       ...prev,
-      [partId]: !prev[partId],
+      [partId]: !(prev[partId] ?? false),
     }));
   };
 
   const totals = getChatByteTotals(selectedChat);
   const liveChatCounts = getLivePartCounts(selectedChat);
+  const activeHighlightId = localHighlightId ?? highlightMessageId;
+  const resolvedScrollMessageId = scrollRequest
+    ? resolveMessageId(displayMessages, scrollRequest.messageId)
+    : null;
+  const resolvedScrollRequest = useMemo(
+    () =>
+      scrollRequest && resolvedScrollMessageId
+        ? {
+            ...scrollRequest,
+            messageId: resolvedScrollMessageId,
+          }
+        : null,
+    [resolvedScrollMessageId, scrollRequest]
+  );
+  const safeFindIndex =
+    findMatches.length > 0
+      ? Math.min(findMatchIndex, findMatches.length - 1)
+      : 0;
+
+  const markerEntries = useMemo<ScrollMarkerEntry[] | undefined>(() => {
+    if (!shouldVirtualize) return undefined;
+    const total = Math.max(virtualizer.getTotalSize(), 1);
+    const entries: ScrollMarkerEntry[] = [];
+    displayMessages.forEach((message, index) => {
+      if (!isSubstantiveMarkerMessage(message)) return;
+      const offset =
+        virtualizer.getOffsetForIndex(index, 'start')?.[0] ??
+        virtualizer.measurementsCache[index]?.start ??
+        scrollMargin;
+      const top = Math.max(0, offset);
+      const pct = Math.min(99, Math.max(1, (top / total) * 100));
+      entries.push({
+        id: message.message_id,
+        role: message.role,
+        label: getFirstTextSnippet(message.parts, message.role),
+        top,
+        pct,
+      });
+    });
+    return entries;
+  }, [displayMessages, scrollMargin, shouldVirtualize, virtualizer]);
+
+  const handleMarkerNavigate = useCallback(
+    (messageId: string) => {
+      if (!shouldVirtualize) return;
+      const index = displayMessages.findIndex(
+        (message) => message.message_id === messageId
+      );
+      if (index >= 0) {
+        virtualizer.scrollToIndex(index, { align: 'start', behavior: 'smooth' });
+      }
+    },
+    [displayMessages, shouldVirtualize, virtualizer]
+  );
+
+  const virtualItems = shouldVirtualize ? virtualizer.getVirtualItems() : [];
+  const fallbackMessageIndexes = useMemo(() => {
+    if (virtualItems.length > 0) return [];
+    const indexes = new Set<number>();
+    for (let i = 0; i < Math.min(displayMessages.length, 8); i++) indexes.add(i);
+    const currentMatch =
+      findMatches.length > 0
+        ? findMatches[Math.min(findMatchIndex, findMatches.length - 1)]
+        : null;
+    if (currentMatch) indexes.add(currentMatch.messageIndex);
+    if (scrollRequest) {
+      const index = displayMessages.findIndex(
+        (message) => messageMatchesId(message, scrollRequest.messageId)
+      );
+      if (index >= 0) indexes.add(index);
+    }
+    if (activeHighlightId) {
+      const index = displayMessages.findIndex(
+        (message) => messageMatchesId(message, activeHighlightId)
+      );
+      if (index >= 0) indexes.add(index);
+    }
+    return Array.from(indexes)
+      .filter((index) => index >= 0 && index < displayMessages.length)
+      .sort((a, b) => a - b);
+  }, [
+    activeHighlightId,
+    displayMessages,
+    findMatchIndex,
+    findMatches,
+    scrollRequest,
+    virtualItems.length,
+  ]);
+
+  const renderMessageRow = (msg: Message) => (
+    <MessageRow
+      msg={msg}
+      chatId={selectedChat.chat_id}
+      chatTitle={selectedChat.title}
+      sourceLabel={SOURCE_LABELS[selectedChat.source]}
+      source={selectedChat.source}
+      alignRight={chatLayout === 'aligned' && msg.role === 'user'}
+      highlightMessageId={activeHighlightId}
+      findQuery={findQuery}
+      showThinking={showThinking}
+      showTools={showTools}
+      savedLists={savedLists}
+      expandedBlocks={expandedBlocks}
+      editingPartId={editingPartId}
+      partDraft={partDraft}
+      copiedMsgId={copiedMsgId}
+      menuOpen={openMenuMsgId === msg.message_id}
+      listPickerMode={listPickerMode}
+      newListName={newListName}
+      menuRef={menuRef}
+      onToggleMenu={toggleMenu}
+      onCloseMenu={closeMenu}
+      onSetListPickerMode={setListPickerMode}
+      onChangeNewListName={setNewListName}
+      onCopyMessage={handleCopyMessage}
+      onStartEditPart={startEditPart}
+      onCancelEditPart={() => setEditingPartId(null)}
+      onSaveEditPart={saveEditPart}
+      onChangePartDraft={setPartDraft}
+      onToggleBlock={toggleBlock}
+      onCopyMessageMarkdown={handleCopyMessageMarkdown}
+      onCopyMessageStyled={handleCopyMessageStyled}
+      onPrunePart={(messageId, part) =>
+        onPrunePart(selectedChat.chat_id, messageId, part)
+      }
+      onPurgePart={(messageId, part) =>
+        onPurgePart(selectedChat.chat_id, messageId, part)
+      }
+      onAddToList={onAddToList}
+      onCreateListAndAdd={onCreateListAndAdd}
+      onDeleteMessage={onDeleteMessage}
+      comments={resolvedComments}
+      onAddComment={handleAddComment}
+    />
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-card">
@@ -389,6 +814,10 @@ export function ChatReader({
               size="xs"
               className="group/title flex min-w-0 items-center gap-2 text-left cursor-pointer"
             >
+              <SourceIcon
+                source={selectedChat.source}
+                className="h-4 w-4 shrink-0 text-muted-foreground"
+              />
               <h1 className="truncate font-display text-base font-semibold tracking-tight text-foreground transition-colors group-hover/title:text-primary">
                 {selectedChat.title}
               </h1>
@@ -400,20 +829,38 @@ export function ChatReader({
         <div className="flex items-center gap-1 shrink-0">
           <Button
             type="button"
-            onClick={() =>
-              onCopyText(buildResumeCommand(selectedChat), 'Copied resume command')
-            }
-            aria-label="Copy resume command"
-            title={`Copy: ${buildResumeCommand(selectedChat)}`}
-            data-testid="reader-copy-resume-btn"
+            onClick={() => setShowThinking((v) => !v)}
+            aria-label={showThinking ? 'Hide thinking' : 'Show thinking'}
+            aria-pressed={showThinking}
+            title={showThinking ? 'Hide thinking ( H )' : 'Show thinking ( H )'}
+            data-testid="reader-toggle-thinking"
             variant="ghost"
-            size="sm"
-            className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+            size="icon-sm"
+            className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
+              showThinking
+                ? 'bg-muted text-foreground'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+            }`}
           >
-            <Terminal className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Resume</span>
+            <Brain className="h-4 w-4" />
           </Button>
-
+          <Button
+            type="button"
+            onClick={() => setShowTools((v) => !v)}
+            aria-label={showTools ? 'Hide tools' : 'Show tools'}
+            aria-pressed={showTools}
+            title={showTools ? 'Hide tools ( T )' : 'Show tools ( T )'}
+            data-testid="reader-toggle-tools"
+            variant="ghost"
+            size="icon-sm"
+            className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
+              showTools
+                ? 'bg-muted text-foreground'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+            }`}
+          >
+            <Wrench className="h-4 w-4" />
+          </Button>
           <Button
             type="button"
             onClick={() => {
@@ -455,14 +902,7 @@ export function ChatReader({
 
       {/* Inline In-Chat Find Bar */}
       {showFindBar && (() => {
-        const q = findQuery.trim().toLowerCase();
-        const matchCount = q
-          ? selectedChat.messages.filter((m) =>
-              m.parts.some(
-                (p) => p.state === 'live' && (p.content ?? '').toLowerCase().includes(q)
-              )
-            ).length
-          : 0;
+        const q = findQuery.trim();
         return (
           <div className="flex items-center gap-2 border-b border-border bg-muted/50 px-6 py-2">
             <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
@@ -471,15 +911,53 @@ export function ChatReader({
               type="text"
               value={findQuery}
               onChange={(e) => setFindQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (findMatches.length === 0) return;
+                  jumpToMatch(e.shiftKey ? safeFindIndex - 1 : safeFindIndex + 1);
+                }
+              }}
               placeholder="Find in this chat…"
               aria-label="Find in this chat"
               data-testid="reader-find-input"
               className="h-8 min-w-0 flex-1 border-transparent bg-transparent text-xs text-foreground placeholder:text-muted-foreground shadow-none"
             />
             {q && (
-              <span className="font-mono text-[11px] tabular-nums text-muted-foreground/70">
-                {matchCount} {matchCount === 1 ? 'match' : 'matches'}
-              </span>
+              <>
+                <span
+                  data-testid="reader-find-count"
+                  className="font-mono text-[11px] tabular-nums text-muted-foreground/70"
+                >
+                  {findMatches.length === 0
+                    ? '0 matches'
+                    : `${safeFindIndex + 1} / ${findMatches.length}`}
+                </span>
+                <Button
+                  type="button"
+                  aria-label="Previous match"
+                  title="Previous match (Shift+Enter)"
+                  disabled={findMatches.length === 0}
+                  onClick={() => jumpToMatch(safeFindIndex - 1)}
+                  variant="ghost"
+                  size="icon-xs"
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  <ChevronUp className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  aria-label="Next match"
+                  title="Next match (Enter)"
+                  disabled={findMatches.length === 0}
+                  onClick={() => jumpToMatch(safeFindIndex + 1)}
+                  variant="ghost"
+                  size="icon-xs"
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </Button>
+              </>
             )}
             <Button
               type="button"
@@ -503,9 +981,13 @@ export function ChatReader({
           key={selectedChat.chat_id}
           defaultScrollPosition="last-anchor"
         >
-          <MessageScroller className="min-w-0 flex-1">
-            <MessageScrollerViewport className="px-6 py-8">
-              <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-6">
+          <div
+            ref={scrollerHostRef}
+            className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+          >
+            <MessageScroller className="min-w-0 flex-1">
+              <MessageScrollerViewport ref={setViewportEl} className="px-6 py-8">
+                <MessageScrollerContent className="mr-auto w-full max-w-4xl gap-6 text-left">
                 <MessageScrollerItem>
                   <div className="space-y-2 pb-1">
                     <Marker
@@ -514,12 +996,18 @@ export function ChatReader({
                     >
                       <InlineMetaRow
                         items={[
-                          SOURCE_LABELS[selectedChat.source],
+                          <span
+                            key="source"
+                            className="inline-flex items-center gap-1.5"
+                          >
+                            <SourceIcon
+                              source={selectedChat.source}
+                              className="h-3.5 w-3.5"
+                            />
+                            {SOURCE_LABELS[selectedChat.source]}
+                          </span>,
                           selectedChat.project_name,
                           formatShortDate(selectedChat.created_at),
-                          selectedChat.has_ascii
-                            ? `ASCII ${Math.round(selectedChat.ascii_ratio * 100)}%`
-                            : null,
                         ]}
                       />
                       <span
@@ -604,11 +1092,6 @@ export function ChatReader({
                       )}
                     </div>
 
-                    {selectedChat.note && (
-                      <p className="text-xs text-muted-foreground italic">
-                        {selectedChat.note}
-                      </p>
-                    )}
                   </div>
                 </MessageScrollerItem>
 
@@ -627,64 +1110,97 @@ export function ChatReader({
                       Failed to load conversation: {detailError}
                     </div>
                   </MessageScrollerItem>
+                ) : shouldVirtualize ? (
+                  <div
+                    ref={setListEl}
+                    data-slot="virtual-message-list"
+                    className="relative w-full min-w-0"
+                    style={{
+                      height: Math.max(
+                        0,
+                        virtualizer.getTotalSize() - scrollMargin
+                      ),
+                    }}
+                  >
+                    {virtualItems.length > 0 ? (
+                      virtualItems.map((virtualItem) => {
+                        const msg = displayMessages[virtualItem.index];
+                        if (!msg) return null;
+                        return (
+                          <MessageScrollerItem
+                            key={msg.message_id}
+                            ref={(el) => {
+                              virtualizer.measureElement(el);
+                            }}
+                            data-index={virtualItem.index}
+                            messageId={msg.message_id}
+                            scrollAnchor={msg.role === 'user'}
+                            className="pb-6 [content-visibility:visible] [contain-intrinsic-size:none]"
+                            style={{
+                              position: 'absolute',
+                              top: 0,
+                              left: 0,
+                              width: '100%',
+                              transform: `translateY(${virtualItem.start - scrollMargin}px)`,
+                            }}
+                          >
+                            {renderMessageRow(msg)}
+                          </MessageScrollerItem>
+                        );
+                      })
+                    ) : (
+                      <div className="space-y-6">
+                        {fallbackMessageIndexes.map((index) => {
+                          const msg = displayMessages[index];
+                          if (!msg) return null;
+                          return (
+                            <MessageScrollerItem
+                              key={msg.message_id}
+                              messageId={msg.message_id}
+                              scrollAnchor={msg.role === 'user'}
+                            >
+                              {renderMessageRow(msg)}
+                            </MessageScrollerItem>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 ) : (
-                  selectedChat.messages.map((msg) => (
+                  displayMessages.map((msg) => (
                     <MessageScrollerItem
                       key={msg.message_id}
                       messageId={msg.message_id}
                       scrollAnchor={msg.role === 'user'}
                     >
-                      <MessageRow
-                        msg={msg}
-                        chatId={selectedChat.chat_id}
-                        chatTitle={selectedChat.title}
-                        sourceLabel={SOURCE_LABELS[selectedChat.source]}
-                        alignRight={chatLayout === 'aligned' && msg.role === 'user'}
-                        highlightMessageId={highlightMessageId}
-                        findQuery={findQuery}
-                        showThinking={showThinking}
-                        showTools={showTools}
-                        showAsciiHint={showAsciiHint}
-                        savedLists={savedLists}
-                        expandedBlocks={expandedBlocks}
-                        editingPartId={editingPartId}
-                        partDraft={partDraft}
-                        copiedMsgId={copiedMsgId}
-                        menuOpen={openMenuMsgId === msg.message_id}
-                        listPickerMode={listPickerMode}
-                        newListName={newListName}
-                        menuRef={menuRef}
-                        onToggleMenu={toggleMenu}
-                        onCloseMenu={closeMenu}
-                        onSetListPickerMode={setListPickerMode}
-                        onChangeNewListName={setNewListName}
-                        onCopyMessage={handleCopyMessage}
-                        onStartEditPart={startEditPart}
-                        onCancelEditPart={() => setEditingPartId(null)}
-                        onSaveEditPart={saveEditPart}
-                        onChangePartDraft={setPartDraft}
-                        onToggleBlock={toggleBlock}
-                        onPrunePart={(messageId, part) =>
-                          onPrunePart(selectedChat.chat_id, messageId, part)
-                        }
-                        onPurgePart={(messageId, part) =>
-                          onPurgePart(selectedChat.chat_id, messageId, part)
-                        }
-                        onAddToList={onAddToList}
-                        onCreateListAndAdd={onCreateListAndAdd}
-                        onDeleteMessage={onDeleteMessage}
-                      />
+                      {renderMessageRow(msg)}
                     </MessageScrollerItem>
                   ))
                 )}
-              </MessageScrollerContent>
-            </MessageScrollerViewport>
-            <ReaderScrollToMessage messageId={highlightMessageId} />
-            <MessageScrollerButton />
-          </MessageScroller>
+                </MessageScrollerContent>
+              </MessageScrollerViewport>
+              <ReaderScrollToMessage
+                request={resolvedScrollRequest}
+                virtual={shouldVirtualize}
+                ready={Boolean(
+                  scrollRequest &&
+                    displayMessages.some(
+                      (message) => messageMatchesId(message, scrollRequest.messageId)
+                    )
+                )}
+              />
+              <MessageScrollerButton />
+            </MessageScroller>
+            <ScrollMarkers
+              messages={displayMessages}
+              hostRef={scrollerHostRef}
+              entries={markerEntries}
+              onNavigate={shouldVirtualize ? handleMarkerNavigate : undefined}
+            />
+          </div>
         </MessageScrollerProvider>
 
-        {/* Right Info Drawer (show/hide + delete thinking/tools + shortcuts) */}
+        {/* Right Info Drawer (show/hide + delete thinking/tools + comments) */}
         {showInspector && (
           <ReaderInspector
             chat={selectedChat}
@@ -696,8 +1212,6 @@ export function ChatReader({
             onToggleThinking={setShowThinking}
             showTools={showTools}
             onToggleTools={setShowTools}
-            showAsciiHint={showAsciiHint}
-            onToggleAsciiHint={setShowAsciiHint}
             onPruneChatByClass={(targetClass) =>
               onPruneChatByClass(selectedChat.chat_id, targetClass)
             }
@@ -705,15 +1219,15 @@ export function ChatReader({
             onMoveChatsToProject={(projectName) =>
               onMoveChatsToProject([selectedChat.chat_id], projectName)
             }
-            onUpdateChatNote={(nextNote) =>
-              onUpdateChatNote(selectedChat.chat_id, nextNote)
-            }
             onCopyText={onCopyText}
             onToggleHidden={() => onToggleHidden(selectedChat.chat_id)}
             onDeleteChat={
               onDeleteChat ? () => onDeleteChat(selectedChat.chat_id) : undefined
             }
             onExportChat={(format) => onExportChat(selectedChat, format)}
+            comments={resolvedComments}
+            onDeleteComment={handleDeleteComment}
+            onJumpToComment={handleJumpToComment}
           />
         )}
       </div>

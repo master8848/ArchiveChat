@@ -91,8 +91,9 @@ export interface WorkspaceProps {
   onExportChat: (chat: Chat, format: 'bin' | 'markdown_zip') => void;
   onCopyMessage: () => void;
   onCopyText: (text: string, label: string) => void;
+  onCopyLabel?: (label: string) => void;
   onOpenImport: () => void;
-  onDeleteMessage?: (chatId: string, messageId: string) => void;
+  onDeleteMessage?: (chatId: string, messageIds: string | string[]) => void;
   onDeleteChat?: (chatId: string) => void;
   onPruneChatsByClass?: (chatIds: string[], targetClass: PruneClass) => void;
   remoteSearch?: RemoteSearch | null;

@@ -7,6 +7,8 @@ export type SearchRole = 'all' | 'user' | 'assistant' | 'tools';
 
 export type RailSide = 'left' | 'right';
 export type ThemeMode = 'light' | 'dark';
+export type ThemePreset = 'luma' | 'github' | 'chatgpt' | 'claude' | 'classic';
+export type ThemeRadius = 'sharp' | 'small' | 'medium' | 'large';
 export type ChatLayoutMode = 'stacked' | 'aligned';
 
 export type SourcePlatform =
@@ -15,6 +17,7 @@ export type SourcePlatform =
   | 'codex'
   | 'pi'
   | 'jcode'
+  | 'antigravity'
   | 'claude'
   | 'chatgpt'
   | 'gemini';
@@ -45,8 +48,28 @@ export interface Part {
 export interface Message {
   message_id: string;
   role: MessageRole;
+  /** Original vendor role was "system"/"developer" (e.g. Pi system prompt) */
+  system?: boolean;
+  /** Synthetic reference row for a subagent session */
+  subagent?: boolean;
   timestamp: string;
   parts: Part[];
+  /** Underlying message ids when consecutive activity-only assistant messages are grouped for display */
+  source_message_ids?: string[];
+  /** Maps each part id to the underlying message id that owns it in a grouped row */
+  part_message_ids?: Record<string, string>;
+}
+
+export interface MessageComment {
+  id: string;
+  chat_id: string;
+  chat_title: string;
+  message_id: string;
+  snippet: string;
+  author: string;
+  text: string;
+  created_at: string;
+  updated_at?: string;
 }
 
 export interface Chat {
@@ -59,6 +82,7 @@ export interface Chat {
   /** Editable archival project/folder name exported in metadata */
   project_name: string;
   batch_id: string;
+  import_id?: string;
   import_tags: string[];
   created_at: string;
   imported_at: string;
@@ -169,10 +193,10 @@ export interface StorageStats {
 }
 
 export type TagMatchMode = 'any' | 'all';
-export type SortOption = 'newest' | 'oldest' | 'largest' | 'messages';
+export type SortOption = 'newest' | 'oldest' | 'project_newest' | 'largest' | 'messages';
 
 export interface ParsedFilterToken {
-  key: 'provider' | 'tag' | 'project' | 'tier' | 'is' | 'has' | 'before' | 'after' | 'excludeTag';
+  key: 'provider' | 'tag' | 'project' | 'tier' | 'is' | 'has' | 'before' | 'after' | 'excludeTag' | 'import';
   value: string;
 }
 

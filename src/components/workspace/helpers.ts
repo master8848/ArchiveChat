@@ -7,6 +7,7 @@ import type {
   SortOption,
   TagMatchMode,
 } from '../../types/vault';
+import type { Message } from '../../types/vault';
 import { chatMatchesFilters, getChatByteTotals } from '../../utils/format';
 import type {
   RemoteSearch,
@@ -58,6 +59,134 @@ export function getFirstTextSnippet(parts: Part[], role: string): string {
     parts.find((p) => p.class === 'text' && p.content)?.content?.slice(0, 56) ??
     `${role} message`
   );
+}
+
+export const ACTIVITY_PART_CLASSES = new Set<Part['class']>([
+  'thinking',
+  'tool_call',
+  'tool_output',
+  'attachment',
+]);
+
+export function isActivityPart(part: Part): boolean {
+  return ACTIVITY_PART_CLASSES.has(part.class);
+}
+
+export function messageMatchesId(
+  message: Message,
+  messageId: string | null | undefined
+): boolean {
+  if (!messageId) return false;
+  return (
+    message.message_id === messageId ||
+    Boolean(message.source_message_ids?.includes(messageId))
+  );
+}
+
+export function resolveMessageId(messages: Message[], messageId: string): string {
+  const match = messages.find((message) => messageMatchesId(message, messageId));
+  return match?.message_id ?? messageId;
+}
+
+export function isPartVisible(
+  part: Part,
+  showThinking: boolean,
+  showTools: boolean
+): boolean {
+  if (part.class === 'thinking' && !showThinking) return false;
+  if (
+    (part.class === 'tool_call' || part.class === 'tool_output') &&
+    !showTools
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function getVisibleParts(
+  parts: Part[],
+  showThinking: boolean,
+  showTools: boolean
+): Part[] {
+  return parts.filter((part) => isPartVisible(part, showThinking, showTools));
+}
+
+export function hasVisibleMessageParts(
+  message: Message,
+  showThinking: boolean,
+  showTools: boolean
+): boolean {
+  return message.parts.some((part) => isPartVisible(part, showThinking, showTools));
+}
+
+export function hasVisibleText(message: Message): boolean {
+  return message.parts.some(
+    (part) =>
+      part.state === 'live' &&
+      part.class === 'text' &&
+      (part.content ?? '').trim().length > 0
+  );
+}
+
+export function isSubstantiveMarkerMessage(message: Message): boolean {
+  if (message.system) return false;
+  return hasVisibleText(message);
+}
+
+export interface FindMatch {
+  messageId: string;
+  messageIndex: number;
+  partIds: string[];
+}
+
+export function computeFindMatches(
+  messages: Message[],
+  query: string,
+  showThinking: boolean,
+  showTools: boolean
+): FindMatch[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const matches: FindMatch[] = [];
+  messages.forEach((message, index) => {
+    const partIds = message.parts
+      .filter(
+        (part) =>
+          part.state === 'live' &&
+          isPartVisible(part, showThinking, showTools) &&
+          (part.content ?? '').toLowerCase().includes(q)
+      )
+      .map((part) => part.part_id);
+    if (partIds.length > 0) {
+      matches.push({ messageId: message.message_id, messageIndex: index, partIds });
+    }
+  });
+  return matches;
+}
+
+export function summarizeActivity(parts: Part[]): string {
+  const thinking = parts.filter((p) => p.class === 'thinking').length;
+  const tools = parts.filter(
+    (p) => p.class === 'tool_call' || p.class === 'tool_output'
+  );
+  const attachments = parts.filter((p) => p.class === 'attachment').length;
+  const toolNames = Array.from(
+    new Set(tools.map((p) => p.tool_name).filter((v): v is string => Boolean(v)))
+  );
+  const pieces: string[] = [];
+  if (tools.length > 0) {
+    const names = toolNames.slice(0, 3).join(', ');
+    pieces.push(
+      `${tools.length} tool${tools.length === 1 ? '' : 's'}${
+        names ? ` (${names}${toolNames.length > 3 ? ', …' : ''})` : ''
+      }`
+    );
+  }
+  if (thinking > 0) pieces.push(`${thinking} thinking`);
+  if (attachments > 0) {
+    pieces.push(`${attachments} attachment${attachments === 1 ? '' : 's'}`);
+  }
+  return pieces.join(' · ');
 }
 
 export function getSearchScopeLabel(
@@ -149,12 +278,21 @@ export function buildWorkspaceResults(args: {
       });
     }
   }
+  const createdAt = (chat: Chat) => new Date(chat.created_at).getTime() || 0;
+  const tieBreak = (a: Chat, b: Chat) => a.chat_id.localeCompare(b.chat_id);
   list.sort((a, b) => {
     if (sortBy === 'newest') {
-      return new Date(b.chat.created_at).getTime() - new Date(a.chat.created_at).getTime();
+      return createdAt(b.chat) - createdAt(a.chat) || tieBreak(a.chat, b.chat);
     }
     if (sortBy === 'oldest') {
-      return new Date(a.chat.created_at).getTime() - new Date(b.chat.created_at).getTime();
+      return createdAt(a.chat) - createdAt(b.chat) || tieBreak(a.chat, b.chat);
+    }
+    if (sortBy === 'project_newest') {
+      const byProject = a.chat.project_name.localeCompare(b.chat.project_name, undefined, {
+        sensitivity: 'base',
+      });
+      if (byProject !== 0) return byProject;
+      return createdAt(b.chat) - createdAt(a.chat) || tieBreak(a.chat, b.chat);
     }
     if (sortBy === 'largest') {
       return getChatByteTotals(b.chat).compressed - getChatByteTotals(a.chat).compressed;

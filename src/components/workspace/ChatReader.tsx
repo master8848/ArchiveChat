@@ -755,143 +755,145 @@ export function ChatReader({
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
       {/* Top Bar: Back + Editable Chat Title (No breadcrumb) + View Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-6 py-2.5">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <Button
-            type="button"
-            onClick={onBackToList}
-            aria-label="Back to all chats"
-            data-testid="reader-back-btn"
-            variant="ghost"
-            size="icon-sm"
-            className="text-muted-foreground hover:text-foreground"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-          </Button>
+      <div className="border-b border-border px-6 py-2.5">
+        <div className="mx-auto flex w-full max-w-[1220px] flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <Button
+              type="button"
+              onClick={onBackToList}
+              aria-label="Back to all chats"
+              data-testid="reader-back-btn"
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+            </Button>
 
-          {editingTitle ? (
-            <Input
-              type="text"
-              autoFocus
-              value={titleDraft}
-              onChange={(e) => setTitleDraft(e.target.value)}
-              onBlur={() => {
-                const next = titleDraft.trim();
-                if (next && next !== selectedChat.title) {
-                  onRenameChat(selectedChat.chat_id, next);
-                }
-                setEditingTitle(false);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+            {editingTitle ? (
+              <Input
+                type="text"
+                autoFocus
+                value={titleDraft}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onBlur={() => {
                   const next = titleDraft.trim();
                   if (next && next !== selectedChat.title) {
                     onRenameChat(selectedChat.chat_id, next);
                   }
                   setEditingTitle(false);
-                }
-                if (e.key === 'Escape') setEditingTitle(false);
-              }}
-              aria-label="Edit chat title"
-              data-testid="reader-title-input"
-              className="h-8 w-auto min-w-0 max-w-full [field-sizing:content] rounded-md border-transparent bg-transparent px-1.5 font-display text-base font-semibold text-foreground shadow-none outline-none hover:bg-muted/40 focus-visible:border-transparent focus-visible:bg-muted/40 focus-visible:ring-0"
-            />
-          ) : (
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const next = titleDraft.trim();
+                    if (next && next !== selectedChat.title) {
+                      onRenameChat(selectedChat.chat_id, next);
+                    }
+                    setEditingTitle(false);
+                  }
+                  if (e.key === 'Escape') setEditingTitle(false);
+                }}
+                aria-label="Edit chat title"
+                data-testid="reader-title-input"
+                className="h-8 w-auto min-w-0 max-w-full [field-sizing:content] rounded-md border-transparent bg-transparent px-1.5 font-display text-base font-semibold text-foreground shadow-none outline-none hover:bg-muted/40 focus-visible:border-transparent focus-visible:bg-muted/40 focus-visible:ring-0"
+              />
+            ) : (
+              <Button
+                type="button"
+                onClick={() => {
+                  setTitleDraft(selectedChat.title);
+                  setEditingTitle(true);
+                }}
+                title="Click to edit title"
+                data-testid="reader-title-btn"
+                variant="ghost"
+                size="xs"
+                className="group/title flex min-w-0 items-center gap-2 text-left cursor-pointer"
+              >
+                <SourceIcon
+                  source={selectedChat.source}
+                  className="h-4 w-4 shrink-0 text-muted-foreground"
+                />
+                <h1 className="truncate font-display text-base font-semibold tracking-tight text-foreground transition-colors group-hover/title:text-primary">
+                  {selectedChat.title}
+                </h1>
+                <Pencil className="h-3 w-3 shrink-0 text-muted-foreground/70 opacity-60 group-hover/title:text-primary group-hover/title:opacity-100" />
+              </Button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <Button
+              type="button"
+              onClick={() => setShowThinking((v) => !v)}
+              aria-label={showThinking ? 'Hide thinking' : 'Show thinking'}
+              aria-pressed={showThinking}
+              title={showThinking ? 'Hide thinking ( H )' : 'Show thinking ( H )'}
+              data-testid="reader-toggle-thinking"
+              variant="ghost"
+              size="icon-sm"
+              className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
+                showThinking
+                  ? 'bg-muted text-foreground'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+            >
+              <Brain className="h-4 w-4" />
+            </Button>
+            <Button
+              type="button"
+              onClick={() => setShowTools((v) => !v)}
+              aria-label={showTools ? 'Hide tools' : 'Show tools'}
+              aria-pressed={showTools}
+              title={showTools ? 'Hide tools ( T )' : 'Show tools ( T )'}
+              data-testid="reader-toggle-tools"
+              variant="ghost"
+              size="icon-sm"
+              className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
+                showTools
+                  ? 'bg-muted text-foreground'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+            >
+              <Wrench className="h-4 w-4" />
+            </Button>
             <Button
               type="button"
               onClick={() => {
-                setTitleDraft(selectedChat.title);
-                setEditingTitle(true);
+                setShowFindBar((v) => !v);
+                if (showFindBar) setFindQuery('');
               }}
-              title="Click to edit title"
-              data-testid="reader-title-btn"
+              aria-label="Search in chat"
+              title="Search in chat ( / or ⌘F )"
+              data-testid="reader-find-toggle"
               variant="ghost"
-              size="xs"
-              className="group/title flex min-w-0 items-center gap-2 text-left cursor-pointer"
+              size="icon-sm"
+              className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
+                showFindBar
+                  ? 'bg-accent text-accent-foreground'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
             >
-              <SourceIcon
-                source={selectedChat.source}
-                className="h-4 w-4 shrink-0 text-muted-foreground"
-              />
-              <h1 className="truncate font-display text-base font-semibold tracking-tight text-foreground transition-colors group-hover/title:text-primary">
-                {selectedChat.title}
-              </h1>
-              <Pencil className="h-3 w-3 shrink-0 text-muted-foreground/70 opacity-60 group-hover/title:text-primary group-hover/title:opacity-100" />
+              <Search className="h-4 w-4" />
             </Button>
-          )}
-        </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          <Button
-            type="button"
-            onClick={() => setShowThinking((v) => !v)}
-            aria-label={showThinking ? 'Hide thinking' : 'Show thinking'}
-            aria-pressed={showThinking}
-            title={showThinking ? 'Hide thinking ( H )' : 'Show thinking ( H )'}
-            data-testid="reader-toggle-thinking"
-            variant="ghost"
-            size="icon-sm"
-            className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
-              showThinking
-                ? 'bg-muted text-foreground'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-            }`}
-          >
-            <Brain className="h-4 w-4" />
-          </Button>
-          <Button
-            type="button"
-            onClick={() => setShowTools((v) => !v)}
-            aria-label={showTools ? 'Hide tools' : 'Show tools'}
-            aria-pressed={showTools}
-            title={showTools ? 'Hide tools ( T )' : 'Show tools ( T )'}
-            data-testid="reader-toggle-tools"
-            variant="ghost"
-            size="icon-sm"
-            className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
-              showTools
-                ? 'bg-muted text-foreground'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-            }`}
-          >
-            <Wrench className="h-4 w-4" />
-          </Button>
-          <Button
-            type="button"
-            onClick={() => {
-              setShowFindBar((v) => !v);
-              if (showFindBar) setFindQuery('');
-            }}
-            aria-label="Search in chat"
-            title="Search in chat ( / or ⌘F )"
-            data-testid="reader-find-toggle"
-            variant="ghost"
-            size="icon-sm"
-            className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
-              showFindBar
-                ? 'bg-accent text-accent-foreground'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-            }`}
-          >
-            <Search className="h-4 w-4" />
-          </Button>
-
-          <Button
-            type="button"
-            onClick={() => setShowInspector((v) => !v)}
-            aria-label="Chat info and controls"
-            title="Info, Thinking & Tools ( I )"
-            data-testid="reader-details-toggle"
-            variant="ghost"
-            size="icon-sm"
-            className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
-              showInspector
-                ? 'bg-muted text-foreground'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-            }`}
-          >
-            <Info className="h-4 w-4" />
-          </Button>
+            <Button
+              type="button"
+              onClick={() => setShowInspector((v) => !v)}
+              aria-label="Chat info and controls"
+              title="Info, Thinking & Tools ( I )"
+              data-testid="reader-details-toggle"
+              variant="ghost"
+              size="icon-sm"
+              className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
+                showInspector
+                  ? 'bg-muted text-foreground'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+            >
+              <Info className="h-4 w-4" />
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -899,74 +901,76 @@ export function ChatReader({
       {showFindBar && (() => {
         const q = findQuery.trim();
         return (
-          <div className="flex items-center gap-2 border-b border-border bg-muted/50 px-6 py-2">
-            <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
-            <Input
-              ref={findInputRef}
-              type="text"
-              value={findQuery}
-              onChange={(e) => setFindQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  if (findMatches.length === 0) return;
-                  jumpToMatch(e.shiftKey ? safeFindIndex - 1 : safeFindIndex + 1);
-                }
-              }}
-              placeholder="Find in this chat…"
-              aria-label="Find in this chat"
-              data-testid="reader-find-input"
-              className="h-8 min-w-0 flex-1 border-transparent bg-transparent text-xs text-foreground placeholder:text-muted-foreground shadow-none"
-            />
-            {q && (
-              <>
-                <span
-                  data-testid="reader-find-count"
-                  className="font-mono text-[11px] tabular-nums text-muted-foreground/70"
-                >
-                  {findMatches.length === 0
-                    ? '0 matches'
-                    : `${safeFindIndex + 1} / ${findMatches.length}`}
-                </span>
-                <Button
-                  type="button"
-                  aria-label="Previous match"
-                  title="Previous match (Shift+Enter)"
-                  disabled={findMatches.length === 0}
-                  onClick={() => jumpToMatch(safeFindIndex - 1)}
-                  variant="ghost"
-                  size="icon-xs"
-                  className="text-muted-foreground hover:text-foreground"
-                >
-                  <ChevronUp className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  type="button"
-                  aria-label="Next match"
-                  title="Next match (Enter)"
-                  disabled={findMatches.length === 0}
-                  onClick={() => jumpToMatch(safeFindIndex + 1)}
-                  variant="ghost"
-                  size="icon-xs"
-                  className="text-muted-foreground hover:text-foreground"
-                >
-                  <ChevronDown className="h-3.5 w-3.5" />
-                </Button>
-              </>
-            )}
-            <Button
-              type="button"
-              aria-label="Close find bar"
-              onClick={() => {
-                setShowFindBar(false);
-                setFindQuery('');
-              }}
-              variant="ghost"
-              size="icon-xs"
-              className="text-muted-foreground hover:text-foreground"
-            >
-              <X className="h-3.5 w-3.5" />
-            </Button>
+          <div className="border-b border-border bg-muted/50 px-6 py-2">
+            <div className="mx-auto flex w-full max-w-[1220px] items-center gap-2">
+              <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
+              <Input
+                ref={findInputRef}
+                type="text"
+                value={findQuery}
+                onChange={(e) => setFindQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (findMatches.length === 0) return;
+                    jumpToMatch(e.shiftKey ? safeFindIndex - 1 : safeFindIndex + 1);
+                  }
+                }}
+                placeholder="Find in this chat…"
+                aria-label="Find in this chat"
+                data-testid="reader-find-input"
+                className="h-8 min-w-0 flex-1 border-transparent bg-transparent text-xs text-foreground placeholder:text-muted-foreground shadow-none"
+              />
+              {q && (
+                <>
+                  <span
+                    data-testid="reader-find-count"
+                    className="font-mono text-[11px] tabular-nums text-muted-foreground/70"
+                  >
+                    {findMatches.length === 0
+                      ? '0 matches'
+                      : `${safeFindIndex + 1} / ${findMatches.length}`}
+                  </span>
+                  <Button
+                    type="button"
+                    aria-label="Previous match"
+                    title="Previous match (Shift+Enter)"
+                    disabled={findMatches.length === 0}
+                    onClick={() => jumpToMatch(safeFindIndex - 1)}
+                    variant="ghost"
+                    size="icon-xs"
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    type="button"
+                    aria-label="Next match"
+                    title="Next match (Enter)"
+                    disabled={findMatches.length === 0}
+                    onClick={() => jumpToMatch(safeFindIndex + 1)}
+                    variant="ghost"
+                    size="icon-xs"
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </Button>
+                </>
+              )}
+              <Button
+                type="button"
+                aria-label="Close find bar"
+                onClick={() => {
+                  setShowFindBar(false);
+                  setFindQuery('');
+                }}
+                variant="ghost"
+                size="icon-xs"
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
           </div>
         );
       })()}
@@ -982,7 +986,7 @@ export function ChatReader({
           >
             <MessageScroller className="min-w-0 flex-1">
               <MessageScrollerViewport ref={setViewportEl} className="px-6 py-8">
-                <MessageScrollerContent className="mr-auto w-full max-w-4xl gap-6 text-left">
+                <MessageScrollerContent className="mx-auto w-full max-w-[1220px] gap-6 text-left">
                 <MessageScrollerItem>
                   <div className="space-y-2 pb-1">
                     <Marker

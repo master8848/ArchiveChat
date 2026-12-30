@@ -84,6 +84,17 @@ describe('ChatReader shortcuts and title editing', () => {
     expect(screen.queryByTestId('reader-find-input')).toBeNull();
   });
 
+  test('centers and widens the transcript column', () => {
+    render(<ReaderHarness />);
+
+    const content = document.querySelector('[data-slot="message-scroller-content"]');
+    expect(content).toBeTruthy();
+    expect(content?.className).toContain('mx-auto');
+    expect(content?.className).toContain('max-w-[1220px]');
+    expect(content?.className).not.toContain('mr-auto');
+    expect(content?.className).not.toContain('max-w-4xl');
+  });
+
   test('uses a ghost-style title edit input', async () => {
     const user = userEvent.setup();
     render(<ReaderHarness />);

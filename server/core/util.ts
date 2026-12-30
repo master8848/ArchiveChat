@@ -245,6 +245,7 @@ export function forbidden(message: string): Response {
 }
 
 export async function serveStatic(pathname: string): Promise<Response> {
+  if (pathname.startsWith("/api/")) return notFound();
   const relativePath = pathname === "/" ? "index.html" : pathname.slice(1);
   const safePath = normalize(relativePath).replace(/^\.{2}(\/|\\|$)/, "");
   const filePath = join(PUBLIC_DIR, safePath);
@@ -254,7 +255,18 @@ export async function serveStatic(pathname: string): Promise<Response> {
   }
 
   if (!existsSync(filePath) || !statSync(filePath).isFile()) {
-    return notFound();
+    const looksLikeAsset = extname(safePath).length > 0;
+    if (looksLikeAsset) return notFound();
+    const indexPath = join(PUBLIC_DIR, "index.html");
+    if (!existsSync(indexPath)) return notFound();
+    const indexFile = Bun.file(indexPath);
+    return withCors(
+      new Response(indexFile, {
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+        },
+      }),
+    );
   }
 
   const file = Bun.file(filePath);

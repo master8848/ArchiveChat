@@ -166,48 +166,44 @@ export function ScrollMarkers({
   return (
     <div
       data-slot="scroll-markers"
-      className="pointer-events-none absolute inset-y-0 right-3 z-20 flex w-5 flex-col items-end py-2"
+      className="pointer-events-none absolute top-1/2 right-3 z-20 flex max-h-[55%] -translate-y-1/2 flex-col items-center justify-center gap-0.5 overflow-hidden"
     >
-      <div className="pointer-events-none relative my-2 w-5 flex-1">
-        <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border/70" />
-        {markers.map((marker) => {
-          const active = marker.id === activeId;
-          const roleLabel = marker.role === 'user' ? 'You' : 'Assistant';
-          return (
-            <button
-              key={marker.id}
-              type="button"
-              title={`${roleLabel}: ${marker.label}`}
-              aria-label={`Scroll to ${roleLabel.toLowerCase()} message: ${marker.label}`}
-              onClick={() => {
-                if (onNavigate) {
-                  onNavigate(marker.id);
-                } else {
-                  scrollToMessage(marker.id, {
-                    align: 'start',
-                    behavior: 'smooth',
-                  });
-                }
-              }}
-              className="group/marker pointer-events-auto absolute left-1/2 flex h-3.5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center focus-visible:outline-none"
-              style={{ top: `${marker.pct}%` }}
-            >
-              <span
-                className={cn(
-                  'block rounded-full transition-all',
-                  marker.role === 'user'
-                    ? 'h-1 w-3 bg-primary/70 group-hover/marker:w-4 group-hover/marker:bg-primary'
-                    : 'h-1 w-2 bg-muted-foreground/40 group-hover/marker:w-3 group-hover/marker:bg-muted-foreground',
-                  active &&
-                    (marker.role === 'user'
-                      ? 'w-4 bg-primary ring-2 ring-primary/25'
-                      : 'w-3 bg-foreground/70 ring-2 ring-foreground/15')
-                )}
-              />
-            </button>
-          );
-        })}
-      </div>
+      {markers.map((marker) => {
+        const active = marker.id === activeId;
+        const roleLabel = marker.role === 'user' ? 'You' : 'Assistant';
+        return (
+          <button
+            key={marker.id}
+            type="button"
+            title={`${roleLabel}: ${marker.label}`}
+            aria-label={`Scroll to ${roleLabel.toLowerCase()} message: ${marker.label}`}
+            onClick={() => {
+              if (onNavigate) {
+                onNavigate(marker.id);
+              } else {
+                scrollToMessage(marker.id, {
+                  align: 'start',
+                  behavior: 'smooth',
+                });
+              }
+            }}
+            className="group/marker pointer-events-auto flex h-2 w-4 shrink-0 items-center justify-center focus-visible:outline-none"
+          >
+            <span
+              className={cn(
+                'block origin-center rounded-full transition-all duration-150',
+                marker.role === 'user'
+                  ? 'h-1 w-1 bg-primary/70 group-hover/marker:scale-x-150 group-hover/marker:bg-primary'
+                  : 'h-1 w-1 bg-muted-foreground/40 group-hover/marker:scale-125 group-hover/marker:bg-muted-foreground',
+                active &&
+                  (marker.role === 'user'
+                    ? 'w-2.5 bg-primary ring-1 ring-primary/25'
+                    : 'w-2 bg-foreground/70 ring-1 ring-foreground/15')
+              )}
+            />
+          </button>
+        );
+      })}
     </div>
   );
 }

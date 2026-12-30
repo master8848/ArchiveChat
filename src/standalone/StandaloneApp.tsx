@@ -1,4 +1,5 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { DragEvent, ChangeEvent } from "react";
 import { renderTranscript } from "../transcript/renderer";
 import { readArchive, toBase64, type ArchiveSession, type ParsedArchive } from "./archive";
 
@@ -15,36 +16,32 @@ function errorMessage(error: unknown): string {
 }
 
 export default function StandaloneApp() {
-  const [archive, setArchive] = createSignal<ParsedArchive | null>(null);
-  const [selectedId, setSelectedId] = createSignal<string | null>(null);
-  const [error, setError] = createSignal<string | null>(null);
-  const [loading, setLoading] = createSignal(false);
-  const [dragging, setDragging] = createSignal(false);
-  let transcriptEl: HTMLDivElement | undefined;
-  let dragDepth = 0;
+  const [archive, setArchive] = useState<ParsedArchive | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const transcriptEl = useRef<HTMLDivElement | null>(null);
+  const dragDepth = useRef(0);
 
-  const sessions = createMemo(() => archive()?.sessions ?? []);
-  const selectedSession = createMemo<ArchiveSession | null>(() => {
-    const list = sessions();
-    const id = selectedId();
-    return list.find((session) => sessionId(session) === id) ?? list[0] ?? null;
-  });
-  const assetUrls = createMemo(() => {
+  const sessions = useMemo(() => archive?.sessions ?? [], [archive]);
+  const selectedSession = useMemo<ArchiveSession | null>(() => {
+    return sessions.find((session) => sessionId(session) === selectedId) ?? sessions[0] ?? null;
+  }, [sessions, selectedId]);
+  const assetUrls = useMemo(() => {
     const urls = new Map<string, string>();
-    const loaded = archive();
-    if (!loaded) return urls;
-    for (const [sha, asset] of loaded.assets) {
+    if (!archive) return urls;
+    for (const [sha, asset] of archive.assets) {
       urls.set(sha, `data:${asset.mime};base64,${toBase64(asset.data)}`);
     }
     return urls;
-  });
-  const messageRows = createMemo(() => {
-    const selected = selectedSession();
-    if (!selected) return [];
-    return selected.messages.map((message, index) => ({
+  }, [archive]);
+  const messageRows = useMemo(() => {
+    if (!selectedSession) return [];
+    return selectedSession.messages.map((message, index) => ({
       ...message,
       id: message.id ?? `msg-${index}`,
-      sessionId: selected.session.id,
+      sessionId: selectedSession.session.id,
       ordinal: typeof message.ordinal === "number" ? message.ordinal : index,
       createdAt: message.createdAt ?? null,
       updatedAt: message.updatedAt ?? null,
@@ -52,27 +49,24 @@ export default function StandaloneApp() {
       kind: message.kind ?? "message",
       parts: Array.isArray(message.parts) ? message.parts : [],
     }));
-  });
+  }, [selectedSession]);
 
-  createEffect(() => {
-    const selected = selectedSession();
-    const urls = assetUrls();
-    const rows = messageRows();
-    const container = transcriptEl;
+  useEffect(() => {
+    const container = transcriptEl.current;
     if (!container) return;
-    if (!selected) {
+    if (!selectedSession) {
       container.innerHTML = '<div class="state">No sessions in archive.</div>';
       return;
     }
     renderTranscript(
       container,
-      { messages: rows, events: selected.events },
+      { messages: messageRows, events: selectedSession.events },
       {
-        resolveAssetUrl: (ref: unknown) => urls.get(String(ref ?? "")) ?? null,
+        resolveAssetUrl: (ref: unknown) => assetUrls.get(String(ref ?? "")) ?? null,
         getPartImageUrl: () => null,
       },
     );
-  });
+  }, [selectedSession, assetUrls, messageRows]);
 
   async function loadFile(file: File): Promise<void> {
     setLoading(true);
@@ -90,32 +84,32 @@ export default function StandaloneApp() {
     }
   }
 
-  function pickFile(event: Event & { currentTarget: HTMLInputElement }): void {
+  function pickFile(event: ChangeEvent<HTMLInputElement>): void {
     const file = event.currentTarget.files?.[0];
     if (file) void loadFile(file);
     event.currentTarget.value = "";
   }
 
-  function onDragEnter(event: DragEvent): void {
+  function onDragEnter(event: DragEvent<HTMLDivElement>): void {
     event.preventDefault();
-    dragDepth += 1;
+    dragDepth.current += 1;
     setDragging(true);
   }
 
-  function onDragOver(event: DragEvent): void {
+  function onDragOver(event: DragEvent<HTMLDivElement>): void {
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
   }
 
-  function onDragLeave(event: DragEvent): void {
+  function onDragLeave(event: DragEvent<HTMLDivElement>): void {
     event.preventDefault();
-    dragDepth = Math.max(0, dragDepth - 1);
-    if (dragDepth === 0) setDragging(false);
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragging(false);
   }
 
-  function onDrop(event: DragEvent): void {
+  function onDrop(event: DragEvent<HTMLDivElement>): void {
     event.preventDefault();
-    dragDepth = 0;
+    dragDepth.current = 0;
     setDragging(false);
     const file = event.dataTransfer?.files?.[0];
     if (file) void loadFile(file);
@@ -123,87 +117,68 @@ export default function StandaloneApp() {
 
   return (
     <div
-      class="standalone-page"
-      classList={{ "standalone-dragging": dragging() }}
+      className={`standalone-page${dragging ? " standalone-dragging" : ""}`}
       onDragEnter={onDragEnter}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <Show
-        when={archive()}
-        fallback={
-          <div class="standalone-drop" classList={{ dragging: dragging() }}>
-            <h1>Standalone Archive Viewer</h1>
-            <p>
-              Drop a <code>.mbsksacc</code> archive here, or choose a file. Everything runs locally
-              in your browser.
-            </p>
-            <label class="header-btn primary">
-              Open .mbsksacc
-              <input type="file" accept=".mbsksacc" hidden onChange={pickFile} />
-            </label>
-            <Show when={loading()}>
-              <div class="tiny-muted">Reading archive...</div>
-            </Show>
-            <Show when={error()}>
-              <div class="state error">{error()}</div>
-            </Show>
-          </div>
-        }
-      >
-        <div class="standalone-shell">
-          <header class="standalone-header">
+      {archive ? (
+        <div className="standalone-shell">
+          <header className="standalone-header">
             <div>
               <h1>Standalone Archive Viewer</h1>
-              <p class="tiny-muted">
+              <p className="tiny-muted">
                 Offline .mbsksacc viewer{" "}
-                <Show when={Boolean(archive()?.manifest.cleanup)}>
-                  <span class="badge">cleaned</span>
-                </Show>
+                {archive.manifest.cleanup ? <span className="badge">cleaned</span> : null}
               </p>
             </div>
-            <div class="header-actions">
-              <Show when={loading()}>
-                <span class="tiny-muted">Reading archive...</span>
-              </Show>
-              <label class="header-btn primary">
+            <div className="header-actions">
+              {loading ? <span className="tiny-muted">Reading archive...</span> : null}
+              <label className="header-btn primary">
                 Open .mbsksacc
                 <input type="file" accept=".mbsksacc" hidden onChange={pickFile} />
               </label>
             </div>
           </header>
-          <Show when={error()}>
-            <div class="state error standalone-error">{error()}</div>
-          </Show>
-          <div class="standalone-body">
-            <aside class="standalone-sessions">
-              <div class="tiny-muted">Sessions ({sessions().length})</div>
-              <Show
-                when={sessions().length > 0}
-                fallback={<div class="state">No sessions</div>}
-              >
-                <For each={sessions()}>
-                  {(session) => (
-                    <button
-                      type="button"
-                      class="standalone-session"
-                      classList={{
-                        active: selectedSession() === session,
-                      }}
-                      onClick={() => setSelectedId(sessionId(session))}
-                    >
-                      <span>{sessionTitle(session)}</span>
-                      <span class="tiny-muted">{session.messages.length} messages</span>
-                    </button>
-                  )}
-                </For>
-              </Show>
+          {error ? <div className="state error standalone-error">{error}</div> : null}
+          <div className="standalone-body">
+            <aside className="standalone-sessions">
+              <div className="tiny-muted">Sessions ({sessions.length})</div>
+              {sessions.length > 0 ? (
+                sessions.map((session) => (
+                  <button
+                    key={sessionId(session)}
+                    type="button"
+                    className={`standalone-session${selectedSession === session ? " active" : ""}`}
+                    onClick={() => setSelectedId(sessionId(session))}
+                  >
+                    <span>{sessionTitle(session)}</span>
+                    <span className="tiny-muted">{session.messages.length} messages</span>
+                  </button>
+                ))
+              ) : (
+                <div className="state">No sessions</div>
+              )}
             </aside>
-            <main class="standalone-transcript" id="standalone-transcript" ref={transcriptEl} />
+            <main className="standalone-transcript" id="standalone-transcript" ref={transcriptEl} />
           </div>
         </div>
-      </Show>
+      ) : (
+        <div className={`standalone-drop${dragging ? " dragging" : ""}`}>
+          <h1>Standalone Archive Viewer</h1>
+          <p>
+            Drop a <code>.mbsksacc</code> archive here, or choose a file. Everything runs locally in
+            your browser.
+          </p>
+          <label className="header-btn primary">
+            Open .mbsksacc
+            <input type="file" accept=".mbsksacc" hidden onChange={pickFile} />
+          </label>
+          {loading ? <div className="tiny-muted">Reading archive...</div> : null}
+          {error ? <div className="state error">{error}</div> : null}
+        </div>
+      )}
     </div>
   );
 }

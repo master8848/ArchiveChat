@@ -2,3 +2,7 @@ node_modules/
 .opencode/
 *.log
 .DS_Store
+
+media/
+
+reference/

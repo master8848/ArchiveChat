@@ -1,0 +1,979 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bookmark,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  Command,
+  Download,
+  Filter,
+  Folder,
+  FolderOpen,
+  Hash,
+  MessageSquare,
+  MoreHorizontal,
+  PanelLeft,
+  PanelRight,
+  Pencil,
+  Pin,
+  Scissors,
+  Search,
+  Settings,
+  Upload,
+} from 'lucide-react';
+import type { SourceRegistration } from '../../types';
+import type {
+  Chat,
+  RailSide,
+  SavedList,
+  ScreenId,
+  SidebarGroupMode,
+  SidebarTabId,
+  SmartList,
+  SourcePlatform,
+} from '../../types/vault';
+import {
+  chatMatchesFilters,
+  CODING_PROVIDERS,
+  SOURCE_LABELS,
+} from '../../utils/format';
+
+export interface FolderCleanupScope {
+  source?: SourcePlatform;
+  project?: string;
+  tag?: string;
+  label: string;
+}
+
+export function SidebarBrowser({
+  chats,
+  savedLists,
+  smartLists,
+  activeScreen,
+  selectedChatId,
+  sidebarTab,
+  onChangeSidebarTab,
+  drawerExpanded,
+  onToggleDrawer,
+  railSide,
+  onSelectScreen,
+  onOpenChat,
+  onOpenAllChats,
+  onOpenCommandPalette,
+  sources,
+  activeSourceId,
+  switchingSource,
+  onSwitchSource,
+  onApplySmartList,
+  onFilterByTag,
+  onRenameProject,
+  onMoveChatToProject,
+  onMoveChatToTag,
+  onPruneFolderByClass,
+  onExportFolderMarkdown,
+}: {
+  chats: Chat[];
+  savedLists: SavedList[];
+  smartLists: SmartList[];
+  activeScreen: ScreenId;
+  selectedChatId: string | null;
+  sidebarTab: SidebarTabId;
+  onChangeSidebarTab: (tab: SidebarTabId) => void;
+  /** Kept for compatibility */
+  groupMode?: SidebarGroupMode;
+  onChangeGroupMode?: (mode: SidebarGroupMode) => void;
+  drawerExpanded: boolean;
+  onToggleDrawer: () => void;
+  railSide: RailSide;
+  onSelectScreen: (screen: ScreenId) => void;
+  onOpenChat: (chatId: string, messageId?: string) => void;
+  onOpenAllChats: () => void;
+  onOpenCommandPalette: () => void;
+  sources?: SourceRegistration[];
+  activeSourceId?: string | null;
+  switchingSource?: boolean;
+  onSwitchSource?: (sourceId: string) => void;
+  onApplySmartList: (list: SmartList) => void;
+  onFilterByTag: (tag: string) => void;
+  onRenameProject: (oldName: string, newName: string) => void;
+  onMoveChatToProject: (
+    chatId: string,
+    targetProject: string,
+    targetSource?: SourcePlatform
+  ) => void;
+  onMoveChatToTag: (chatId: string, fromTag: string, toTag: string) => void;
+  onPruneFolderByClass: (
+    scope: FolderCleanupScope,
+    targetClass: 'thinking' | 'all_tools'
+  ) => void;
+  onExportFolderMarkdown: (scope: FolderCleanupScope) => void;
+}) {
+  const [collapsedKeys, setCollapsedKeys] = useState<Record<string, boolean>>({});
+  const [renamingKey, setRenamingKey] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [openFolderMenu, setOpenFolderMenu] = useState<string | null>(null);
+  const [dragChatId, setDragChatId] = useState<string | null>(null);
+  const [dragFromTag, setDragFromTag] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const folderMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        folderMenuRef.current &&
+        !folderMenuRef.current.contains(e.target as Node)
+      ) {
+        setOpenFolderMenu(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  const nonTrashedChats = useMemo(
+    () => chats.filter((c) => !c.trashed),
+    [chats]
+  );
+
+  const visibleChats = useMemo(
+    () => nonTrashedChats.filter((c) => !c.hidden),
+    [nonTrashedChats]
+  );
+
+  const smartWithCounts = useMemo(
+    () =>
+      smartLists.map((list) => ({
+        list,
+        count: nonTrashedChats.filter(
+          (c) =>
+            chatMatchesFilters(
+              c,
+              list.tokens,
+              list.freeText,
+              list.includeCold,
+              list.tagMatchMode
+            ).matched
+        ).length,
+      })),
+    [smartLists, nonTrashedChats]
+  );
+
+  const providerTree = useMemo(() => {
+    const order: SourcePlatform[] = [
+      'claude_code',
+      'opencode',
+      'codex',
+      'pi',
+      'claude',
+      'chatgpt',
+      'gemini',
+    ];
+    return order
+      .map((source) => {
+        const sourceChats = visibleChats.filter((c) => c.source === source);
+        if (sourceChats.length === 0) return null;
+        const projectsMap = new Map<string, { path?: string; chats: Chat[] }>();
+        for (const c of sourceChats) {
+          const existing = projectsMap.get(c.project_name);
+          if (existing) {
+            existing.chats.push(c);
+          } else {
+            projectsMap.set(c.project_name, {
+              path: c.workspace_path,
+              chats: [c],
+            });
+          }
+        }
+        return {
+          source,
+          label: SOURCE_LABELS[source],
+          isCoding: CODING_PROVIDERS.has(source),
+          total: sourceChats.length,
+          projects: Array.from(projectsMap.entries()).map(([name, info]) => ({
+            name,
+            path: info.path,
+            chats: info.chats,
+          })),
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+  }, [visibleChats]);
+
+  const tagTree = useMemo(() => {
+    const map = new Map<string, Chat[]>();
+    for (const c of visibleChats) {
+      const tags = c.import_tags.length > 0 ? c.import_tags : ['untagged'];
+      for (const tag of tags) {
+        const list = map.get(tag) ?? [];
+        list.push(c);
+        map.set(tag, list);
+      }
+    }
+    return Array.from(map.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([tag, list]) => ({ tag, chats: list }));
+  }, [visibleChats]);
+
+  const toggleCollapse = (key: string) => {
+    setCollapsedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const commitRename = (oldName: string) => {
+    const next = renameValue.trim();
+    if (next && next !== oldName) {
+      onRenameProject(oldName, next);
+    }
+    setRenamingKey(null);
+  };
+
+  const renderFolderMenu = (
+    menuKey: string,
+    scope: FolderCleanupScope,
+    onRename?: () => void
+  ) => {
+    const isOpen = openFolderMenu === menuKey;
+    return (
+      <div className="relative shrink-0" ref={isOpen ? folderMenuRef : undefined}>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpenFolderMenu(isOpen ? null : menuKey);
+          }}
+          aria-label={`Folder actions for ${scope.label}`}
+          title="Folder actions"
+          className={`flex h-5 w-5 items-center justify-center rounded text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-surface-hover)] hover:text-[var(--cv-ink)] transition-opacity cursor-pointer ${
+            isOpen
+              ? 'opacity-100 bg-[var(--cv-surface-hover)]'
+              : 'opacity-0 group-hover:opacity-100'
+          }`}
+        >
+          <MoreHorizontal className="h-3.5 w-3.5" />
+        </button>
+
+        {isOpen && (
+          <div
+            role="menu"
+            className="absolute right-0 top-6 z-40 w-48 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-1 shadow-lg"
+          >
+            {onRename && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenFolderMenu(null);
+                  onRename();
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+              >
+                <Pencil className="h-3.5 w-3.5 text-[var(--cv-ink-muted)]" />
+                <span>Rename folder</span>
+              </button>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpenFolderMenu(null);
+                onExportFolderMarkdown(scope);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5 text-[var(--cv-ink-muted)]" />
+              <span>Export Markdown (.zip)</span>
+            </button>
+            <div className="my-1 border-t border-[var(--cv-border)]" />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpenFolderMenu(null);
+                onPruneFolderByClass(scope, 'thinking');
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+            >
+              <Scissors className="h-3.5 w-3.5 text-[var(--cv-ink-muted)]" />
+              <span>Delete thinking in folder</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpenFolderMenu(null);
+                onPruneFolderByClass(scope, 'all_tools');
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+            >
+              <Scissors className="h-3.5 w-3.5 text-[var(--cv-ink-muted)]" />
+              <span>Delete tools in folder</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const borderClass =
+    railSide === 'left'
+      ? 'border-r border-[var(--cv-border)]'
+      : 'border-l border-[var(--cv-border)]';
+
+  const ribbonItems: {
+    id: string;
+    label: string;
+    title: string;
+    icon: typeof Folder;
+    active: boolean;
+    onClick: () => void;
+    testId: string;
+  }[] = [
+    {
+      id: 'sources',
+      label: 'Sources',
+      title: 'Sources & projects',
+      icon: Folder,
+      active: sidebarTab === 'sources' && activeScreen === 'chats' && Boolean(selectedChatId),
+      onClick: () => onChangeSidebarTab('sources'),
+      testId: 'ribbon-sources',
+    },
+    {
+      id: 'tags',
+      label: 'Tags',
+      title: 'Browse by #tag',
+      icon: Hash,
+      active: sidebarTab === 'tags',
+      onClick: () => onChangeSidebarTab('tags'),
+      testId: 'ribbon-tags',
+    },
+    {
+      id: 'lists',
+      label: 'Lists',
+      title: 'Manual & smart lists',
+      icon: Bookmark,
+      active: sidebarTab === 'lists' || activeScreen === 'lists',
+      onClick: () => {
+        onChangeSidebarTab('lists');
+        onSelectScreen('lists');
+      },
+      testId: 'ribbon-lists',
+    },
+    {
+      id: 'search',
+      label: 'Search',
+      title: 'Search all chats (⌘⇧F)',
+      icon: Search,
+      active: activeScreen === 'chats' && !selectedChatId,
+      onClick: onOpenAllChats,
+      testId: 'ribbon-search',
+    },
+    {
+      id: 'import',
+      label: 'Import',
+      title: 'Import chats from provider or file',
+      icon: Upload,
+      active: activeScreen === 'import',
+      onClick: () => onSelectScreen('import'),
+      testId: 'ribbon-import',
+    },
+  ];
+
+  // Collapsed vertical rail
+  if (!drawerExpanded) {
+    return (
+      <aside
+        aria-label="Primary navigation"
+        data-testid="sidebar-rail"
+        className={`flex h-full w-14 shrink-0 flex-col items-center justify-between bg-[var(--cv-surface)] py-3 ${borderClass}`}
+      >
+        <div className="flex flex-col items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onToggleDrawer}
+            aria-label="Expand sidebar"
+            title="Expand sidebar"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer"
+          >
+            {railSide === 'left' ? (
+              <PanelLeft className="h-4 w-4" />
+            ) : (
+              <PanelRight className="h-4 w-4" />
+            )}
+          </button>
+          <div className="my-1 h-px w-6 bg-[var(--cv-border)]" />
+          {ribbonItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={item.onClick}
+                aria-label={item.label}
+                title={item.title}
+                className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                  item.active
+                    ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
+                    : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-col items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onOpenCommandPalette}
+            aria-label="Command palette"
+            title="Command palette (⌘K)"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer"
+          >
+            <Command className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelectScreen('settings')}
+            aria-label="Settings"
+            title="Settings"
+            className={`flex h-9 w-9 items-center justify-center rounded-lg cursor-pointer ${
+              activeScreen === 'settings'
+                ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
+                : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
+            }`}
+          >
+            <Settings className="h-4 w-4" />
+          </button>
+        </div>
+      </aside>
+    );
+  }
+
+  return (
+    <aside
+      aria-label="Primary navigation"
+      data-testid="sidebar-browser"
+      className={`flex h-full w-[268px] shrink-0 flex-col bg-[var(--cv-surface)] ${borderClass}`}
+    >
+      {/* Top Bar: Clean wordmark + collapse */}
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-3.5">
+        <button
+          type="button"
+          onClick={onOpenAllChats}
+          className="font-display text-sm font-bold tracking-tight text-[var(--cv-ink)] hover:text-[var(--cv-accent)] transition-colors cursor-pointer"
+        >
+          ChatVault
+        </button>
+        <button
+          type="button"
+          onClick={onToggleDrawer}
+          aria-label="Collapse sidebar"
+          title="Collapse sidebar"
+          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer"
+        >
+          {railSide === 'left' ? (
+            <PanelLeft className="h-3.5 w-3.5" />
+          ) : (
+            <PanelRight className="h-3.5 w-3.5" />
+          )}
+        </button>
+      </div>
+
+      {/* VS Code-style Ribbon Tab Bar */}
+      <nav
+        aria-label="Sidebar views"
+        data-testid="sidebar-ribbon"
+        className="grid shrink-0 grid-cols-5 border-t border-b border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/40"
+      >
+        {ribbonItems.map((item) => {
+          const Icon = item.icon;
+          const isSelected =
+            (item.id === 'sources' && sidebarTab === 'sources') ||
+            (item.id === 'tags' && sidebarTab === 'tags') ||
+            (item.id === 'lists' && sidebarTab === 'lists') ||
+            (item.id === 'search' && activeScreen === 'chats' && !selectedChatId) ||
+            (item.id === 'import' && activeScreen === 'import');
+
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={item.onClick}
+              data-testid={item.testId}
+              aria-label={item.label}
+              title={item.title}
+              className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium transition-colors cursor-pointer ${
+                isSelected
+                  ? 'text-[var(--cv-accent)] bg-[var(--cv-surface)]'
+                  : 'text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)]'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span className="truncate">{item.label}</span>
+              {isSelected && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 bottom-0 h-0.5 bg-[var(--cv-accent)]"
+                />
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Scrollable Body for Active Ribbon View (Sources | Tags | Lists) */}
+      <div className="cv-scroll flex-1 overflow-y-auto px-2 py-3 space-y-3">
+        {sidebarTab === 'sources' && (
+          <section>
+            <div className="flex items-center justify-between px-2.5 pb-1.5">
+              <span className="text-[11px] font-medium text-[var(--cv-ink-subtle)]">
+                Sources & Projects
+              </span>
+              <span className="font-mono text-[10px] tabular-nums text-[var(--cv-ink-subtle)]">
+                {visibleChats.length}
+              </span>
+            </div>
+
+            {sources && sources.length > 0 && onSwitchSource && (
+              <div className="px-2 pb-2">
+                <select
+                  aria-label="Active source"
+                  data-testid="source-switcher"
+                  value={activeSourceId ?? ''}
+                  disabled={switchingSource}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    if (next) onSwitchSource(next);
+                  }}
+                  className="h-7 w-full rounded-md border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] px-1.5 text-[11px] text-[var(--cv-ink)] focus:border-[var(--cv-accent)] focus:outline-none disabled:opacity-60 cursor-pointer"
+                >
+                  {sources.map((source) => {
+                    const label = source.label ?? source.vendor ?? source.id;
+                    const suffix =
+                      source.available === false
+                        ? ' · unavailable'
+                        : source.kind === 'library'
+                          ? ' · library'
+                          : source.kind === 'archive'
+                            ? ' · archive'
+                            : '';
+                    return (
+                      <option
+                        key={source.id}
+                        value={source.id}
+                        disabled={source.available === false && source.id !== activeSourceId}
+                      >
+                        {label}
+                        {suffix}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            )}
+
+            <div className="space-y-1">
+              {providerTree.map((prov) => {
+                const provKey = `prov:${prov.source}`;
+                const provOpen = !collapsedKeys[provKey];
+
+                return (
+                  <div key={prov.source}>
+                    <div className="group flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]">
+                      <button
+                        type="button"
+                        onClick={() => toggleCollapse(provKey)}
+                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+                      >
+                        {provOpen ? (
+                          <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span className="truncate">{prov.label}</span>
+                      </button>
+                      <div className="flex items-center gap-1">
+                        {renderFolderMenu(provKey, {
+                          source: prov.source,
+                          label: prov.label,
+                        })}
+                        <span className="font-mono text-[10px] tabular-nums text-[var(--cv-ink-subtle)]">
+                          {prov.total}
+                        </span>
+                      </div>
+                    </div>
+
+                    {provOpen && (
+                      <div className="ml-3 space-y-0.5 border-l border-[var(--cv-border)] pl-2">
+                        {prov.projects.map((proj) => {
+                          const projKey = `proj:${prov.source}:${proj.name}`;
+                          const projOpen = !collapsedKeys[projKey];
+                          const isDropping = dropTarget === projKey;
+
+                          return (
+                            <div
+                              key={projKey}
+                              onDragOver={(e) => {
+                                if (dragChatId) {
+                                  e.preventDefault();
+                                  setDropTarget(projKey);
+                                }
+                              }}
+                              onDragLeave={() => {
+                                if (dropTarget === projKey) setDropTarget(null);
+                              }}
+                              onDrop={(e) => {
+                                e.preventDefault();
+                                if (dragChatId) {
+                                  onMoveChatToProject(
+                                    dragChatId,
+                                    proj.name,
+                                    prov.source
+                                  );
+                                }
+                                setDragChatId(null);
+                                setDropTarget(null);
+                              }}
+                              className={`rounded-md ${
+                                isDropping ? 'bg-[var(--cv-accent-container)]/70' : ''
+                              }`}
+                            >
+                              {renamingKey === projKey ? (
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={renameValue}
+                                  onChange={(e) => setRenameValue(e.target.value)}
+                                  onBlur={() => commitRename(proj.name)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') commitRename(proj.name);
+                                    if (e.key === 'Escape') setRenamingKey(null);
+                                  }}
+                                  aria-label="Rename workspace folder"
+                                  className="my-0.5 w-full rounded border border-[var(--cv-accent)] bg-[var(--cv-surface)] px-2 py-1 text-xs text-[var(--cv-ink)] focus:outline-none"
+                                />
+                              ) : (
+                                <div className="group flex items-center justify-between gap-1 rounded-md px-1.5 py-1 text-xs text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleCollapse(projKey)}
+                                    title={
+                                      proj.path
+                                        ? `Original path: ${proj.path}`
+                                        : proj.name
+                                    }
+                                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+                                  >
+                                    {projOpen ? (
+                                      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
+                                    ) : (
+                                      <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--cv-ink-subtle)]" />
+                                    )}
+                                    <span className="truncate font-medium">
+                                      {proj.name}
+                                    </span>
+                                  </button>
+                                  {renderFolderMenu(
+                                    projKey,
+                                    {
+                                      source: prov.source,
+                                      project: proj.name,
+                                      label: proj.name,
+                                    },
+                                    () => {
+                                      setRenamingKey(projKey);
+                                      setRenameValue(proj.name);
+                                    }
+                                  )}
+                                </div>
+                              )}
+
+                              {projOpen && (
+                                <div className="ml-3 space-y-0.5 pl-1">
+                                  {proj.chats.map((chat) => {
+                                    const active =
+                                      activeScreen === 'chats' &&
+                                      selectedChatId === chat.chat_id;
+                                    return (
+                                      <button
+                                        key={chat.chat_id}
+                                        type="button"
+                                        draggable
+                                        onDragStart={() => {
+                                          setDragChatId(chat.chat_id);
+                                          setDragFromTag(null);
+                                        }}
+                                        onDragEnd={() => {
+                                          setDragChatId(null);
+                                          setDropTarget(null);
+                                        }}
+                                        onClick={() => onOpenChat(chat.chat_id)}
+                                        className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] transition-colors cursor-pointer ${
+                                          active
+                                            ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)] font-medium'
+                                            : 'text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)]'
+                                        }`}
+                                      >
+                                        <span className="truncate">{chat.title}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {sidebarTab === 'tags' && (
+          <section>
+            <div className="flex items-center justify-between px-2.5 pb-1.5">
+              <span className="text-[11px] font-medium text-[var(--cv-ink-subtle)]">
+                Labels (#tags)
+              </span>
+              <span className="font-mono text-[10px] tabular-nums text-[var(--cv-ink-subtle)]">
+                {tagTree.length}
+              </span>
+            </div>
+
+            <div className="space-y-1">
+              {tagTree.map((group) => {
+                const tagKey = `tag:${group.tag}`;
+                const tagOpen = !collapsedKeys[tagKey];
+                const isDropping = dropTarget === tagKey;
+
+                return (
+                  <div
+                    key={group.tag}
+                    onDragOver={(e) => {
+                      if (dragChatId) {
+                        e.preventDefault();
+                        setDropTarget(tagKey);
+                      }
+                    }}
+                    onDragLeave={() => {
+                      if (dropTarget === tagKey) setDropTarget(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (dragChatId && dragFromTag && dragFromTag !== group.tag) {
+                        onMoveChatToTag(dragChatId, dragFromTag, group.tag);
+                      }
+                      setDragChatId(null);
+                      setDragFromTag(null);
+                      setDropTarget(null);
+                    }}
+                    className={`rounded-md ${
+                      isDropping ? 'bg-[var(--cv-accent-container)]/70' : ''
+                    }`}
+                  >
+                    <div className="group flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]">
+                      <button
+                        type="button"
+                        onClick={() => toggleCollapse(tagKey)}
+                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+                      >
+                        {tagOpen ? (
+                          <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <Hash className="h-3 w-3 shrink-0 text-[var(--cv-accent)]" />
+                        <span className="truncate font-mono">{group.tag}</span>
+                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onFilterByTag(group.tag)}
+                          title={`Filter chats by #${group.tag}`}
+                          className="opacity-0 group-hover:opacity-100 rounded px-1 text-[10px] text-[var(--cv-accent)] hover:underline cursor-pointer"
+                        >
+                          Filter
+                        </button>
+                        {renderFolderMenu(tagKey, {
+                          tag: group.tag,
+                          label: group.tag,
+                        })}
+                        <span className="font-mono text-[10px] tabular-nums text-[var(--cv-ink-subtle)]">
+                          {group.chats.length}
+                        </span>
+                      </div>
+                    </div>
+
+                    {tagOpen && (
+                      <div className="ml-4 space-y-0.5 border-l border-[var(--cv-border)] pl-2">
+                        {group.chats.map((chat) => {
+                          const active =
+                            activeScreen === 'chats' &&
+                            selectedChatId === chat.chat_id;
+                          return (
+                            <button
+                              key={`${group.tag}-${chat.chat_id}`}
+                              type="button"
+                              draggable
+                              onDragStart={() => {
+                                setDragChatId(chat.chat_id);
+                                setDragFromTag(group.tag);
+                              }}
+                              onDragEnd={() => {
+                                setDragChatId(null);
+                                setDragFromTag(null);
+                                setDropTarget(null);
+                              }}
+                              onClick={() => onOpenChat(chat.chat_id)}
+                              className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)] font-medium'
+                                  : 'text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)]'
+                              }`}
+                            >
+                              <span className="truncate">{chat.title}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {sidebarTab === 'lists' && (
+          <div className="space-y-4">
+            <section>
+              <div className="flex items-center justify-between px-2.5 pb-1.5">
+                <span className="text-[11px] font-medium text-[var(--cv-ink-subtle)]">
+                  Smart Lists (saved searches)
+                </span>
+              </div>
+              <div className="space-y-0.5">
+                {smartWithCounts.map(({ list, count }) => (
+                  <button
+                    key={list.smart_id}
+                    type="button"
+                    onClick={() => onApplySmartList(list)}
+                    data-testid={`pinned-smart-${list.smart_id}`}
+                    className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Filter className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
+                      <span className="truncate">{list.name}</span>
+                    </span>
+                    <span className="font-mono text-[10px] tabular-nums text-[var(--cv-ink-subtle)]">
+                      {count}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            <section>
+              <div className="flex items-center justify-between px-2.5 pb-1.5">
+                <span className="text-[11px] font-medium text-[var(--cv-ink-subtle)]">
+                  Manual Lists (collections)
+                </span>
+              </div>
+              <div className="space-y-0.5">
+                {savedLists.map((list) => {
+                  const listKey = `list:${list.list_id}`;
+                  const listOpen = !collapsedKeys[listKey];
+                  return (
+                    <div key={list.list_id}>
+                      <button
+                        type="button"
+                        onClick={() => toggleCollapse(listKey)}
+                        className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer"
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          {listOpen ? (
+                            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                          ) : (
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                          )}
+                          {list.pinned ? (
+                            <Pin className="h-3 w-3 shrink-0 text-[var(--cv-accent)]" />
+                          ) : (
+                            <Bookmark className="h-3 w-3 shrink-0" />
+                          )}
+                          <span className="truncate">{list.name}</span>
+                        </span>
+                        <span className="font-mono text-[10px] tabular-nums text-[var(--cv-ink-subtle)]">
+                          {list.items.length}
+                        </span>
+                      </button>
+
+                      {listOpen && (
+                        <div className="ml-4 space-y-0.5 border-l border-[var(--cv-border)] pl-2">
+                          {list.items.length === 0 ? (
+                            <div className="px-2 py-1 text-[11px] text-[var(--cv-ink-subtle)]">
+                              Empty list
+                            </div>
+                          ) : (
+                            list.items.map((item) => (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() =>
+                                  onOpenChat(item.chat_id, item.message_id)
+                                }
+                                className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+                              >
+                                {item.kind === 'message' ? (
+                                  <MessageSquare className="h-3 w-3 shrink-0 text-[var(--cv-accent)]" />
+                                ) : (
+                                  <Circle className="h-2 w-2 shrink-0 text-[var(--cv-ink-subtle)]" />
+                                )}
+                                <span className="truncate">{item.label}</span>
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Docked Area: Settings + Command Palette trigger (⌘K) */}
+      <div className="flex shrink-0 items-center gap-1 border-t border-[var(--cv-border)] p-2">
+        <button
+          type="button"
+          onClick={() => onSelectScreen('settings')}
+          data-testid="nav-settings"
+          className={`flex flex-1 items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+            activeScreen === 'settings'
+              ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
+              : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
+          }`}
+        >
+          <Settings className="h-4 w-4" />
+          <span>Settings</span>
+        </button>
+        <button
+          type="button"
+          onClick={onOpenCommandPalette}
+          data-testid="nav-command-palette"
+          title="Command palette (⌘K)"
+          aria-label="Open command palette"
+          className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--cv-border)] px-2 font-mono text-[10px] text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer"
+        >
+          <Command className="h-3 w-3" />
+          <span>K</span>
+        </button>
+      </div>
+    </aside>
+  );
+}

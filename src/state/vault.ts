@@ -1,0 +1,951 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  fetchJson,
+  getConfig,
+  getProjects,
+  getSessionDetail,
+  getSessionMetadata,
+  getSources,
+  patchSessionMetadata,
+  purgeSession,
+  restoreSession,
+  scopedUrl,
+  searchSessions,
+  trashSession,
+} from '../api/client';
+import {
+  extractHasMore,
+  extractSessions,
+  extractTotal,
+  normalizeSession,
+} from '../api/normalize';
+import type {
+  ConfigResponse,
+  NormalizedMessage,
+  Project,
+  ProjectSession,
+  SessionDetail,
+  SessionMetadata,
+  SourceRegistration,
+} from '../types';
+import type {
+  Chat,
+  ChatTier,
+  Part,
+  PartClass,
+  SourcePlatform,
+} from '../types/vault';
+
+const ACTIVE_SOURCE_KEY = '__active__';
+const SESSION_PAGE_LIMIT = 200;
+
+export interface ChatRef {
+  sourceId: string | null;
+  sessionId: string;
+}
+
+export function encodeChatId(sourceId: string | null, sessionId: string): string {
+  return `${sourceId ?? ACTIVE_SOURCE_KEY}::${sessionId}`;
+}
+
+export function decodeChatId(chatId: string): ChatRef {
+  const index = chatId.indexOf('::');
+  if (index === -1) return { sourceId: null, sessionId: chatId };
+  const prefix = chatId.slice(0, index);
+  const sessionId = chatId.slice(index + 2);
+  return {
+    sourceId: prefix === ACTIVE_SOURCE_KEY ? null : prefix,
+    sessionId,
+  };
+}
+
+export const vaultKeys = {
+  config: ['vault', 'config'] as const,
+  sources: ['vault', 'sources'] as const,
+  projects: (sourceId: string | null) => ['vault', 'projects', sourceId] as const,
+  sessions: (sourceId: string | null) => ['vault', 'sessions', sourceId] as const,
+  metadataMap: (sourceId: string | null) => ['vault', 'metadata-map', sourceId] as const,
+  metadata: (sourceId: string | null, sessionId: string) =>
+    ['vault', 'metadata', sourceId, sessionId] as const,
+  detail: (sourceId: string | null, sessionId: string) =>
+    ['vault', 'detail', sourceId, sessionId] as const,
+  search: (sourceId: string | null, query: string, scope: string) =>
+    ['vault', 'search', sourceId, query, scope] as const,
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseMs(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  const numeric = Number(value);
+  if (Number.isFinite(numeric) && numeric > 0) return numeric;
+  const parsed = Date.parse(String(value));
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+function toIso(ms: number | null, fallbackMs?: number | null): string {
+  const value = ms ?? fallbackMs ?? Date.now();
+  return new Date(value).toISOString();
+}
+
+function contentToString(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (Array.isArray(value)) {
+    const chunks = value
+      .map((item) => {
+        if (isRecord(item) && typeof item.text === 'string') return item.text;
+        return contentToString(item);
+      })
+      .filter((chunk) => chunk.length > 0);
+    if (chunks.length > 0) return chunks.join('\n');
+  }
+  if (isRecord(value)) {
+    if (typeof value.text === 'string') return value.text;
+    if (typeof value.content === 'string') return value.content;
+    if (typeof value.summary === 'string') return value.summary;
+    try {
+      return JSON.stringify(value, null, 2);
+    } catch {
+      return String(value);
+    }
+  }
+  return String(value);
+}
+
+function jsonText(value: unknown): string {
+  if (value === undefined || value === null) return '';
+  if (typeof value === 'string') return value;
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}
+
+const ASCII_PATTERN = /[\u2500-\u257F]|^\s*\+[-+]+\+\s*$/m;
+
+function byteLength(text: string): number {
+  if (!text) return 0;
+  try {
+    return new TextEncoder().encode(text).length;
+  } catch {
+    return text.length;
+  }
+}
+
+function makePart(
+  id: string,
+  partClass: PartClass,
+  content: string,
+  extras: Partial<Part> = {},
+): Part {
+  const bytes = byteLength(content);
+  const trimmed = content.trim();
+  return {
+    part_id: id,
+    class: partClass,
+    state: 'live',
+    raw_bytes: bytes,
+    compressed_bytes: bytes,
+    content,
+    has_ascii: partClass === 'text' && ASCII_PATTERN.test(trimmed),
+    ...extras,
+  };
+}
+
+function mapRawPartToDesignParts(
+  raw: Record<string, unknown>,
+  messageId: string,
+  index: number,
+): Part[] {
+  const rawId = String(raw.id ?? raw.part_id ?? raw.partId ?? `${messageId}:part-${index}`);
+  const type = String(raw.type ?? raw.part_type ?? 'text').toLowerCase();
+  const state = isRecord(raw.state) ? raw.state : null;
+
+  if (type === 'reasoning' || type === 'thinking') {
+    const text = contentToString(raw.text ?? raw.content ?? raw.reasoning ?? state?.text);
+    return text ? [makePart(rawId, 'thinking', text, { tool_name: undefined })] : [];
+  }
+
+  if (type === 'tool' || type === 'tool_call' || type === 'tool_use' || type === 'tool-output') {
+    const toolName = String(
+      raw.name ?? raw.tool ?? raw.tool_name ?? state?.title ?? raw.title ?? 'tool',
+    );
+    const input =
+      raw.input ?? raw.args ?? raw.arguments ?? state?.input ?? raw.parameters ?? undefined;
+    const outputCandidate =
+      raw.output ?? state?.output ?? raw.result ?? raw.content ?? state?.content;
+    const errorCandidate = raw.error ?? state?.error;
+    const output =
+      outputCandidate !== undefined && outputCandidate !== null && outputCandidate !== ''
+        ? contentToString(outputCandidate)
+        : errorCandidate !== undefined && errorCandidate !== null && errorCandidate !== ''
+          ? contentToString(errorCandidate)
+          : undefined;
+
+    const parts: Part[] = [];
+    const callContent = input !== undefined ? jsonText(input) : '';
+    if (callContent || output !== undefined) {
+      parts.push(
+        makePart(`${rawId}:call`, 'tool_call', callContent, {
+          tool_name: toolName,
+          has_ascii: false,
+        }),
+      );
+    }
+    if (output !== undefined) {
+      parts.push(
+        makePart(`${rawId}:output`, 'tool_output', output, {
+          tool_name: toolName,
+          has_ascii: false,
+        }),
+      );
+    }
+    return parts;
+  }
+
+  if (
+    type === 'file' ||
+    type === 'attachment' ||
+    type === 'image' ||
+    type === 'media' ||
+    type === 'asset'
+  ) {
+    const name = String(
+      raw.filename ?? raw.name ?? raw.title ?? raw.mime ?? raw.mimeType ?? 'attachment',
+    );
+    const url = typeof raw.url === 'string' ? raw.url : '';
+    let content = '';
+    if (typeof raw.text === 'string' && raw.text) content = raw.text;
+    else if (url && !url.startsWith('data:')) content = url;
+    else content = name;
+    return [
+      makePart(rawId, 'attachment', content, {
+        attachment_name: name,
+        has_ascii: false,
+      }),
+    ];
+  }
+
+  const text = contentToString(
+    raw.text ??
+      raw.content ??
+      raw.summary ??
+      raw.value ??
+      (type === 'compaction' ? raw.summary : undefined),
+  );
+  return text ? [makePart(rawId, 'text', text)] : [];
+}
+
+function mapMessageParts(message: NormalizedMessage): Part[] {
+  const parts: Part[] = [];
+  message.parts.forEach((part, index) => {
+    if (!isRecord(part)) {
+      const text = contentToString(part);
+      if (text) parts.push(makePart(`${message.id}:text-${index}`, 'text', text));
+      return;
+    }
+    parts.push(...mapRawPartToDesignParts(part, message.id, index));
+  });
+  if (parts.length === 0 && message._type === 'message') {
+    const raw = message.raw ?? {};
+    const fallback = contentToString(raw.text ?? raw.content ?? raw.summary);
+    if (fallback) parts.push(makePart(`${message.id}:text`, 'text', fallback));
+  }
+  return parts;
+}
+
+export function mapSessionDetailToMessages(detail: SessionDetail | undefined | null): {
+  messages: Chat['messages'];
+  hasAscii: boolean;
+  asciiRatio: number;
+} {
+  if (!detail) return { messages: [], hasAscii: false, asciiRatio: 0 };
+  const fallbackTime = detail.updatedAt ?? Date.now();
+  const messages: Chat['messages'] = [];
+  let totalBytes = 0;
+  let asciiBytes = 0;
+  let hasAscii = false;
+
+  for (const item of detail.messages) {
+    if (item._type === 'subagent') {
+      const title = item.title ?? 'Subagent';
+      const content = `Subagent session: ${title}`;
+      const part = makePart(`${item.id}:subagent`, 'text', content, { has_ascii: false });
+      totalBytes += part.raw_bytes;
+      messages.push({
+        message_id: `subagent:${item.id}`,
+        role: 'assistant',
+        timestamp: toIso(item.timestamp ?? detail.updatedAt, fallbackTime),
+        parts: [part],
+      });
+      continue;
+    }
+    const role = String(item.role ?? '').toLowerCase() === 'user' ? 'user' : 'assistant';
+    const parts = mapMessageParts(item);
+    if (parts.length === 0) continue;
+    for (const part of parts) {
+      if (part.class === 'text' || part.class === 'thinking') {
+        totalBytes += part.raw_bytes;
+        if (part.has_ascii) {
+          hasAscii = true;
+          asciiBytes += part.raw_bytes;
+        }
+      }
+    }
+    messages.push({
+      message_id: item.id,
+      role,
+      timestamp: toIso(item.timestamp ?? detail.updatedAt, fallbackTime),
+      parts,
+    });
+  }
+
+  return {
+    messages,
+    hasAscii,
+    asciiRatio: totalBytes > 0 ? Math.round((asciiBytes / totalBytes) * 100) / 100 : 0,
+  };
+}
+
+export function platformForSource(
+  source: SourceRegistration | null | undefined,
+  session?: ProjectSession | null,
+): SourcePlatform {
+  const raw = session?.raw ?? {};
+  const provenance = isRecord(raw.provenance) ? raw.provenance : {};
+  const logical = typeof raw.logicalId === 'string' ? raw.logicalId : '';
+  const candidates = [
+    provenance.vendor,
+    provenance.adapter,
+    provenance.sourceVendor,
+    raw.vendor,
+    raw.adapter,
+    raw.vendorName,
+    logical.split(':')[0],
+    source?.vendor,
+    source?.kind,
+    source?.id,
+  ]
+    .filter((value): value is string => typeof value === 'string' && value.length > 0)
+    .map((value) => value.toLowerCase());
+
+  for (const candidate of candidates) {
+    if (candidate.includes('opencode')) return 'opencode';
+    if (/^pi($|[-_: ])/.test(candidate)) return 'pi';
+    if (candidate.includes('antigravity') || candidate.includes('gemini')) return 'gemini';
+    if (
+      candidate.includes('claude-code') ||
+      candidate.includes('claude_code') ||
+      candidate.includes('claudecode')
+    ) {
+      return 'claude_code';
+    }
+    if (candidate.includes('codex')) return 'codex';
+    if (candidate.includes('claude')) return 'claude';
+    if (candidate.includes('chatgpt') || candidate.includes('openai')) return 'chatgpt';
+  }
+  return 'opencode';
+}
+
+function pathBase(path: string | null | undefined): string | null {
+  const clean = String(path ?? '').trim();
+  if (!clean) return null;
+  const parts = clean.split(/[\\/]/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : null;
+}
+
+function filesTouchedFromRaw(raw: Record<string, unknown>): string[] | undefined {
+  const direct = raw.files_touched ?? raw.filesTouched ?? raw.files;
+  if (Array.isArray(direct)) {
+    const list = direct.filter((item): item is string => typeof item === 'string');
+    if (list.length) return list;
+  }
+  const summary = raw.summary_files;
+  return undefined;
+}
+
+export function sessionToChat(
+  sourceId: string | null,
+  source: SourceRegistration | null | undefined,
+  session: ProjectSession,
+  meta: SessionMetadata | null | undefined,
+  projects: Project[],
+): Chat {
+  const raw = session.raw ?? {};
+  const project =
+    (session.projectId && projects.find((item) => item.id === session.projectId)) || null;
+  const createdMs =
+    parseMs(raw.time_created ?? raw.created_at ?? raw.createdAt) ??
+    session.updatedAt ??
+    Date.now();
+  const workspace =
+    session.projectWorktree ??
+    (typeof raw.directory === 'string' ? raw.directory : undefined) ??
+    project?.worktree ??
+    undefined;
+  const projectName =
+    session.projectName ??
+    project?.name ??
+    pathBase(workspace) ??
+    'Unknown project';
+  const tags = meta?.tags ?? session.tags ?? [];
+  const hidden = meta?.hidden ?? session.hidden;
+  const trashed = meta?.trashed ?? session.trashed;
+  const pinned = meta?.pinned ?? session.pinned;
+  const noteValue = meta?.note ?? (typeof raw.note === 'string' ? raw.note : null);
+  const lifecycle = typeof raw.lifecycle === 'string' ? raw.lifecycle : null;
+  const provenance = isRecord(raw.provenance) ? raw.provenance : {};
+  const createdIso = toIso(createdMs);
+  const importedMs =
+    parseMs(raw.imported_at ?? raw.importedAt ?? provenance.importedAt) ?? createdMs;
+  const hasAscii =
+    raw.has_ascii === true ||
+    raw.hasAscii === true ||
+    raw.contains_ascii === true ||
+    false;
+  const asciiRatioRaw = Number(raw.ascii_ratio ?? raw.asciiRatio ?? 0);
+  const tierValue =
+    raw.tier === 'cold' || lifecycle === 'cold' || lifecycle === 'evicted' ? 'cold' : 'live';
+
+  return {
+    chat_id: encodeChatId(sourceId, session.id),
+    title: session.title || 'Untitled',
+    source: platformForSource(source, session),
+    source_session_id: session.id,
+    workspace_path: workspace,
+    project_name: projectName,
+    batch_id: String(
+      raw.pack_id ?? raw.packId ?? raw.batch_id ?? provenance.packId ?? '',
+    ),
+    import_tags: Array.isArray(tags) ? tags : [],
+    created_at: createdIso,
+    imported_at: toIso(importedMs, createdMs),
+    tier: tierValue satisfies ChatTier,
+    hidden,
+    trashed,
+    trashed_at: trashed ? toIso(session.updatedAt ?? createdMs, createdMs) : undefined,
+    pinned,
+    has_ascii: hasAscii,
+    ascii_ratio: Number.isFinite(asciiRatioRaw) ? asciiRatioRaw : 0,
+    note: typeof noteValue === 'string' && noteValue.length > 0 ? noteValue : undefined,
+    files_touched: filesTouchedFromRaw(raw),
+    messages: [],
+  };
+}
+
+export function applyMetadataToChat(chat: Chat, meta: SessionMetadata | null | undefined): Chat {
+  if (!meta) return chat;
+  return {
+    ...chat,
+    import_tags: Array.isArray(meta.tags) ? meta.tags : chat.import_tags,
+    pinned: typeof meta.pinned === 'boolean' ? meta.pinned : chat.pinned,
+    hidden: typeof meta.hidden === 'boolean' ? meta.hidden : chat.hidden,
+    trashed: typeof meta.trashed === 'boolean' ? meta.trashed : chat.trashed,
+    note:
+      meta.note === null || meta.note === undefined
+        ? undefined
+        : String(meta.note).length > 0
+          ? String(meta.note)
+          : undefined,
+  };
+}
+
+async function listProjectSessionsIncludingFlags(
+  projectId: string,
+  sourceId: string | null,
+  projects: Project[],
+): Promise<ProjectSession[]> {
+  const out: ProjectSession[] = [];
+  let page = 1;
+  while (page <= 20) {
+    const params = new URLSearchParams({
+      page: String(page),
+      limit: String(SESSION_PAGE_LIMIT),
+      includeHidden: '1',
+      includeTrashed: '1',
+    });
+    const url = scopedUrl(
+      `/api/projects/${encodeURIComponent(projectId)}/sessions?${params.toString()}`,
+      sourceId,
+    );
+    const payload = await fetchJson(url);
+    const raw = extractSessions(payload);
+    const total = extractTotal(payload);
+    const normalized = raw.map((item, index) =>
+      normalizeSession(item, (page - 1) * SESSION_PAGE_LIMIT + index, projects),
+    );
+    out.push(...normalized);
+    const hasMore = extractHasMore(
+      payload,
+      out.length,
+      SESSION_PAGE_LIMIT,
+      raw.length,
+      total,
+    );
+    if (!hasMore || raw.length === 0) break;
+    page += 1;
+  }
+  return out;
+}
+
+function dedupeSessions(list: ProjectSession[]): ProjectSession[] {
+  const seen = new Set<string>();
+  const out: ProjectSession[] = [];
+  for (const session of list) {
+    if (seen.has(session.id)) continue;
+    seen.add(session.id);
+    out.push(session);
+  }
+  return out;
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor;
+      cursor += 1;
+      results[index] = await worker(items[index]);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+async function fetchMetadataMap(
+  sessionIds: string[],
+  sourceId: string | null,
+): Promise<Record<string, SessionMetadata>> {
+  const entries = await mapWithConcurrency(sessionIds, 8, async (sessionId) => {
+    try {
+      const result = await getSessionMetadata(sessionId, sourceId);
+      return [sessionId, result.metadata ?? {}] as const;
+    } catch {
+      return [sessionId, null] as const;
+    }
+  });
+  const map: Record<string, SessionMetadata> = {};
+  for (const [id, metadata] of entries) {
+    if (metadata) map[id] = metadata;
+  }
+  return map;
+}
+
+interface SessionsBundle {
+  projects: Project[];
+  sessions: ProjectSession[];
+}
+
+function sourceFallbackFromConfig(config: ConfigResponse | undefined): SourceRegistration[] {
+  if (!config) return [];
+  if (Array.isArray(config.sources) && config.sources.length > 0) return config.sources;
+  if (!config.vendor) return [];
+  const id = config.sourceId ?? config.vendor;
+  return [
+    {
+      id,
+      vendor: config.vendor,
+      label: config.label ?? config.vendor,
+      kind: config.vendor,
+      available: true,
+      readOnly: true,
+      capabilities: config.capabilities ?? {},
+    },
+  ];
+}
+
+export function useVault() {
+  const queryClient = useQueryClient();
+
+  const configQuery = useQuery({
+    queryKey: vaultKeys.config,
+    queryFn: () => getConfig(),
+    staleTime: 30_000,
+  });
+
+  const sourcesQuery = useQuery({
+    queryKey: vaultKeys.sources,
+    queryFn: () => getSources(configQuery.data),
+    enabled: configQuery.isFetched,
+    staleTime: 30_000,
+  });
+
+  const config = configQuery.data;
+  const sources = useMemo(() => {
+    const data = sourcesQuery.data;
+    if (data && data.sources.length > 0) return data.sources;
+    return sourceFallbackFromConfig(config);
+  }, [sourcesQuery.data, config]);
+
+  const [activeSourceId, setActiveSourceIdRaw] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return new URLSearchParams(window.location.search).get('source');
+  });
+  const [sourceResolved, setSourceResolved] = useState(false);
+
+  const applySourceId = useCallback((id: string | null) => {
+    setActiveSourceIdRaw(id);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (id) url.searchParams.set('source', id);
+      else url.searchParams.delete('source');
+      window.history.replaceState(null, '', url.toString());
+    }
+  }, []);
+
+  const setActiveSourceId = useCallback(
+    (id: string | null) => {
+      setSourceResolved(true);
+      applySourceId(id);
+    },
+    [applySourceId],
+  );
+
+  useEffect(() => {
+    if (sourceResolved) return;
+    if (!config && !sourcesQuery.isFetched) return;
+    const exists = activeSourceId && sources.some((source) => source.id === activeSourceId);
+    if (exists) {
+      setSourceResolved(true);
+      return;
+    }
+    const serverActive = sourcesQuery.data?.activeSourceId;
+    const candidate =
+      (serverActive && sources.some((source) => source.id === serverActive)
+        ? serverActive
+        : null) ??
+      (config?.sourceId && sources.some((source) => source.id === config.sourceId)
+        ? config.sourceId
+        : null) ??
+      sources.find((source) => source.available !== false)?.id ??
+      sources[0]?.id ??
+      null;
+    setActiveSourceIdRaw(candidate);
+    if (candidate && typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (!url.searchParams.get('source')) {
+        url.searchParams.set('source', candidate);
+        window.history.replaceState(null, '', url.toString());
+      }
+    }
+    setSourceResolved(true);
+  }, [config, sources, sourcesQuery.data, sourcesQuery.isFetched, activeSourceId, sourceResolved]);
+
+  const activeSource = useMemo(
+    () => sources.find((source) => source.id === activeSourceId) ?? null,
+    [sources, activeSourceId],
+  );
+
+  const effectiveSourceId = activeSourceId ?? null;
+
+  const projectsQuery = useQuery({
+    queryKey: vaultKeys.projects(effectiveSourceId),
+    queryFn: () => getProjects(effectiveSourceId),
+    enabled: sourceResolved && Boolean(effectiveSourceId || config),
+    staleTime: 30_000,
+  });
+
+  const sessionsQuery = useQuery({
+    queryKey: vaultKeys.sessions(effectiveSourceId),
+    queryFn: async (): Promise<SessionsBundle> => {
+      const projects = await queryClient.fetchQuery({
+        queryKey: vaultKeys.projects(effectiveSourceId),
+        queryFn: () => getProjects(effectiveSourceId),
+      });
+      const perProject = await Promise.all(
+        projects.map(async (project) => {
+          try {
+            return await listProjectSessionsIncludingFlags(
+              project.id,
+              effectiveSourceId,
+              projects,
+            );
+          } catch {
+            return [];
+          }
+        }),
+      );
+      return { projects, sessions: dedupeSessions(perProject.flat()) };
+    },
+    enabled: sourceResolved && Boolean(effectiveSourceId || config),
+    staleTime: 30_000,
+  });
+
+  const projects = sessionsQuery.data?.projects ?? projectsQuery.data ?? [];
+  const sessions = sessionsQuery.data?.sessions ?? [];
+
+  const libraryAvailable = Boolean(config?.library?.available);
+  const metadataEligible =
+    libraryAvailable && sessions.length > 0 && activeSource?.kind !== 'library';
+  const sessionIdsKey = useMemo(
+    () => sessions.map((session) => session.id).sort().join('|'),
+    [sessions],
+  );
+
+  const metadataMapQuery = useQuery({
+    queryKey: [...vaultKeys.metadataMap(effectiveSourceId), sessionIdsKey],
+    queryFn: () =>
+      fetchMetadataMap(
+        sessions.map((session) => session.id),
+        effectiveSourceId,
+      ),
+    enabled: metadataEligible,
+    staleTime: 120_000,
+  });
+
+  const metadataMap = metadataMapQuery.data ?? {};
+
+  const chats = useMemo(
+    () =>
+      sessions.map((session) =>
+        sessionToChat(
+          effectiveSourceId,
+          activeSource,
+          session,
+          metadataMap[session.id] ?? null,
+          projects,
+        ),
+      ),
+    [sessions, effectiveSourceId, activeSource, metadataMap, projects],
+  );
+
+  const loading =
+    configQuery.isPending ||
+    (configQuery.isSuccess && sourcesQuery.isPending && !sourcesQuery.isFetched) ||
+    (sourceResolved && (projectsQuery.isPending || sessionsQuery.isPending));
+
+  const queryError =
+    sessionsQuery.error ??
+    projectsQuery.error ??
+    (sources.length === 0 ? sourcesQuery.error : null) ??
+    configQuery.error;
+
+  const error = queryError
+    ? queryError instanceof Error
+      ? queryError.message
+      : String(queryError)
+    : null;
+
+  const refresh = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: vaultKeys.projects(effectiveSourceId) });
+    void queryClient.invalidateQueries({ queryKey: vaultKeys.sessions(effectiveSourceId) });
+    void queryClient.invalidateQueries({ queryKey: vaultKeys.metadataMap(effectiveSourceId) });
+    void queryClient.invalidateQueries({ queryKey: vaultKeys.sources });
+    void queryClient.invalidateQueries({ queryKey: vaultKeys.config });
+  }, [queryClient, effectiveSourceId]);
+
+  return {
+    config,
+    sources,
+    activeSource,
+    activeSourceId,
+    setActiveSourceId,
+    projects,
+    sessions,
+    chats,
+    loading,
+    refreshing:
+      configQuery.isFetching ||
+      sourcesQuery.isFetching ||
+      projectsQuery.isFetching ||
+      sessionsQuery.isFetching,
+    error,
+    refresh,
+    configError: configQuery.error
+      ? configQuery.error instanceof Error
+        ? configQuery.error.message
+        : String(configQuery.error)
+      : null,
+  };
+}
+
+export function useSessionDetail(chatId: string | null) {
+  const ref = chatId ? decodeChatId(chatId) : null;
+  return useQuery({
+    queryKey: vaultKeys.detail(ref?.sourceId ?? null, ref?.sessionId ?? ''),
+    queryFn: () => getSessionDetail(ref!.sessionId, ref!.sourceId),
+    enabled: Boolean(ref),
+    staleTime: 30_000,
+    retry: 1,
+  });
+}
+
+export function useSessionMetadataFor(chatId: string | null) {
+  const ref = chatId ? decodeChatId(chatId) : null;
+  return useQuery({
+    queryKey: vaultKeys.metadata(ref?.sourceId ?? null, ref?.sessionId ?? ''),
+    queryFn: async () => {
+      const result = await getSessionMetadata(ref!.sessionId, ref!.sourceId);
+      return result.metadata ?? {};
+    },
+    enabled: Boolean(ref),
+    staleTime: 60_000,
+    retry: 0,
+  });
+}
+
+export function useServerSearch(options: {
+  sourceId: string | null;
+  query: string;
+  role: 'all' | 'user' | 'assistant' | 'tools';
+  enabled: boolean;
+  projects: Project[];
+}) {
+  const { sourceId, query, role, enabled, projects } = options;
+  const [debounced, setDebounced] = useState(query);
+
+  useEffect(() => {
+    if (!query.trim()) {
+      setDebounced('');
+      return;
+    }
+    const timer = window.setTimeout(() => setDebounced(query), 250);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  const scope = role === 'user' ? 'user' : role === 'assistant' ? 'assistant' : 'all';
+  const trimmed = debounced.trim();
+  const active = enabled && trimmed.length > 0;
+
+  const searchQuery = useQuery({
+    queryKey: vaultKeys.search(sourceId, trimmed, scope),
+    queryFn: () =>
+      searchSessions(
+        { sourceId, query: trimmed, scope, page: 1, limit: 200 },
+        projects,
+      ),
+    enabled: active,
+    staleTime: 15_000,
+    retry: 0,
+  });
+
+  const ids = useMemo(() => {
+    const set = new Set<string>();
+    if (!searchQuery.data) return set;
+    for (const session of searchQuery.data.sessions) {
+      set.add(encodeChatId(sourceId, session.id));
+    }
+    return set;
+  }, [searchQuery.data, sourceId]);
+
+  return {
+    query: trimmed,
+    ids,
+    loading: active && searchQuery.isFetching,
+    error: searchQuery.error
+      ? searchQuery.error instanceof Error
+        ? searchQuery.error.message
+        : String(searchQuery.error)
+      : null,
+    total: searchQuery.data?.total ?? null,
+  };
+}
+
+function updateSessionsCache(
+  queryClient: ReturnType<typeof useQueryClient>,
+  sourceId: string | null,
+  sessionId: string,
+  updater: (session: ProjectSession) => ProjectSession | null,
+) {
+  queryClient.setQueryData<SessionsBundle>(vaultKeys.sessions(sourceId), (old) => {
+    if (!old) return old;
+    const next: ProjectSession[] = [];
+    for (const session of old.sessions) {
+      if (session.id !== sessionId) {
+        next.push(session);
+        continue;
+      }
+      const updated = updater(session);
+      if (updated) next.push(updated);
+    }
+    return { ...old, sessions: next };
+  });
+}
+
+export function useVaultActions() {
+  const queryClient = useQueryClient();
+
+  const applyMetadataToCaches = useCallback(
+    (sourceId: string | null, sessionId: string, meta: SessionMetadata) => {
+      queryClient.setQueryData(vaultKeys.metadata(sourceId, sessionId), meta);
+      queryClient.setQueriesData<Record<string, SessionMetadata>>(
+        { queryKey: vaultKeys.metadataMap(sourceId) },
+        (old) => ({ ...(old ?? {}), [sessionId]: meta }),
+      );
+      updateSessionsCache(queryClient, sourceId, sessionId, (session) => ({
+        ...session,
+        tags: Array.isArray(meta.tags) ? meta.tags : session.tags,
+        pinned: typeof meta.pinned === 'boolean' ? meta.pinned : session.pinned,
+        hidden: typeof meta.hidden === 'boolean' ? meta.hidden : session.hidden,
+        trashed: typeof meta.trashed === 'boolean' ? meta.trashed : session.trashed,
+        starred: typeof meta.starred === 'boolean' ? meta.starred : session.starred,
+      }));
+    },
+    [queryClient],
+  );
+
+  const updateMetadata = useCallback(
+    async (chatId: string, patch: SessionMetadata) => {
+      const { sourceId, sessionId } = decodeChatId(chatId);
+      const result = await patchSessionMetadata(sessionId, patch, sourceId);
+      const meta = result.metadata ?? patch;
+      applyMetadataToCaches(sourceId, sessionId, meta);
+      return meta;
+    },
+    [applyMetadataToCaches],
+  );
+
+  const trashChat = useCallback(
+    async (chatId: string) => {
+      const { sourceId, sessionId } = decodeChatId(chatId);
+      const result = await trashSession(sessionId, sourceId);
+      const meta: SessionMetadata = result?.metadata ?? { trashed: true };
+      applyMetadataToCaches(sourceId, sessionId, { ...meta, trashed: true });
+    },
+    [applyMetadataToCaches],
+  );
+
+  const restoreChat = useCallback(
+    async (chatId: string) => {
+      const { sourceId, sessionId } = decodeChatId(chatId);
+      const result = await restoreSession(sessionId, sourceId);
+      const meta: SessionMetadata = result?.metadata ?? { trashed: false, hidden: false };
+      applyMetadataToCaches(sourceId, sessionId, { ...meta, trashed: false, hidden: false });
+    },
+    [applyMetadataToCaches],
+  );
+
+  const purgeChat = useCallback(
+    async (chatId: string) => {
+      const { sourceId, sessionId } = decodeChatId(chatId);
+      const result = await purgeSession(sessionId, sourceId);
+      const meta: SessionMetadata = { ...(result?.metadata ?? {}), lifecycle: 'purged' };
+      queryClient.setQueryData(vaultKeys.metadata(sourceId, sessionId), meta);
+      queryClient.setQueriesData<Record<string, SessionMetadata>>(
+        { queryKey: vaultKeys.metadataMap(sourceId) },
+        (old) => ({ ...(old ?? {}), [sessionId]: meta }),
+      );
+      updateSessionsCache(queryClient, sourceId, sessionId, () => null);
+    },
+    [queryClient],
+  );
+
+  return {
+    updateMetadata,
+    trashChat,
+    restoreChat,
+    purgeChat,
+  };
+}

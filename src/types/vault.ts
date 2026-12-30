@@ -1,0 +1,203 @@
+export type ScreenId = 'chats' | 'lists' | 'import' | 'storage' | 'settings';
+export type SettingsTabId = 'general' | 'storage' | 'trash' | 'export';
+export type SidebarGroupMode = 'provider' | 'tag';
+export type SidebarTabId = 'sources' | 'tags' | 'lists';
+export type SearchScope = 'title' | 'all';
+export type SearchRole = 'all' | 'user' | 'assistant' | 'tools';
+
+export type RailSide = 'left' | 'right';
+export type ThemeMode = 'light' | 'dark';
+export type ChatLayoutMode = 'stacked' | 'aligned';
+
+export type SourcePlatform =
+  | 'claude_code'
+  | 'opencode'
+  | 'codex'
+  | 'pi'
+  | 'claude'
+  | 'chatgpt'
+  | 'gemini';
+
+export type ChatTier = 'live' | 'cold';
+export type PartClass =
+  | 'text'
+  | 'thinking'
+  | 'tool_call'
+  | 'tool_output'
+  | 'attachment';
+export type PartState = 'live' | 'stub' | 'pruned' | 'purged';
+export type MessageRole = 'user' | 'assistant';
+
+export interface Part {
+  part_id: string;
+  class: PartClass;
+  state: PartState;
+  raw_bytes: number;
+  compressed_bytes: number;
+  content?: string;
+  tool_name?: string;
+  attachment_name?: string;
+  stub_note?: string;
+  has_ascii?: boolean;
+}
+
+export interface Message {
+  message_id: string;
+  role: MessageRole;
+  timestamp: string;
+  parts: Part[];
+}
+
+export interface Chat {
+  chat_id: string;
+  title: string;
+  source: SourcePlatform;
+  source_session_id: string;
+  /** Original folder path captured from coding agents like Claude Code, OpenCode, or Pi */
+  workspace_path?: string;
+  /** Editable archival project/folder name exported in metadata */
+  project_name: string;
+  batch_id: string;
+  import_tags: string[];
+  created_at: string;
+  imported_at: string;
+  tier: ChatTier;
+  hidden: boolean;
+  trashed: boolean;
+  trashed_at?: string;
+  pinned: boolean;
+  has_ascii: boolean;
+  ascii_ratio: number;
+  /** Optional short decision summary / note */
+  note?: string;
+  /** Optional list of files touched extracted from coding agent sessions */
+  files_touched?: string[];
+  messages: Message[];
+}
+
+export interface QuarantineEntry {
+  entry_id: string;
+  chat_id: string;
+  chat_title: string;
+  message_id: string;
+  part_id: string;
+  part_class: PartClass;
+  bytes: number;
+  pruned_at: string;
+  expires_in_days: number;
+  preview: string;
+}
+
+export interface BatchSummary {
+  batch_id: string;
+  label: string;
+  source: SourcePlatform;
+  imported_at: string;
+  tags: string[];
+  drop_policy: Record<Exclude<PartClass, 'text'>, 'keep' | 'stub'>;
+  new_chats: number;
+  merged_chats: number;
+  tombstone_skipped: number;
+  dedup_saved_bytes: number;
+  compression_preset: 'standard' | 'balanced' | 'ascii_compact';
+}
+
+export interface ImportBundlePreset {
+  id: string;
+  filename: string;
+  source: SourcePlatform;
+  workspace_hint?: string;
+  chat_count: number;
+  duplicate_count: number;
+  merged_count: number;
+  tombstone_blocked: number;
+  raw_bytes: number;
+  by_class: Record<PartClass, number>;
+  ascii_share: number;
+}
+
+export interface TombstoneRecord {
+  tombstone_id: string;
+  target_type: 'part' | 'chat';
+  target_id: string;
+  label: string;
+  purged_at: string;
+  reason: string;
+}
+
+export interface SnackbarItem {
+  id: string;
+  message: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}
+
+export interface ConfirmDialogConfig {
+  title: string;
+  description: string;
+  detailNote?: string;
+  confirmLabel: string;
+  destructive?: boolean;
+  onConfirm: () => void;
+}
+
+export interface StorageStats {
+  totalChats: number;
+  liveChats: number;
+  coldChats: number;
+  hiddenChats: number;
+  trashedChats: number;
+  totalMessages: number;
+  totalParts: number;
+  stubParts: number;
+  prunedParts: number;
+  purgedParts: number;
+  totalRawBytes: number;
+  totalCompressedBytes: number;
+  bytesByClass: Record<PartClass, { raw: number; compressed: number }>;
+  sharedBytes: number;
+  dedupSavedBytes: number;
+  quarantineBytes: number;
+  trashBytes: number;
+  reclaimableBytes: number;
+  asciiCandidateChats: Chat[];
+  liveThinkingCount: number;
+  liveThinkingBytes: number;
+  liveToolOutputCount: number;
+  liveToolOutputBytes: number;
+}
+
+export type TagMatchMode = 'any' | 'all';
+export type SortOption = 'newest' | 'oldest' | 'largest' | 'messages';
+
+export interface ParsedFilterToken {
+  key: 'provider' | 'tag' | 'project' | 'tier' | 'is' | 'has' | 'before' | 'after' | 'excludeTag';
+  value: string;
+}
+
+export interface SavedListItem {
+  id: string;
+  kind: 'chat' | 'message';
+  chat_id: string;
+  message_id?: string;
+  label: string;
+  added_at: string;
+}
+
+export interface SavedList {
+  list_id: string;
+  name: string;
+  pinned: boolean;
+  items: SavedListItem[];
+}
+
+export interface SmartList {
+  smart_id: string;
+  name: string;
+  pinned: boolean;
+  tokens: ParsedFilterToken[];
+  freeText: string;
+  includeCold: boolean;
+  tagMatchMode: TagMatchMode;
+  created_at: string;
+}

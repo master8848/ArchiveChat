@@ -1,9 +1,9 @@
-import { render } from "solid-js/web";
+import { createRoot } from "react-dom/client";
 import StandaloneApp from "./StandaloneApp";
 import "../../public/styles.css";
 import "./standalone.css";
 
 const root = document.getElementById("standalone-root");
 if (root) {
-  render(() => <StandaloneApp />, root);
+  createRoot(root).render(<StandaloneApp />);
 }

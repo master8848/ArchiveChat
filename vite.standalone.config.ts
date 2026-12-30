@@ -1,12 +1,12 @@
 import { defineConfig } from "vite";
-import solid from "vite-plugin-solid";
+import react from "@vitejs/plugin-react";
 import { resolve } from "node:path";
 
 export default defineConfig({
   root: resolve(import.meta.dirname, "src/standalone"),
   publicDir: false,
   base: "/standalone/",
-  plugins: [solid()],
+  plugins: [react()],
   build: {
     outDir: resolve(import.meta.dirname, "public/standalone"),
     emptyOutDir: true,

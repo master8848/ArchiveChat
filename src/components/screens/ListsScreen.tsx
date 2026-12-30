@@ -1,0 +1,411 @@
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import {
+  Bookmark,
+  Circle,
+  Download,
+  Filter,
+  MessageSquare,
+  Pin,
+  Plus,
+  Scissors,
+  Search,
+  Trash2,
+} from 'lucide-react';
+import { downloadBlob, exportLibraryArchive } from '../../api/client';
+import type { Chat, SavedList, SmartList } from '../../types/vault';
+import { chatMatchesFilters, formatFilterQuerySummary } from '../../utils/format';
+import { EmptyState, SegmentedControl } from '../ui/Primitives';
+import { errorMessage, Notice } from '../library/shared';
+
+type ListsTab = 'manual' | 'smart';
+
+export function ListsScreen({
+  chats,
+  lists,
+  smartLists,
+  onCreateList,
+  onTogglePinList,
+  onDeleteList,
+  onOpenItem,
+  onRemoveItem,
+  onDeleteThinkingInList,
+  onDeleteToolsInList,
+  onExportListMarkdown,
+  onApplySmartList,
+  onTogglePinSmartList,
+  onDeleteSmartList,
+  onDeleteThinkingInSmartList,
+  onExportSmartListMarkdown,
+}: {
+  chats: Chat[];
+  lists: SavedList[];
+  smartLists: SmartList[];
+  onCreateList: (name: string) => void;
+  onTogglePinList: (listId: string) => void;
+  onDeleteList: (listId: string) => void;
+  onOpenItem: (chatId: string, messageId?: string) => void;
+  onRemoveItem: (listId: string, itemId: string) => void;
+  onDeleteThinkingInList: (list: SavedList) => void;
+  onDeleteToolsInList: (list: SavedList) => void;
+  onExportListMarkdown: (list: SavedList) => void;
+  onApplySmartList: (list: SmartList) => void;
+  onTogglePinSmartList: (smartId: string) => void;
+  onDeleteSmartList: (smartId: string) => void;
+  onDeleteThinkingInSmartList: (list: SmartList, matchingIds: string[]) => void;
+  onExportSmartListMarkdown: (list: SmartList, matchingIds: string[]) => void;
+}) {
+  const [tab, setTab] = useState<ListsTab>('manual');
+  const [newName, setNewName] = useState('');
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  const nonTrashed = useMemo(() => chats.filter((c) => !c.trashed), [chats]);
+
+  const exportMutation = useMutation({
+    mutationFn: async (input: { label: string; chatIds: string[]; onDone: () => void }) => {
+      const ids = Array.from(new Set(input.chatIds))
+        .map((chatId) => {
+          const chat = chats.find((c) => c.chat_id === chatId);
+          return chat ? chat.source_session_id || chat.chat_id : chatId;
+        })
+        .filter(Boolean);
+      const result = await exportLibraryArchive({
+        format: 'md',
+        profile: 'readable',
+        includeSubagents: true,
+        ...(ids.length ? { sessionIds: ids } : {}),
+      });
+      return { ...result, label: input.label, onDone: input.onDone };
+    },
+    onMutate: () => setExportError(null),
+    onSuccess: (result) => {
+      downloadBlob(result.blob, result.filename, result.blob.type);
+      result.onDone();
+    },
+    onError: (err) => setExportError(errorMessage(err)),
+  });
+
+  const exportListMarkdown = (list: SavedList) => {
+    exportMutation.mutate({
+      label: list.name,
+      chatIds: list.items.map((item) => item.chat_id),
+      onDone: () => onExportListMarkdown(list),
+    });
+  };
+
+  const exportSmartListMarkdown = (list: SmartList, matchingIds: string[]) => {
+    exportMutation.mutate({
+      label: list.name,
+      chatIds: matchingIds,
+      onDone: () => onExportSmartListMarkdown(list, matchingIds),
+    });
+  };
+
+  const sorted = useMemo(
+    () => [...lists].sort((a, b) => Number(b.pinned) - Number(a.pinned)),
+    [lists]
+  );
+
+  const smartWithMatches = useMemo(
+    () =>
+      [...smartLists]
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned))
+        .map((list) => {
+          const matching = nonTrashed.filter(
+            (c) =>
+              chatMatchesFilters(
+                c,
+                list.tokens,
+                list.freeText,
+                list.includeCold,
+                list.tagMatchMode
+              ).matched
+          );
+          return { list, matching };
+        }),
+    [smartLists, nonTrashed]
+  );
+
+  const submitCreate = () => {
+    const trimmed = newName.trim();
+    if (!trimmed) return;
+    onCreateList(trimmed);
+    setNewName('');
+  };
+
+  return (
+    <div className="mx-auto max-w-[1220px] space-y-6 p-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h2 className="font-display text-lg font-semibold text-[var(--cv-ink)]">
+            Lists
+          </h2>
+          <p className="text-xs text-[var(--cv-ink-muted)]">
+            Manual bookmarks and live smart lists saved from your search filters.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <SegmentedControl<ListsTab>
+            ariaLabel="List type"
+            testId="lists-type-toggle"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: 'manual', label: `Manual (${lists.length})` },
+              { value: 'smart', label: `Smart (${smartLists.length})` },
+            ]}
+          />
+
+          {tab === 'manual' && (
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') submitCreate();
+                }}
+                placeholder="New list name…"
+                aria-label="New list name"
+                data-testid="lists-new-input"
+                className="h-9 w-48 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface)] px-3 text-xs text-[var(--cv-ink)] placeholder:text-[var(--cv-ink-subtle)] focus:border-[var(--cv-accent)] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={submitCreate}
+                data-testid="lists-create-btn"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--cv-accent)] px-3.5 text-xs font-medium text-white hover:bg-[var(--cv-accent-hover)] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Create list</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {exportError && <Notice>{exportError}</Notice>}
+
+      {tab === 'manual' ? (
+        sorted.length === 0 ? (
+          <EmptyState
+            icon={<Bookmark className="h-5 w-5" />}
+            title="No lists yet"
+            description="Create a list above, or use the three-dot menu on any message in a chat to save a message reference or whole conversation."
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {sorted.map((list) => (
+              <div
+                key={list.list_id}
+                data-testid={`list-card-${list.list_id}`}
+                className="flex flex-col rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-5 space-y-4"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <h3 className="truncate font-display text-sm font-semibold text-[var(--cv-ink)]">
+                        {list.name}
+                      </h3>
+                      {list.pinned && (
+                        <Pin className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--cv-ink-subtle)] tabular-nums">
+                      {list.items.length} {list.items.length === 1 ? 'item' : 'items'}
+                      {list.pinned ? ' · Pinned in sidebar' : ''}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onTogglePinList(list.list_id)}
+                      title={list.pinned ? 'Unpin list' : 'Pin list to sidebar'}
+                      aria-label={list.pinned ? `Unpin ${list.name}` : `Pin ${list.name}`}
+                      className={`rounded-md p-1.5 transition-colors cursor-pointer ${
+                        list.pinned
+                          ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
+                          : 'text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
+                      }`}
+                    >
+                      <Pin className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteList(list.list_id)}
+                      title="Delete list"
+                      aria-label={`Delete ${list.name}`}
+                      className="rounded-md p-1.5 text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)] cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {list.items.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-[var(--cv-border)] px-3 py-5 text-center text-xs text-[var(--cv-ink-subtle)]">
+                    No saved items yet
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[var(--cv-border)] border-t border-b border-[var(--cv-border)] flex-1">
+                    {list.items.map((item) => (
+                      <div
+                        key={item.id}
+                        className="group flex items-center justify-between gap-2 py-2"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onOpenItem(item.chat_id, item.message_id)}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs text-[var(--cv-ink)] hover:text-[var(--cv-accent)] cursor-pointer"
+                        >
+                          {item.kind === 'message' ? (
+                            <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
+                          ) : (
+                            <Circle className="h-2.5 w-2.5 shrink-0 text-[var(--cv-ink-subtle)]" />
+                          )}
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveItem(list.list_id, item.id)}
+                          aria-label={`Remove ${item.label}`}
+                          className="opacity-0 group-hover:opacity-100 rounded p-0.5 text-[var(--cv-ink-subtle)] hover:text-[var(--cv-danger)] cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={list.items.length === 0}
+                    onClick={() => onDeleteThinkingInList(list)}
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] disabled:opacity-40 cursor-pointer"
+                  >
+                    <Scissors className="h-3 w-3" />
+                    <span>Delete thinking</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={list.items.length === 0}
+                    onClick={() => onDeleteToolsInList(list)}
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] disabled:opacity-40 cursor-pointer"
+                  >
+                    <Scissors className="h-3 w-3" />
+                    <span>Delete tools</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={list.items.length === 0 || exportMutation.isPending}
+                    onClick={() => exportListMarkdown(list)}
+                    title="Export list as Markdown"
+                    data-testid={`list-export-${list.list_id}`}
+                    className="ml-auto inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] disabled:opacity-40 cursor-pointer"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>{exportMutation.isPending ? 'Exporting…' : 'Markdown (.md)'}</span>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      ) : smartWithMatches.length === 0 ? (
+        <EmptyState
+          icon={<Filter className="h-5 w-5" />}
+          title="No smart lists yet"
+          description="Apply any tag, date, source, or text filter in Search / All chats, then click 'Save as smart list'."
+        />
+      ) : (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {smartWithMatches.map(({ list, matching }) => {
+            const matchingIds = matching.map((c) => c.chat_id);
+            return (
+              <div
+                key={list.smart_id}
+                data-testid={`smart-list-card-${list.smart_id}`}
+                className="flex flex-col rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-5 space-y-4"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Filter className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
+                      <h3 className="truncate font-display text-sm font-semibold text-[var(--cv-ink)]">
+                        {list.name}
+                      </h3>
+                    </div>
+                    <div className="mt-1 text-[11px] text-[var(--cv-ink-subtle)] tabular-nums">
+                      {matching.length} matching {matching.length === 1 ? 'chat' : 'chats'}
+                      {list.includeCold ? ' · includes Cold' : ''}
+                      {list.pinned ? ' · Pinned' : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onTogglePinSmartList(list.smart_id)}
+                      title={list.pinned ? 'Unpin smart list' : 'Pin smart list to sidebar'}
+                      className={`rounded-md p-1.5 transition-colors cursor-pointer ${
+                        list.pinned
+                          ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
+                          : 'text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
+                      }`}
+                    >
+                      <Pin className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteSmartList(list.smart_id)}
+                      title="Delete smart list"
+                      className="rounded-md p-1.5 text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)] cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded-lg bg-[var(--cv-surface-tonal)]/70 px-3 py-2 font-mono text-[11px] text-[var(--cv-ink-muted)] break-words">
+                  {formatFilterQuerySummary(list.tokens, list.freeText, list.tagMatchMode)}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1 mt-auto">
+                  <button
+                    type="button"
+                    onClick={() => onApplySmartList(list)}
+                    className="inline-flex items-center gap-1 rounded-md bg-[var(--cv-accent)] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[var(--cv-accent-hover)] cursor-pointer"
+                  >
+                    <Search className="h-3 w-3" />
+                    <span>Open in search</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={matchingIds.length === 0}
+                    onClick={() => onDeleteThinkingInSmartList(list, matchingIds)}
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] disabled:opacity-40 cursor-pointer"
+                  >
+                    <Scissors className="h-3 w-3" />
+                    <span>Delete thinking</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={matchingIds.length === 0 || exportMutation.isPending}
+                    onClick={() => exportSmartListMarkdown(list, matchingIds)}
+                    className="ml-auto inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] disabled:opacity-40 cursor-pointer"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>{exportMutation.isPending ? '…' : '.md'}</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

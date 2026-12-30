@@ -1,0 +1,108 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --cv-canvas: #f8f9fb;
+  --cv-surface: #ffffff;
+  --cv-surface-tonal: #f0f2f5;
+  --cv-surface-hover: #e8ecf1;
+  --cv-border: #e2e5eb;
+  --cv-border-strong: #cdd3de;
+  --cv-ink: #161b22;
+  --cv-ink-muted: #525b6a;
+  --cv-ink-subtle: #6b7485;
+  --cv-accent: #1d5b79;
+  --cv-accent-hover: #174961;
+  --cv-accent-container: #e3eff5;
+  --cv-accent-ink: #134157;
+  --cv-live: #15803d;
+  --cv-live-bg: #e8f5ec;
+  --cv-warn: #b45309;
+  --cv-warn-bg: #fef3c7;
+  --cv-danger: #b91c1c;
+  --cv-danger-bg: #fee2e2;
+  --cv-font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --cv-font-body: "DM Sans", system-ui, -apple-system, sans-serif;
+  --cv-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+.dark {
+  --cv-canvas: #111418;
+  --cv-surface: #181c22;
+  --cv-surface-tonal: #20252d;
+  --cv-surface-hover: #282f3a;
+  --cv-border: #2b313b;
+  --cv-border-strong: #3b4452;
+  --cv-ink: #eef1f5;
+  --cv-ink-muted: #a6b0bf;
+  --cv-ink-subtle: #838e9f;
+  --cv-accent: #6eb3d1;
+  --cv-accent-hover: #8ac4dd;
+  --cv-accent-container: #1b313d;
+  --cv-accent-ink: #b9e0f0;
+  --cv-live: #4ade80;
+  --cv-live-bg: #12291c;
+  --cv-warn: #fbbf24;
+  --cv-warn-bg: #2e2410;
+  --cv-danger: #f87171;
+  --cv-danger-bg: #321818;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    font-family: var(--cv-font-body);
+    background-color: var(--cv-canvas);
+    color: var(--cv-ink);
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--cv-font-display);
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--cv-font-mono);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--cv-accent);
+    outline-offset: 2px;
+  }
+}
+
+.cv-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.cv-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.cv-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--cv-border-strong);
+  border-radius: 9999px;
+}
+
+.cv-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: var(--cv-ink-subtle);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

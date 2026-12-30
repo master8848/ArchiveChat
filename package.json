@@ -15,7 +15,8 @@
     "start": "bun run server/launch.ts",
     "typecheck": "bun check",
     "prepublishOnly": "bun check",
-    "deploy": "npm version patch --no-git-tag-version && git add -A && git commit -m \"v$(node -p require('./package.json').version)\" && git push && npm publish --access public"
+    "deploy": "npm version patch --no-git-tag-version && git add -A && git commit -m \"v$(node -p require('./package.json').version)\" && git push && npm publish --access public",
+    "test": "bun test"
   },
   "keywords": [
     "opencode",
@@ -46,6 +47,7 @@
   },
   "devDependencies": {
     "@types/bun": "^1.4.3",
-    "@types/node": "^26.6.5"
+    "@types/node": "^26.6.5",
+    "bun-types": "1.4.3"
   }
 }

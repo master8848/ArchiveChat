@@ -3,7 +3,7 @@
 [![npm](https://img.shields.io/npm/v/@homescriptone/opencode-viewer-extender.svg)](https://www.npmjs.com/package/@homescriptone/opencode-viewer-extender)
 [![license](https://img.shields.io/npm/l/@homescriptone/opencode-viewer-extender.svg)](LICENSE)
 
-A local web GUI to **browse, search, edit, and export** your [OpenCode](https://opencode.ai) AI coding sessions. It reads from and writes to the OpenCode SQLite database (`~/.local/share/opencode/opencode.db`) and stays entirely on your machine.
+A local web GUI to **browse, search, and export** AI coding sessions from multiple vendors and sources. It supports [OpenCode](https://opencode.ai) SQLite databases (v1 and v2 schemas), Antigravity CLI storage, and Pi coding-agent JSONL session trees, with an extensible adapter system for future vendors. Everything stays entirely on your machine.
 
 Runs with a single command:
 
@@ -15,6 +15,9 @@ bunx @homescriptone/opencode-viewer-extender
 
 ## Features
 
+- **Multi-vendor / multi-source** — OpenCode v1 schema, OpenCode v2 schema, Antigravity CLI, Pi coding agent, plus drop-in custom adapters.
+- **Unified canonical export** — Export any vendor as the same versioned JSON document, Markdown, or standalone HTML. Bulk ZIP export includes unified JSON/HTML plus XML.
+- **Capability-aware UI** — Edit/delete/event/reclaim controls are hidden automatically for read-only or unsupported vendors; the active vendor is shown in the header.
 - **Three-panel UI** — Browse projects, sessions, and the full message thread in one view.
 - **Rich message rendering** — Renders text (Markdown), reasoning, tool calls (with inputs/outputs), patches, file attachments, images (click to expand), agent pills, step-finish costs, and compaction markers.
 - **Subagents** — Subagent sessions are interleaved in the timeline. Click to drill into a subagent run, and use "Back" to return.
@@ -27,7 +30,7 @@ bunx @homescriptone/opencode-viewer-extender
 ## Requirements
 
 - [Bun](https://bun.sh) runtime (`curl -fsSL https://bun.sh/install | bash`)
-- [OpenCode](https://opencode.ai) installed and used at least once
+- At least one supported source: OpenCode SQLite DB, Antigravity CLI directory, or Pi sessions directory
 
 ## Quick Start
 
@@ -36,7 +39,7 @@ bunx @homescriptone/opencode-viewer-extender
 bunx @homescriptone/opencode-viewer-extender
 ```
 
-The app will open at `http://localhost:3456` by default.
+The app will open at `http://localhost:3456` by default. With no flags it opens the default OpenCode database and automatically prefers the v2 schema when both v1 and v2 tables exist.
 
 ## Usage
 
@@ -44,15 +47,27 @@ The app will open at `http://localhost:3456` by default.
 # Custom port
 bunx @homescriptone/opencode-viewer-extender -p 8080
 
-# Custom database path
+# Custom OpenCode database path
 bunx @homescriptone/opencode-viewer-extender --db /path/to/opencode.db
 
-# Enable edit mode (create/update/delete)
+# Explicit OpenCode schema selection
+bunx @homescriptone/opencode-viewer-extender --vendor opencode-v1 --db /path/to/opencode.db
+bunx @homescriptone/opencode-viewer-extender --schema v2 --db /path/to/opencode.db
+
+# Pi coding agent sessions
+bunx @homescriptone/opencode-viewer-extender --vendor pi --source ~/.pi/agent/sessions
+
+# Antigravity CLI conversations
+bunx @homescriptone/opencode-viewer-extender --vendor antigravity --source ~/.gemini/antigravity-cli
+
+# Enable edit mode (OpenCode v1 only)
 bunx @homescriptone/opencode-viewer-extender --write
 
 # Don't auto-open the browser
 bunx @homescriptone/opencode-viewer-extender --no-open
 ```
+
+`--source` accepts a plain path or `kind:path` where kind is `sqlite`, `directory`, `jsonl-dir`, or `custom`. Without `--vendor`, the source shape is auto-detected.
 
 ### Environment Variables
 
@@ -61,12 +76,15 @@ You can also configure via environment variables instead of CLI flags:
 | Variable | Purpose | Default |
 |---|---|---|
 | `OCV_PORT` | Server port | `3456` (CLI), random (direct `server/launch.ts`) |
+| `OCV_VENDOR` | Adapter/vendor (`opencode`, `opencode-v1`, `opencode-v2`, `pi`, `antigravity`, custom) | auto-detect |
+| `OCV_SOURCE` | Source path or `kind:path` | vendor default |
 | `OCV_DB_PATH` | Path to OpenCode SQLite DB | `~/.local/share/opencode/opencode.db` |
+| `OCV_ADAPTERS_DIR` | Directory of external adapter modules | — |
 | `OCV_WRITE` | Enable edit mode (`1`/`true`) | `0` |
 
 ## Edit Mode
 
-By default, the database is opened **read-only**. Write operations are only available when started with `--write` (or `OCV_WRITE=1`). When enabled, the server exposes the write API and the UI shows an **Edit** toggle.
+By default, every source is opened **read-only**. Write operations are only available for OpenCode v1 when started with `--write` (or `OCV_WRITE=1`). OpenCode v2, Pi, and Antigravity adapters are currently read-only (`capabilities.write: false`). When enabled, the server exposes the write API and the UI shows an **Edit** toggle.
 
 > ⚠️ **Safety warning:** Edits and deletes apply to your real OpenCode database. Deletions **cascade** (deleting a project removes its sessions, messages, and parts). **There is no undo.** Back up `opencode.db` before making changes.
 
@@ -91,9 +109,32 @@ These operations are also available via HTTP: `GET /api/db` reports DB size and 
 
 In the message header, open the **Export ▾** menu to download a session as:
 - **Markdown** (`.md`) — Human-readable export
-- **JSON** (`.json`) — Machine-readable, preserves full structure
+- **JSON** (`.json`) — Canonical versioned export document
+- **HTML** (`.html`) — Standalone rendered export
 
-Served by `GET /api/sessions/:id/export?format=md|json`.
+Served by `GET /api/sessions/:id/export?format=md|json|html`.
+
+The canonical JSON document is the source of truth for all vendors and renderers:
+
+```json
+{
+  "schemaVersion": 1,
+  "vendor": "opencode-v2",
+  "source": { "kind": "sqlite", "path": "..." },
+  "exportedAt": "...",
+  "project": { "id": "...", "name": "...", "worktree": "..." },
+  "session": { "id": "...", "title": "...", "parentId": null },
+  "messages": [
+    { "id": "...", "role": "assistant", "parts": [{ "type": "tool", "name": "shell", "input": {}, "output": "..." }] }
+  ],
+  "subagents": [{ "session": {}, "messages": [], "subagents": [] }],
+  "attachments": [{ "partId": "...", "mime": "image/png", "dataUri": "data:image/png;base64,..." }],
+  "branches": [],
+  "vendorMeta": {}
+}
+```
+
+Markdown and HTML are rendered from the same document. Raw vendor extras are retained on messages/parts under `raw`.
 
 ### Bulk Export (.zip)
 
@@ -108,7 +149,7 @@ projects/<project>/sessions/<session>/session.{json,xml,html}
 sessions/<session>/session.{json,xml,html}    # directly-selected sessions
 ```
 
-Each item is exported in **three formats** (`.json`, `.xml`, `.html`) for maximum compatibility.
+Each selected session is exported using the canonical document as `.json` and server-rendered `.html`, plus an `.xml` rendering of the canonical document for compatibility.
 
 ## Plugins
 
@@ -179,20 +220,30 @@ host.refresh()                           // reload projects/sessions
 ## How It Works
 
 ```text
-bin/cli.ts            → CLI args, env setup, auto-opens browser
-server/launch.ts      → Bun.serve HTTP server, routing, static files, exports
-server/database.ts    → SQLite connection, prepared statements, write layer
-public/index.html     → Page shell (loads plugin-api.js + script.js)
-public/script.js      → Single-page app (vanilla JS, no framework)
-public/plugin-api.js  → window.OCV plugin registry (+ ZIP helper)
-public/plugins/*.js   → Drop-in plugins
-public/styles.css     → Styles
+bin/cli.ts              → Composition root: flags/env, adapter/store, exporter, server
+server/launch.ts        → Direct server entry (resolves env and starts app)
+server/app.ts           → HTTP routing/static serving with injected store + exporter
+server/core/types.ts    → Canonical vendor-neutral model + port types
+server/core/registry.ts → Adapter registry, auto-detection, external adapter loading
+server/core/export.ts   → Canonical JSON/Markdown/HTML exporter
+server/core/serialize.ts→ API compatibility serializers
+server/adapters/opencode-v1.ts → OpenCode v1 SQLite adapter (CRUD + maintenance)
+server/adapters/opencode-v2.ts → OpenCode v2 SQLite read adapter
+server/adapters/antigravity.ts → Antigravity summaries DB + conversation DBs
+server/adapters/codecs/antigravity.ts → Versioned protobuf PayloadCodec
+server/adapters/pi.ts   → Pi JSONL session-tree adapter
+public/index.html       → Page shell (loads plugin-api.js + script.js)
+public/script.js        → Single-page app (vanilla JS, no framework)
+public/plugin-api.js    → window.OCV plugin registry (+ ZIP helper)
+public/plugins/*.js     → Drop-in plugins
+public/styles.css       → Styles
 ```
 
-1. Opens `opencode.db` (read-only unless `--write`).
-2. Starts a Bun HTTP server on `localhost:3456` (or configured port).
-3. Serves the static SPA and a small JSON REST API.
-4. All data stays local — nothing leaves your machine.
+1. Resolves the source and selects/detects an adapter/store (read-only unless `--write` on a writable vendor).
+2. Creates the canonical exporter and injects them into the HTTP app.
+3. Starts a Bun HTTP server on `localhost:3456` (or configured port).
+4. Serves the static SPA and a small JSON REST API.
+5. All data stays local — nothing leaves your machine.
 
 ## REST API
 
@@ -203,12 +254,12 @@ public/styles.css     → Styles
 - `GET /api/sessions/search?q=&scope=&page=&limit=` — Global session search
 - `GET /api/sessions/:id` — Session detail (session + messages + parts)
 - `GET /api/sessions/:id/subagents` — Subagent sessions for a parent session
-- `GET /api/sessions/:id/export?format=md|json` — Export a single session
+- `GET /api/sessions/:id/export?format=md|json|html` — Export a single session using the canonical document
 - `GET /api/parts/:id/image` — Extract base64 image from part data
 - `GET /api/events` — OpenCode event-log stats (totals, orphaned events, aggregates)
 - `GET /api/plugins` — List discovered plugins
-- `GET /api/config` — Server/config metadata
-- `GET /api/db` — Database size and reclaimable/free pages
+- `GET /api/config` — `{ write, vendor, label, capabilities }`
+- `GET /api/db` — Database size and reclaimable/free pages (SQLite writable vendors only)
 
 ### Writes (require `--write`/edit mode)
 
@@ -234,6 +285,9 @@ bun run dev -- --write
 
 # Type check
 bun run typecheck
+
+# Run adapter/app tests
+bun test
 ```
 
 ## Releasing
@@ -261,6 +315,19 @@ If you ever need to release manually, push a semantic version tag. The publish w
 git tag v1.4.0
 git push origin v1.4.0
 ```
+
+## Adapters
+
+Adapters implement the `SessionStore` port from `server/core/types.ts` and register an `AdapterDefinition` (vendor id, label, optional aliases, optional `detect(source)`, and `open(context)`). Built-in adapters live in `server/adapters/` and are registered in `server/adapters/index.ts`.
+
+To add a vendor without touching routes, frontend, or core:
+
+1. Create `server/adapters/my-vendor.ts` exporting an `AdapterDefinition`.
+2. Implement a `SessionStore` with canonical `Project`/`Session`/`Message`/`Part` data and a `capabilities` object.
+3. Register it in `createDefaultRegistry()` (built-in), or drop a `.js`/`.mjs` module default-exporting an `AdapterDefinition` into a directory passed via `--adapters-dir` / `OCV_ADAPTERS_DIR`.
+4. Optionally isolate binary/encoded payloads behind a versioned `PayloadCodec`.
+
+External adapters are loaded dynamically at startup. Capability flags automatically drive the UI and maintenance route gating.
 
 ## Contributing
 

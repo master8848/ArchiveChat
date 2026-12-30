@@ -29,6 +29,9 @@
       pluginsOpen: false,
       writeEnabled: false,
       editMode: false,
+      capabilities: {},
+      vendor: null,
+      vendorLabel: null,
       status: null
     };
 
@@ -452,7 +455,7 @@
     }
 
     function normalizeMessage(item, index) {
-      if (item?._type === "subagent") {
+      if (item?._type === "subagent" || item?.kind === "subagent") {
         const id = String(item?.id ?? item?.session_id ?? item?.sessionId ?? `subagent-${index}`);
         const timeCreated = parseTimestamp(item?.time_created ?? item?.created_at ?? item?.createdAt);
         const timeUpdated = parseTimestamp(item?.time_updated ?? item?.updated_at ?? item?.updatedAt);
@@ -479,7 +482,7 @@
         _type: "message",
         id: String(item?.id ?? item?.message_id ?? item?.messageId ?? `message-${index}`),
         role,
-        model: item?.model ?? item?.modelID ?? item?.model_name ?? item?.modelName ?? item?.metadata?.model ?? null,
+        model: item?.model ?? item?.modelId ?? item?.modelID ?? item?.model_name ?? item?.modelName ?? item?.metadata?.model ?? null,
         timestamp: parseTimestamp(item?.time_created ?? item?.created_at ?? item?.createdAt ?? item?.time_updated ?? item?.updated_at),
         cost: item?.cost_usd ?? item?.cost ?? item?.metadata?.cost_usd ?? item?.metadata?.cost ?? null,
         tokens: extractTokenCount(item),
@@ -536,11 +539,11 @@
         <div class="panel-header">
           <div>
             <h2 class="panel-title">Projects</h2>
-            <div class="panel-subtitle">${state.projects.length} total</div>
+            <div class="panel-subtitle">${state.projects.length} total · ${escapeHtml(state.vendorLabel || state.vendor || "local")}</div>
           </div>
           <div class="header-actions">
             ${state.writeEnabled ? `<button class="header-btn ${state.editMode ? "active" : ""}" data-action="toggle-edit-mode"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path></svg>${state.editMode ? "Editing" : "Edit"}</button>` : ""}
-            ${state.writeEnabled && state.editMode ? `<button class="header-btn" data-action="vacuum-db"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></svg>Reclaim</button>` : ""}
+            ${state.writeEnabled && state.editMode && (state.capabilities.vacuum !== false || state.capabilities.checkpoint !== false) ? `<button class="header-btn" data-action="vacuum-db"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></svg>Reclaim</button>` : ""}
             ${hasBulkActions() ? `<button class="header-btn ${state.selectMode ? "active" : ""}" data-action="toggle-select-mode"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><polyline points="9 12 12 15 22 5"></polyline></svg>${state.selectMode ? "Done" : "Select"}</button>` : ""}
             <button class="header-btn ${state.pluginsOpen ? "active" : ""}" data-action="toggle-plugins"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v6"></path><path d="M12 12v6"></path><path d="M12 8a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"></path><path d="M12 14a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"></path><path d="M12 20a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"></path></svg>Plugins${plugins.length ? ` (${plugins.length})` : ""}</button>
           </div>
@@ -793,6 +796,7 @@
 
       const buttons = (window.OCV?.listBulkActions?.() ?? [])
         .filter((action) => !action.write || (state.writeEnabled && state.editMode))
+        .filter((action) => !action.danger || state.capabilities.delete !== false)
         .map(
           (action) =>
             `<button class="bulk-btn ${action.danger ? "danger" : ""}" data-action="bulk-run" data-bulk-id="${escapeHtml(action.id)}">${escapeHtml(action.label)}</button>`
@@ -899,12 +903,13 @@
 
       if (type === "tool") {
         const partId = part?.id;
-        const toolName = part?.tool ?? "Unknown";
-        const statusClass = normalizeToolStatus(part?.state?.status);
-        const title = part?.state?.title;
-        const input = part?.state?.input ?? {};
-        const output = part?.state?.output;
-        const duration = formatDuration(part?.state?.time?.start, part?.state?.time?.end);
+        const stateObj = part?.state && typeof part.state === "object" ? part.state : {};
+        const toolName = part?.name ?? part?.tool ?? "Unknown";
+        const statusClass = normalizeToolStatus(part?.status ?? stateObj?.status);
+        const title = stateObj?.title ?? part?.title;
+        const input = part?.input ?? stateObj?.input ?? {};
+        const output = part?.output ?? stateObj?.output ?? part?.content;
+        const duration = formatDuration(stateObj?.time?.start, stateObj?.time?.end);
         let attachmentHtml = "";
 
         if (part?.hasAttachments && partId) {
@@ -945,9 +950,9 @@
         `;
       }
 
-      if (type === "file") {
+      if (type === "file" || type === "attachment") {
         const filename = part?.filename ?? "Attachment";
-        const mime = part?.mime ?? "unknown";
+        const mime = part?.mime ?? part?.mimeType ?? "unknown";
         const hasImage = Boolean(part?.hasImage);
         const isText = typeof mime === "string" && mime.toLowerCase().startsWith("text/");
         const partId = part?.id;
@@ -991,7 +996,8 @@
       }
 
       if (type === "compaction") {
-        return `<div class="part part-compaction">── context compacted ──</div>`;
+        const summary = part?.summary ?? part?.text;
+        return `<div class="part part-compaction">── context compacted ──${summary ? `<details><summary class="summary-reasoning">Summary</summary><pre>${escapeHtml(toDisplayString(summary))}</pre></details>` : ""}</div>`;
       }
 
       if (type === "retry") {
@@ -1126,7 +1132,8 @@
 
       const formats = [
         { id: "md", label: "Markdown (.md)" },
-        { id: "json", label: "JSON (.json)" }
+        { id: "json", label: "JSON (.json)" },
+        { id: "html", label: "HTML (.html)" }
       ];
       for (const format of window.OCV?.listExportFormats?.() ?? []) {
         formats.push({ id: format.id, label: format.label || format.id, plugin: true });
@@ -1154,7 +1161,7 @@
         .join("");
 
       const editActions =
-        state.writeEnabled && state.editMode
+        state.writeEnabled && state.editMode && state.capabilities.delete !== false
           ? `<button class="header-btn danger" data-action="delete-session">Delete</button>`
           : "";
 
@@ -1418,7 +1425,7 @@
         const response = await fetch(url);
         if (!response.ok) throw new Error(`Export failed (HTTP ${response.status})`);
         const blob = await response.blob();
-        const extension = format === "json" ? "json" : "md";
+        const extension = format === "json" ? "json" : format === "html" ? "html" : "md";
         downloadBlob(blob, `${base}.${extension}`, blob.type);
       } catch (error) {
         console.error("Export failed:", error);
@@ -1615,7 +1622,7 @@
           const startSize = (await window.OCV.host.dbInfo()).size;
           let purged = { aggregates: 0, events: 0 };
 
-          const events = await window.OCV.host.eventLogInfo();
+          const events = state.capabilities.events !== false ? await window.OCV.host.eventLogInfo() : { available: false };
           if (events.available && events.orphanedAggregates > 0) {
             const ok = window.confirm(
               `The OpenCode event log holds ${events.events.toLocaleString()} rows across ${events.aggregates.toLocaleString()} aggregates.\n\n` +
@@ -1630,7 +1637,7 @@
           const startWal = info.walSize;
           let reclaimed = 0;
 
-          if (info.freelistPages > 0) {
+          if (info.freelistPages > 0 && state.capabilities.vacuum !== false) {
             if (info.autoVacuum === 0) {
               const ok = window.confirm(
                 `Reclaim about ${mb(info.reclaimableBytes)} MB?\n\nThe database is not in incremental mode, so the first pass is a one-time full rewrite (can be slow and needs free disk space). After that, space is reclaimed in ~200 MB steps.`
@@ -1656,7 +1663,7 @@
           }
 
           window.OCV.host.setStatus("Checkpointing WAL…");
-          const checkpoint = await window.OCV.host.checkpoint();
+          const checkpoint = state.capabilities.checkpoint !== false ? await window.OCV.host.checkpoint() : { walSize: 0 };
           const finalInfo = await window.OCV.host.dbInfo();
           const purgeLine = purged.events
             ? `Purged ${purged.events.toLocaleString()} event rows from ${purged.aggregates.toLocaleString()} aggregate(s).\n`
@@ -2078,8 +2085,12 @@
     async function loadConfig() {
       try {
         const config = await fetchJson("/api/config");
-        state.writeEnabled = Boolean(config?.write);
+        state.capabilities = config?.capabilities && typeof config.capabilities === "object" ? config.capabilities : {};
+        state.vendor = config?.vendor ? String(config.vendor) : null;
+        state.vendorLabel = config?.label ? String(config.label) : state.vendor;
+        state.writeEnabled = Boolean(config?.write && state.capabilities.write !== false);
       } catch (error) {
+        state.capabilities = {};
         state.writeEnabled = false;
       }
     }

@@ -62,11 +62,31 @@ OCV.define({
           }
 
           for (const task of tasks) {
-            const detail = await host.api.getSessionDetail(task.sessionId);
-            const title = detail?.session?.title || task.sessionId;
-            entries.push({ name: `${task.folder}/session.json`, data: JSON.stringify(detail, null, 2) });
-            entries.push({ name: `${task.folder}/session.xml`, data: toXmlDocument("export", detail) });
-            entries.push({ name: `${task.folder}/session.html`, data: toHtmlDocument(title, detail) });
+            let exportDoc = null;
+            try {
+              const response = await fetch(`/api/sessions/${encodeURIComponent(task.sessionId)}/export?format=json`);
+              if (response.ok) exportDoc = await response.json();
+            } catch {
+              exportDoc = null;
+            }
+            const detail = exportDoc ? null : await host.api.getSessionDetail(task.sessionId);
+            const doc = exportDoc ?? detail;
+            const title = doc?.session?.title || task.sessionId;
+            entries.push({ name: `${task.folder}/session.json`, data: JSON.stringify(doc, null, 2) });
+            entries.push({ name: `${task.folder}/session.xml`, data: toXmlDocument("export", doc) });
+            let html = "";
+            try {
+              const response = await fetch(`/api/sessions/${encodeURIComponent(task.sessionId)}/export?format=html`);
+              if (response.ok) html = await response.text();
+            } catch {
+              html = "";
+            }
+            if (!html) {
+              html = exportDoc
+                ? toHtmlDocument(title, { session: exportDoc.session, messages: exportDoc.messages })
+                : toHtmlDocument(title, detail);
+            }
+            entries.push({ name: `${task.folder}/session.html`, data: html });
             done += 1;
             host.setProgress(done, total, "Collecting sessions…");
           }

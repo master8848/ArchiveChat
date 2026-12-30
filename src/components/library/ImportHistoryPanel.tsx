@@ -4,14 +4,8 @@ import { ChevronDown, ChevronRight, Inbox, RotateCcw, Trash2 } from 'lucide-reac
 import { deleteImport, getImports, retryImport } from '../../api/library';
 import type { ImportRecord, ImportStatus } from '../../types/library';
 import { formatShortDate } from '../../utils/format';
-import {
-  btnDanger,
-  btnSecondary,
-  errorMessage,
-  JsonBlock,
-  Notice,
-  SectionCard,
-} from './shared';
+import { Button } from '@/components/ui/button';
+import { errorMessage, JsonBlock, Notice, SectionCard } from './shared';
 
 const INVALIDATE_KEYS = ['imports', 'jobs', 'archives', 'projects', 'sessions', 'chats', 'config'];
 
@@ -85,9 +79,9 @@ export function ImportHistoryPanel() {
       title="Import history"
       description="Every vendor import with counts, status, and retry/delete controls."
       actions={
-        <button type="button" onClick={() => importsQuery.refetch()} className={btnSecondary}>
+        <Button variant="outline" size="sm" onClick={() => importsQuery.refetch()}>
           Refresh
-        </button>
+        </Button>
       }
     >
       {importsQuery.isLoading && <Notice kind="info">Loading imports…</Notice>}
@@ -120,18 +114,19 @@ export function ImportHistoryPanel() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
                       onClick={() => setExpandedId(expanded ? null : item.id)}
                       aria-label={expanded ? 'Collapse details' : 'Expand details'}
-                      className="inline-flex items-center text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)] cursor-pointer"
+                      className="text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)]"
                     >
                       {expanded ? (
                         <ChevronDown className="h-3.5 w-3.5" />
                       ) : (
                         <ChevronRight className="h-3.5 w-3.5" />
                       )}
-                    </button>
+                    </Button>
                     <span className="truncate font-mono text-xs font-semibold text-[var(--cv-ink)]">
                       {item.vendor || item.sourceId || 'vendor'}
                     </span>
@@ -165,18 +160,19 @@ export function ImportHistoryPanel() {
                 </div>
                 <div className="flex items-center gap-1.5">
                   {canRetry && (
-                    <button
-                      type="button"
+                    <Button
+                      variant="outline"
+                      size="sm"
                       disabled={busy}
                       onClick={() => retryMutation.mutate(item)}
-                      className={btnSecondary}
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
                       <span>Retry failed</span>
-                    </button>
+                    </Button>
                   )}
-                  <button
-                    type="button"
+                  <Button
+                    variant="destructive"
+                    size="sm"
                     disabled={busy || item.status === 'running'}
                     onClick={() => {
                       const ok = window.confirm(
@@ -184,11 +180,10 @@ export function ImportHistoryPanel() {
                       );
                       if (ok) deleteMutation.mutate(item.id);
                     }}
-                    className={btnDanger}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     <span>Delete</span>
-                  </button>
+                  </Button>
                 </div>
               </div>
 

@@ -2,6 +2,8 @@ import { lazy, Suspense } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { Part } from '../../types/vault';
 import { formatBytes, PART_CLASS_LABELS } from '../../utils/format';
+import { Button } from '../ui/button';
+import { Textarea } from '../ui/textarea';
 
 const MarkdownContent = lazy(() => import('./MarkdownContent'));
 
@@ -59,9 +61,11 @@ export function MessagePart({
     return (
       <div className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2 py-0.5 text-xs text-[var(--cv-ink-muted)]">
-          <button
+          <Button
             type="button"
             onClick={onToggleExpanded}
+            variant="ghost"
+            size="xs"
             className="inline-flex items-center gap-1.5 text-left hover:text-[var(--cv-ink)] cursor-pointer"
           >
             {isOpen ? (
@@ -85,37 +89,43 @@ export function MessagePart({
             <span className="font-mono text-[11px] tabular-nums text-[var(--cv-ink-subtle)]">
               · {formatBytes(part.raw_bytes)}
             </span>
-          </button>
+          </Button>
 
           <div className="flex items-center gap-2.5">
-            <button
+            <Button
               type="button"
               onClick={onEditBlock}
+              variant="ghost"
+              size="xs"
               className="text-[11px] text-[var(--cv-ink-muted)] hover:text-[var(--cv-accent)] cursor-pointer"
             >
               Edit
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               onClick={onPrune}
+              variant="ghost"
+              size="xs"
               className="text-[11px] text-[var(--cv-ink-subtle)] hover:text-[var(--cv-warn)] cursor-pointer"
             >
               Drop
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               onClick={onPurge}
+              variant="ghost"
+              size="xs"
               className="text-[11px] text-[var(--cv-ink-subtle)] hover:text-[var(--cv-danger)] cursor-pointer"
             >
               Purge
-            </button>
+            </Button>
           </div>
         </div>
 
         {isOpen &&
           (isEditing ? (
             <div className="space-y-2 rounded-lg border border-[var(--cv-accent)]/50 bg-[var(--cv-surface-tonal)] p-2.5">
-              <textarea
+              <Textarea
                 autoFocus
                 rows={6}
                 value={draft}
@@ -124,20 +134,23 @@ export function MessagePart({
                 className="w-full resize-y rounded bg-[var(--cv-surface)] px-2.5 py-2 font-mono text-xs leading-relaxed text-[var(--cv-ink)] focus:outline-none"
               />
               <div className="flex justify-end gap-2">
-                <button
+                <Button
                   type="button"
                   onClick={onCancelEdit}
+                  variant="ghost"
+                  size="xs"
                   className="rounded px-2.5 py-1 text-xs text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-hover)] cursor-pointer"
                 >
                   Cancel
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
                   onClick={onSaveEdit}
+                  size="xs"
                   className="rounded bg-[var(--cv-accent)] px-3 py-1 text-xs font-medium text-white hover:bg-[var(--cv-accent-hover)] cursor-pointer"
                 >
                   Save
-                </button>
+                </Button>
               </div>
             </div>
           ) : (
@@ -153,7 +166,7 @@ export function MessagePart({
   if (isEditing) {
     return (
       <div className="w-full space-y-2 rounded-xl border border-[var(--cv-accent)]/50 bg-[var(--cv-surface-tonal)] p-3">
-        <textarea
+        <Textarea
           autoFocus
           rows={Math.max(3, (draft.match(/\n/g)?.length ?? 0) + 2)}
           value={draft}
@@ -163,21 +176,24 @@ export function MessagePart({
           className="w-full resize-y rounded-lg bg-[var(--cv-surface)] px-3 py-2 text-[14.5px] leading-relaxed text-[var(--cv-ink)] focus:outline-none"
         />
         <div className="flex justify-end gap-2">
-          <button
+          <Button
             type="button"
             onClick={onCancelEdit}
+            variant="ghost"
+            size="xs"
             className="rounded-md px-3 py-1 text-xs text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-hover)] cursor-pointer"
           >
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             data-testid={`part-edit-save-${part.part_id}`}
             onClick={onSaveEdit}
+            size="xs"
             className="rounded-md bg-[var(--cv-accent)] px-3.5 py-1 text-xs font-medium text-white hover:bg-[var(--cv-accent-hover)] cursor-pointer"
           >
             Save
-          </button>
+          </Button>
         </div>
       </div>
     );

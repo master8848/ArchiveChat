@@ -38,6 +38,8 @@ import {
   CODING_PROVIDERS,
   SOURCE_LABELS,
 } from '../../utils/format';
+import { Button } from '../ui/button';
+import { Input } from '../ui/input';
 
 export interface FolderCleanupScope {
   source?: SourcePlatform;
@@ -251,22 +253,24 @@ export function SidebarBrowser({
     const isOpen = openFolderMenu === menuKey;
     return (
       <div className="relative shrink-0" ref={isOpen ? folderMenuRef : undefined}>
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-xs"
           onClick={(e) => {
             e.stopPropagation();
             setOpenFolderMenu(isOpen ? null : menuKey);
           }}
           aria-label={`Folder actions for ${scope.label}`}
           title="Folder actions"
-          className={`flex h-5 w-5 items-center justify-center rounded text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-surface-hover)] hover:text-[var(--cv-ink)] transition-opacity cursor-pointer ${
+          className={`h-5 w-5 rounded p-0 text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-surface-hover)] hover:text-[var(--cv-ink)] ${
             isOpen
-              ? 'opacity-100 bg-[var(--cv-surface-hover)]'
+              ? 'bg-[var(--cv-surface-hover)] opacity-100'
               : 'opacity-0 group-hover:opacity-100'
           }`}
         >
           <MoreHorizontal className="h-3.5 w-3.5" />
-        </button>
+        </Button>
 
         {isOpen && (
           <div
@@ -274,56 +278,64 @@ export function SidebarBrowser({
             className="absolute right-0 top-6 z-40 w-48 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-1 shadow-lg"
           >
             {onRename && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="xs"
                 role="menuitem"
                 onClick={() => {
                   setOpenFolderMenu(null);
                   onRename();
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+                className="h-auto w-full justify-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-normal text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)]"
               >
                 <Pencil className="h-3.5 w-3.5 text-[var(--cv-ink-muted)]" />
                 <span>Rename folder</span>
-              </button>
+              </Button>
             )}
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="xs"
               role="menuitem"
               onClick={() => {
                 setOpenFolderMenu(null);
                 onExportFolderMarkdown(scope);
               }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+              className="h-auto w-full justify-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-normal text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)]"
             >
               <Download className="h-3.5 w-3.5 text-[var(--cv-ink-muted)]" />
               <span>Export Markdown (.zip)</span>
-            </button>
+            </Button>
             <div className="my-1 border-t border-[var(--cv-border)]" />
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="xs"
               role="menuitem"
               onClick={() => {
                 setOpenFolderMenu(null);
                 onPruneFolderByClass(scope, 'thinking');
               }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+              className="h-auto w-full justify-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-normal text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)]"
             >
               <Scissors className="h-3.5 w-3.5 text-[var(--cv-ink-muted)]" />
               <span>Delete thinking in folder</span>
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="ghost"
+              size="xs"
               role="menuitem"
               onClick={() => {
                 setOpenFolderMenu(null);
                 onPruneFolderByClass(scope, 'all_tools');
               }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+              className="h-auto w-full justify-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-normal text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)]"
             >
               <Scissors className="h-3.5 w-3.5 text-[var(--cv-ink-muted)]" />
               <span>Delete tools in folder</span>
-            </button>
+            </Button>
           </div>
         )}
       </div>
@@ -409,64 +421,72 @@ export function SidebarBrowser({
         className={`flex h-full w-14 shrink-0 flex-col items-center justify-between bg-[var(--cv-surface)] py-3 ${borderClass}`}
       >
         <div className="flex flex-col items-center gap-1.5">
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={onToggleDrawer}
             aria-label="Expand sidebar"
             title="Expand sidebar"
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer"
+            className="rounded-lg text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]"
           >
             {railSide === 'left' ? (
               <PanelLeft className="h-4 w-4" />
             ) : (
               <PanelRight className="h-4 w-4" />
             )}
-          </button>
+          </Button>
           <div className="my-1 h-px w-6 bg-[var(--cv-border)]" />
           {ribbonItems.map((item) => {
             const Icon = item.icon;
             return (
-              <button
+              <Button
                 key={item.id}
                 type="button"
+                variant="ghost"
+                size="icon"
                 onClick={item.onClick}
                 aria-label={item.label}
                 title={item.title}
-                className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                className={`rounded-lg ${
                   item.active
                     ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
                     : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
                 }`}
               >
                 <Icon className="h-4 w-4" />
-              </button>
+              </Button>
             );
           })}
         </div>
 
         <div className="flex flex-col items-center gap-1.5">
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={onOpenCommandPalette}
             aria-label="Command palette"
             title="Command palette (⌘K)"
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer"
+            className="rounded-lg text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]"
           >
             <Command className="h-4 w-4" />
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={() => onSelectScreen('settings')}
             aria-label="Settings"
             title="Settings"
-            className={`flex h-9 w-9 items-center justify-center rounded-lg cursor-pointer ${
+            className={`rounded-lg ${
               activeScreen === 'settings'
                 ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
                 : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
             }`}
           >
             <Settings className="h-4 w-4" />
-          </button>
+          </Button>
         </div>
       </aside>
     );
@@ -480,26 +500,30 @@ export function SidebarBrowser({
     >
       {/* Top Bar: Clean wordmark + collapse */}
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-3.5">
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="xs"
           onClick={onOpenAllChats}
-          className="font-display text-sm font-bold tracking-tight text-[var(--cv-ink)] hover:text-[var(--cv-accent)] transition-colors cursor-pointer"
+          className="h-auto px-0 font-display text-sm font-bold tracking-tight text-[var(--cv-ink)] hover:bg-transparent hover:text-[var(--cv-accent)]"
         >
           ChatVault
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-sm"
           onClick={onToggleDrawer}
           aria-label="Collapse sidebar"
           title="Collapse sidebar"
-          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer"
+          className="h-7 w-7 rounded-md text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]"
         >
           {railSide === 'left' ? (
             <PanelLeft className="h-3.5 w-3.5" />
           ) : (
             <PanelRight className="h-3.5 w-3.5" />
           )}
-        </button>
+        </Button>
       </div>
 
       {/* VS Code-style Ribbon Tab Bar */}
@@ -518,17 +542,19 @@ export function SidebarBrowser({
             (item.id === 'import' && activeScreen === 'import');
 
           return (
-            <button
+            <Button
               key={item.id}
               type="button"
+              variant="ghost"
+              size="xs"
               onClick={item.onClick}
               data-testid={item.testId}
               aria-label={item.label}
               title={item.title}
-              className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium transition-colors cursor-pointer ${
+              className={`relative h-auto w-full flex-col gap-0.5 rounded-none px-1 py-2 text-[10px] font-medium ${
                 isSelected
-                  ? 'text-[var(--cv-accent)] bg-[var(--cv-surface)]'
-                  : 'text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)]'
+                  ? 'bg-[var(--cv-surface)] text-[var(--cv-accent)]'
+                  : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -539,7 +565,7 @@ export function SidebarBrowser({
                   className="absolute inset-x-0 bottom-0 h-0.5 bg-[var(--cv-accent)]"
                 />
               )}
-            </button>
+            </Button>
           );
         })}
       </nav>
@@ -569,13 +595,15 @@ export function SidebarBrowser({
                         ? 'archive'
                         : source.vendor ?? '';
                   return (
-                    <button
+                    <Button
                       key={source.id}
                       type="button"
+                      variant="ghost"
+                      size="sm"
                       title={source.path ?? label}
                       disabled={switchingSource || (source.available === false && !active)}
                       onClick={() => onSwitchSource(source.id)}
-                      className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors cursor-pointer disabled:opacity-45 ${
+                      className={`h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs font-normal ${
                         active
                           ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
                           : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
@@ -592,7 +620,7 @@ export function SidebarBrowser({
                       <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-[var(--cv-ink-subtle)]">
                         {source.available === false ? 'offline' : active ? visibleChats.length : kindLabel}
                       </span>
-                    </button>
+                    </Button>
                   );
                 })}
               </div>
@@ -606,10 +634,12 @@ export function SidebarBrowser({
                 return (
                   <div key={prov.source}>
                     <div className="group flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]">
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="xs"
                         onClick={() => toggleCollapse(provKey)}
-                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+                        className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-0 text-left text-xs font-medium hover:bg-transparent"
                       >
                         {provOpen ? (
                           <ChevronDown className="h-3.5 w-3.5 shrink-0" />
@@ -617,7 +647,7 @@ export function SidebarBrowser({
                           <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                         )}
                         <span className="truncate">{prov.label}</span>
-                      </button>
+                      </Button>
                       <div className="flex items-center gap-1">
                         {renderFolderMenu(provKey, {
                           source: prov.source,
@@ -667,7 +697,7 @@ export function SidebarBrowser({
                               }`}
                             >
                               {renamingKey === projKey ? (
-                                <input
+                                <Input
                                   type="text"
                                   autoFocus
                                   value={renameValue}
@@ -680,19 +710,21 @@ export function SidebarBrowser({
                                     if (e.key === 'Escape') setRenamingKey(null);
                                   }}
                                   aria-label="Rename workspace folder"
-                                  className="my-0.5 w-full rounded border border-[var(--cv-accent)] bg-[var(--cv-surface)] px-2 py-1 text-xs text-[var(--cv-ink)] focus:outline-none"
+                                  className="my-0.5 h-auto w-full rounded border border-[var(--cv-accent)] bg-[var(--cv-surface)] px-2 py-1 text-xs text-[var(--cv-ink)] focus:outline-none"
                                 />
                               ) : (
                                 <div className="group flex items-center justify-between gap-1 rounded-md px-1.5 py-1 text-xs text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]">
-                                  <button
+                                  <Button
                                     type="button"
+                                    variant="ghost"
+                                    size="xs"
                                     onClick={() => toggleCollapse(projKey)}
                                     title={
                                       proj.path
                                         ? `Original path: ${proj.path}`
                                         : proj.name
                                     }
-                                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+                                    className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-0 text-left text-xs font-medium hover:bg-transparent"
                                   >
                                     {projOpen ? (
                                       <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
@@ -702,7 +734,7 @@ export function SidebarBrowser({
                                     <span className="truncate font-medium">
                                       {proj.name}
                                     </span>
-                                  </button>
+                                  </Button>
                                   {renderFolderMenu(
                                     projKey,
                                     {
@@ -743,26 +775,30 @@ export function SidebarBrowser({
                                             : 'text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)]'
                                         }`}
                                       >
-                                        <button
+                                        <Button
                                           type="button"
+                                          variant="ghost"
+                                          size="xs"
                                           onClick={() => onOpenChat(chat.chat_id)}
-                                          className="min-w-0 flex-1 px-2 py-1.5 text-left text-[13px] cursor-pointer"
+                                          className="h-auto min-w-0 flex-1 justify-start px-2 py-1.5 text-left text-[13px] font-normal hover:bg-transparent"
                                         >
                                           <span className="truncate">{chat.title}</span>
-                                        </button>
+                                        </Button>
                                         {onDeleteChat && (
-                                          <button
+                                          <Button
                                             type="button"
+                                            variant="ghost"
+                                            size="icon-xs"
                                             onClick={(e) => {
                                               e.stopPropagation();
                                               onDeleteChat(chat.chat_id);
                                             }}
                                             aria-label={`Delete ${chat.title}`}
                                             title="Delete chat permanently"
-                                            className="rounded p-1 text-[var(--cv-ink-subtle)] opacity-0 hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)] group-hover/chat:opacity-100 cursor-pointer"
+                                            className="rounded p-1 text-[var(--cv-ink-subtle)] opacity-0 hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)] group-hover/chat:opacity-100"
                                           >
                                             <Trash2 className="h-3 w-3" />
-                                          </button>
+                                          </Button>
                                         )}
                                       </div>
                                     );
@@ -824,10 +860,12 @@ export function SidebarBrowser({
                     }`}
                   >
                     <div className="group flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]">
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="xs"
                         onClick={() => toggleCollapse(tagKey)}
-                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+                        className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-0 text-left text-xs font-medium hover:bg-transparent"
                       >
                         {tagOpen ? (
                           <ChevronDown className="h-3.5 w-3.5 shrink-0" />
@@ -836,16 +874,18 @@ export function SidebarBrowser({
                         )}
                         <Hash className="h-3 w-3 shrink-0 text-[var(--cv-accent)]" />
                         <span className="truncate font-mono">{group.tag}</span>
-                      </button>
+                      </Button>
                       <div className="flex items-center gap-1">
-                        <button
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="xs"
                           onClick={() => onFilterByTag(group.tag)}
                           title={`Filter chats by #${group.tag}`}
-                          className="opacity-0 group-hover:opacity-100 rounded px-1 text-[10px] text-[var(--cv-accent)] hover:underline cursor-pointer"
+                          className="h-auto rounded px-1 py-0 text-[10px] font-normal text-[var(--cv-accent)] opacity-0 hover:bg-transparent hover:underline group-hover:opacity-100"
                         >
                           Filter
-                        </button>
+                        </Button>
                         {renderFolderMenu(tagKey, {
                           tag: group.tag,
                           label: group.tag,
@@ -881,26 +921,30 @@ export function SidebarBrowser({
                                   : 'text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)]'
                               }`}
                             >
-                              <button
+                              <Button
                                 type="button"
+                                variant="ghost"
+                                size="xs"
                                 onClick={() => onOpenChat(chat.chat_id)}
-                                className="min-w-0 flex-1 px-2 py-1.5 text-left text-[13px] cursor-pointer"
+                                className="h-auto min-w-0 flex-1 justify-start px-2 py-1.5 text-left text-[13px] font-normal hover:bg-transparent"
                               >
                                 <span className="truncate">{chat.title}</span>
-                              </button>
+                              </Button>
                               {onDeleteChat && (
-                                <button
+                                <Button
                                   type="button"
+                                  variant="ghost"
+                                  size="icon-xs"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     onDeleteChat(chat.chat_id);
                                   }}
                                   aria-label={`Delete ${chat.title}`}
                                   title="Delete chat permanently"
-                                  className="rounded p-1 text-[var(--cv-ink-subtle)] opacity-0 hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)] group-hover/chat:opacity-100 cursor-pointer"
+                                  className="rounded p-1 text-[var(--cv-ink-subtle)] opacity-0 hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)] group-hover/chat:opacity-100"
                                 >
                                   <Trash2 className="h-3 w-3" />
-                                </button>
+                                </Button>
                               )}
                             </div>
                           );
@@ -924,12 +968,14 @@ export function SidebarBrowser({
               </div>
               <div className="space-y-0.5">
                 {smartWithCounts.map(({ list, count }) => (
-                  <button
+                  <Button
                     key={list.smart_id}
                     type="button"
+                    variant="ghost"
+                    size="xs"
                     onClick={() => onApplySmartList(list)}
                     data-testid={`pinned-smart-${list.smart_id}`}
-                    className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+                    className="h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)]"
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <Filter className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
@@ -938,7 +984,7 @@ export function SidebarBrowser({
                     <span className="font-mono text-[10px] tabular-nums text-[var(--cv-ink-subtle)]">
                       {count}
                     </span>
-                  </button>
+                  </Button>
                 ))}
               </div>
             </section>
@@ -955,10 +1001,12 @@ export function SidebarBrowser({
                   const listOpen = !collapsedKeys[listKey];
                   return (
                     <div key={list.list_id}>
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="xs"
                         onClick={() => toggleCollapse(listKey)}
-                        className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer"
+                        className="h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]"
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
                           {listOpen ? (
@@ -976,7 +1024,7 @@ export function SidebarBrowser({
                         <span className="font-mono text-[10px] tabular-nums text-[var(--cv-ink-subtle)]">
                           {list.items.length}
                         </span>
-                      </button>
+                      </Button>
 
                       {listOpen && (
                         <div className="ml-4 space-y-0.5 border-l border-[var(--cv-border)] pl-2">
@@ -986,13 +1034,15 @@ export function SidebarBrowser({
                             </div>
                           ) : (
                             list.items.map((item) => (
-                              <button
+                              <Button
                                 key={item.id}
                                 type="button"
+                                variant="ghost"
+                                size="xs"
                                 onClick={() =>
                                   onOpenChat(item.chat_id, item.message_id)
                                 }
-                                className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+                                className="h-auto w-full justify-start gap-2 rounded-md px-2 py-1 text-left text-xs font-normal text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)]"
                               >
                                 {item.kind === 'message' ? (
                                   <MessageSquare className="h-3 w-3 shrink-0 text-[var(--cv-accent)]" />
@@ -1000,7 +1050,7 @@ export function SidebarBrowser({
                                   <Circle className="h-2 w-2 shrink-0 text-[var(--cv-ink-subtle)]" />
                                 )}
                                 <span className="truncate">{item.label}</span>
-                              </button>
+                              </Button>
                             ))
                           )}
                         </div>
@@ -1016,11 +1066,13 @@ export function SidebarBrowser({
 
       {/* Bottom Docked Area: Settings + Command Palette trigger (⌘K) */}
       <div className="flex shrink-0 items-center gap-1 border-t border-[var(--cv-border)] p-2">
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
           onClick={() => onSelectScreen('settings')}
           data-testid="nav-settings"
-          className={`flex flex-1 items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+          className={`h-auto flex-1 justify-start gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium ${
             activeScreen === 'settings'
               ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
               : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
@@ -1028,18 +1080,20 @@ export function SidebarBrowser({
         >
           <Settings className="h-4 w-4" />
           <span>Settings</span>
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
+          variant="outline"
+          size="sm"
           onClick={onOpenCommandPalette}
           data-testid="nav-command-palette"
           title="Command palette (⌘K)"
           aria-label="Open command palette"
-          className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--cv-border)] px-2 font-mono text-[10px] text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer"
+          className="h-8 gap-1 px-2 font-mono text-[10px] text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]"
         >
           <Command className="h-3 w-3" />
           <span>K</span>
-        </button>
+        </Button>
       </div>
     </aside>
   );

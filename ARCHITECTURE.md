@@ -10,11 +10,11 @@ Measured from the working tree, excluding `node_modules/` and `public/`:
 
 | Area | Files | LOC |
 | --- | ---: | ---: |
-| Total TypeScript/TSX (including tests) | 136 | 47,144 |
-| Non-test TypeScript/TSX | 115 | 40,665 |
+| Total TypeScript/TSX (including tests) | 139 | 47,646 |
+| Non-test TypeScript/TSX | 118 | 41,167 |
 | `server/` | 44 | 22,309 |
-| `src/` (frontend and standalone) | 66 | 18,120 |
-| `src/` excluding `src/standalone/` | 63 | 17,772 |
+| `src/` (frontend and standalone) | 69 | 18,622 |
+| `src/` excluding `src/standalone/` | 66 | 18,274 |
 | `tests/` | 21 | 6,479 |
 | `shared/` | 1 | 59 |
 | `bin/` | 1 | 114 |
@@ -31,10 +31,10 @@ Largest maintained files:
 - `server/core/types.ts` 993 lines
 - `src/state/vault.ts` 1,288 lines
 - `src/state/app-controller.tsx` 1,090 lines
-- `src/components/layout/SidebarBrowser.tsx` 1,046 lines
-- `src/components/ui/FilterToolbar.tsx` 921 lines
+- `src/components/layout/SidebarBrowser.tsx` 1,100 lines
+- `src/components/ui/FilterToolbar.tsx` 929 lines
 
-Baseline verification before starting a migration: `bun test` passes 104 tests across 19 files, and `bun run typecheck` is the expected type gate (`bun check` plus `tsc -p tsconfig.frontend.json --noEmit`). `bun run build` succeeds. `bun run lint` reports 47 errors (all `max-lines-per-function` over 150 lines) and 194 warnings; the only remaining suppressions are `@ts-nocheck` in `src/transcript/renderer.ts` and one `react-hooks/exhaustive-deps` disable in `src/components/library/ArchiveImportPanel.tsx`.
+Baseline verification before starting a migration: `bun test` passes 104 tests across 19 files, and `bun run typecheck` is the expected type gate (`bun check` plus `tsc -p tsconfig.frontend.json --noEmit`). `bun run build` succeeds. `bun run lint` still reports the 47 `max-lines-per-function` errors over 150 lines plus warnings; the only remaining suppressions are `@ts-nocheck` in `src/transcript/renderer.ts` and one `react-hooks/exhaustive-deps` disable in `src/components/library/ArchiveImportPanel.tsx`.
 
 ## 2. Layer Map and Dependency Rules
 
@@ -243,11 +243,20 @@ Feature boundaries:
 shadcn and Radix:
 
 - Components live in `src/components/ui/` and import `cn` from the `cn` package. `components.json` points `aliases.utils` at `cn`, matching `tsconfig.json` path alias `@/*`.
+- All application controls use shadcn primitives: `Button`, `Input`, `Textarea`, `Select` (Radix), `Checkbox`, `Label`, `Switch`, `ToggleGroup`, `Dialog`, and `AlertDialog`. Do not add bespoke button/input/select class strings in feature files.
+- Intentional raw-element exceptions: hidden react-dropzone file inputs in `ArchiveImportPanel.tsx` and `VendorImportPanel.tsx`, the string-based `src/transcript/renderer.ts`, the standalone viewer (separate non-Tailwind build), and shadcn's own internals.
+- `src/components/library/shared.tsx` no longer exports `btnPrimary`, `btnSecondary`, `btnDanger`, `inputClass`, or `selectClass`.
 - Keep the existing `--cv-*` semantic tokens in `src/index.css` mapped to shadcn variables. Do not introduce a second theme token system.
-- Adopt components only when they replace duplicated bespoke implementations. `ListsScreen.tsx` and `SettingsScreen.tsx` already use `Button`, `Input`, `Field`, and `Label`.
+- Button density: `size="sm"` maps to the app's compact `h-8 text-xs rounded-lg` control; use `icon-sm`, `icon-xs`, `xs`, and `default` deliberately.
 - Use TanStack Form consistently for new forms, with shared TypeBox validators at submit and field boundaries.
 - Use Sonner via `src/components/ui/sonner.tsx` and `src/components/ui/Primitives.tsx` instead of adding another toast system.
 - `src/components/ui/FilterSearchInput.tsx` owns the Downshift combobox used by `FilterToolbar.tsx` for live filter suggestions derived from chats. Keep combobox behavior and `data-testid="github-filter-input"` stable, covered by `tests/ui/filter-search-input.test.tsx`.
+
+Design-system lint:
+
+- `.oxlintrc.json` registers `@shadcn/lint` through Oxlint `jsPlugins`. `bun run lint:shadcn` runs `oxlint src`.
+- No `@shadcn/lint` rules are enabled yet. Choose and configure rules in `.oxlintrc.json`; see the plugin rules documentation. Keep `bun run lint` for the existing Bun linter.
+- `components.json` provides the component directory and theme discovery used by the plugin. Resolve any future design-system findings in component variants or feature code instead of adding lint suppressions.
 
 Streamdown and KaTeX:
 
@@ -339,7 +348,7 @@ Phase 5: extension hardening
 
 The UI kit is intentionally small. Active shadcn-generated components are:
 
-- `alert-dialog.tsx`, `button.tsx`, `command.tsx`, `dialog.tsx`, `field.tsx`, `input.tsx`, `label.tsx`, `popover.tsx`, `separator.tsx`, `sonner.tsx`, `switch.tsx`, `toggle.tsx`, `toggle-group.tsx`.
+- `alert-dialog.tsx`, `button.tsx`, `checkbox.tsx`, `command.tsx`, `dialog.tsx`, `field.tsx`, `input.tsx`, `label.tsx`, `popover.tsx`, `select.tsx`, `separator.tsx`, `sonner.tsx`, `switch.tsx`, `textarea.tsx`, `toggle.tsx`, `toggle-group.tsx`.
 - `table.tsx` is kept as the approved shadcn table primitive for upcoming table views.
 
 App-level components live beside them:
@@ -348,7 +357,7 @@ App-level components live beside them:
 - `CommandPalette.tsx` uses shadcn `command.tsx` (cmdk) inside `dialog.tsx`.
 - `FilterToolbar.tsx` uses shadcn `popover.tsx` and Downshift for live filter suggestions.
 
-Unused generated components already removed: badge, card, dropdown-menu, scroll-area, select, skeleton, spinner, tabs, textarea, tooltip. The old `GitHubFilterBar.tsx` was removed after Downshift moved into the live filter search. `components.json` now points `aliases.utils` at the installed `cn` package.
+Unused generated components already removed: badge, card, dropdown-menu, scroll-area, skeleton, spinner, tabs, tooltip. The old `GitHubFilterBar.tsx` was removed after Downshift moved into the live filter search. `components.json` now points `aliases.utils` at the installed `cn` package.
 
 Rule going forward: add a shadcn component only in the same change that consumes it, or explicitly mark it as approved for an upcoming screen (`table.tsx` is the only current exception).
 

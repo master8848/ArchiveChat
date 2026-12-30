@@ -5,12 +5,8 @@ import { deleteArchive, getArchives } from '../../api/client';
 import type { ArchivePack } from '../../types';
 import { formatBytes, formatShortDate } from '../../utils/format';
 import { ArchiveImportPanel } from './ArchiveImportPanel';
-import {
-  btnSecondary,
-  errorMessage,
-  Notice,
-  SectionCard,
-} from './shared';
+import { Button } from '@/components/ui/button';
+import { errorMessage, Notice, SectionCard } from './shared';
 
 export function PacksTab() {
   const queryClient = useQueryClient();
@@ -51,13 +47,9 @@ export function PacksTab() {
         title="Library packs"
         description="Archived .mbsksacc packs stored in the app-owned SQLite library."
         actions={
-          <button
-            type="button"
-            onClick={() => archivesQuery.refetch()}
-            className={btnSecondary}
-          >
+          <Button variant="outline" size="sm" onClick={() => archivesQuery.refetch()}>
             Refresh
-          </button>
+          </Button>
         }
       >
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -139,16 +131,17 @@ export function PacksTab() {
                       {pack.importedAt ? formatShortDate(pack.importedAt) : '—'}
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
                         disabled={deleteMutation.isPending}
                         onClick={() => removePack(pack)}
                         title="Delete pack"
                         aria-label={`Delete pack ${pack.filename || pack.id}`}
-                        className="inline-flex items-center justify-center rounded-md p-1.5 text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)] disabled:opacity-40 cursor-pointer"
+                        className="text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      </Button>
                     </td>
                   </tr>
                 ))}

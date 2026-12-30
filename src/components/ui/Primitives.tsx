@@ -161,13 +161,9 @@ export function EmptyState({
         {description}
       </p>
       {actionLabel && onAction && (
-        <button
-          type="button"
-          onClick={onAction}
-          className="mt-5 rounded-lg bg-[var(--cv-accent)] px-4 py-2 text-xs font-medium text-white hover:bg-[var(--cv-accent-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
+        <Button size="sm" onClick={onAction} className="mt-5">
           {actionLabel}
-        </button>
+        </Button>
       )}
     </div>
   );

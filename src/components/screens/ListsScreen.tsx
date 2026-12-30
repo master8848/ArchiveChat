@@ -282,28 +282,32 @@ export function ListsScreen({
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="icon-xs"
                       onClick={() => onTogglePinList(list.list_id)}
                       title={list.pinned ? 'Unpin list' : 'Pin list to sidebar'}
                       aria-label={list.pinned ? `Unpin ${list.name}` : `Pin ${list.name}`}
-                      className={`rounded-md p-1.5 transition-colors cursor-pointer ${
+                      className={`p-1.5 ${
                         list.pinned
                           ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
                           : 'text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
                       }`}
                     >
                       <Pin className="h-3.5 w-3.5" />
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="icon-xs"
                       onClick={() => onDeleteList(list.list_id)}
                       title="Delete list"
                       aria-label={`Delete ${list.name}`}
-                      className="rounded-md p-1.5 text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)] cursor-pointer"
+                      className="p-1.5 text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    </Button>
                   </div>
                 </div>
 
@@ -318,10 +322,12 @@ export function ListsScreen({
                         key={item.id}
                         className="group flex items-center justify-between gap-2 py-2"
                       >
-                        <button
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="xs"
                           onClick={() => onOpenItem(item.chat_id, item.message_id)}
-                          className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs text-[var(--cv-ink)] hover:text-[var(--cv-accent)] cursor-pointer"
+                          className="h-auto min-w-0 flex-1 justify-start gap-2 px-0 text-left text-xs font-normal text-[var(--cv-ink)] hover:bg-transparent hover:text-[var(--cv-accent)]"
                         >
                           {item.kind === 'message' ? (
                             <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
@@ -329,50 +335,58 @@ export function ListsScreen({
                             <Circle className="h-2.5 w-2.5 shrink-0 text-[var(--cv-ink-subtle)]" />
                           )}
                           <span className="truncate">{item.label}</span>
-                        </button>
-                        <button
+                        </Button>
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="icon-xs"
                           onClick={() => onRemoveItem(list.list_id, item.id)}
                           aria-label={`Remove ${item.label}`}
-                          className="opacity-0 group-hover:opacity-100 rounded p-0.5 text-[var(--cv-ink-subtle)] hover:text-[var(--cv-danger)] cursor-pointer"
+                          className="rounded p-0.5 opacity-0 group-hover:opacity-100 text-[var(--cv-ink-subtle)] hover:bg-transparent hover:text-[var(--cv-danger)]"
                         >
                           <Trash2 className="h-3 w-3" />
-                        </button>
+                        </Button>
                       </div>
                     ))}
                   </div>
                 )}
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <button
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="xs"
                     disabled={list.items.length === 0}
                     onClick={() => onDeleteThinkingInList(list)}
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] disabled:opacity-40 cursor-pointer"
+                    className="gap-1 px-2.5 py-1 text-[11px] text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]"
                   >
                     <Scissors className="h-3 w-3" />
                     <span>Delete thinking</span>
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="xs"
                     disabled={list.items.length === 0}
                     onClick={() => onDeleteToolsInList(list)}
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] disabled:opacity-40 cursor-pointer"
+                    className="gap-1 px-2.5 py-1 text-[11px] text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]"
                   >
                     <Scissors className="h-3 w-3" />
                     <span>Delete tools</span>
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="xs"
                     disabled={list.items.length === 0 || exportMutation.isPending}
                     onClick={() => exportListMarkdown(list)}
                     title="Export list as Markdown"
                     data-testid={`list-export-${list.list_id}`}
-                    className="ml-auto inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] disabled:opacity-40 cursor-pointer"
+                    className="ml-auto gap-1 px-2.5 py-1 text-[11px] text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)]"
                   >
                     <Download className="h-3 w-3" />
                     <span>{exportMutation.isPending ? 'Exporting…' : 'Markdown (.md)'}</span>
-                  </button>
+                  </Button>
                 </div>
               </div>
             ))}
@@ -408,26 +422,30 @@ export function ListsScreen({
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="icon-xs"
                       onClick={() => onTogglePinSmartList(list.smart_id)}
                       title={list.pinned ? 'Unpin smart list' : 'Pin smart list to sidebar'}
-                      className={`rounded-md p-1.5 transition-colors cursor-pointer ${
+                      className={`p-1.5 ${
                         list.pinned
                           ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
                           : 'text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
                       }`}
                     >
                       <Pin className="h-3.5 w-3.5" />
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="icon-xs"
                       onClick={() => onDeleteSmartList(list.smart_id)}
                       title="Delete smart list"
-                      className="rounded-md p-1.5 text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)] cursor-pointer"
+                      className="p-1.5 text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    </Button>
                   </div>
                 </div>
 
@@ -436,32 +454,37 @@ export function ListsScreen({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 pt-1 mt-auto">
-                  <button
+                  <Button
                     type="button"
+                    size="xs"
                     onClick={() => onApplySmartList(list)}
-                    className="inline-flex items-center gap-1 rounded-md bg-[var(--cv-accent)] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[var(--cv-accent-hover)] cursor-pointer"
+                    className="gap-1 px-2.5 py-1 text-[11px] hover:bg-[var(--cv-accent-hover)]"
                   >
                     <Search className="h-3 w-3" />
                     <span>Open in search</span>
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="xs"
                     disabled={matchingIds.length === 0}
                     onClick={() => onDeleteThinkingInSmartList(list, matchingIds)}
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] disabled:opacity-40 cursor-pointer"
+                    className="gap-1 px-2.5 py-1 text-[11px] text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]"
                   >
                     <Scissors className="h-3 w-3" />
                     <span>Delete thinking</span>
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="xs"
                     disabled={matchingIds.length === 0 || exportMutation.isPending}
                     onClick={() => exportSmartListMarkdown(list, matchingIds)}
-                    className="ml-auto inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] disabled:opacity-40 cursor-pointer"
+                    className="ml-auto gap-1 px-2.5 py-1 text-[11px] text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)]"
                   >
                     <Download className="h-3 w-3" />
                     <span>{exportMutation.isPending ? '…' : '.md'}</span>
-                  </button>
+                  </Button>
                 </div>
               </div>
             );

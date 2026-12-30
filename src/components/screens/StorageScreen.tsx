@@ -5,6 +5,7 @@ import { getLibraryStats, pruneLibraryParts } from '../../api/library';
 import type { LibraryPruneClass, LibraryPruneResult } from '../../types/library';
 import { formatBytes } from '../../utils/format';
 import { errorMessage, Notice } from '../library/shared';
+import { Button } from '../ui/button';
 
 export interface StorageScreenProps {
   stats?: unknown;
@@ -154,15 +155,17 @@ export function StorageScreen(_props: StorageScreenProps = {}) {
                 </div>
               </div>
             </div>
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               disabled={pruneMutation.isPending}
               onClick={() => prune(['thinking'], 'thinking blocks')}
               data-testid="cleanup-thinking-btn"
-              className="rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface)] px-3 py-1.5 text-xs font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+              className="px-3 py-1.5"
             >
               {isPruningThinking ? 'Pruning…' : 'Prune thinking blocks'}
-            </button>
+            </Button>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5">
@@ -177,15 +180,17 @@ export function StorageScreen(_props: StorageScreenProps = {}) {
                 </div>
               </div>
             </div>
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               disabled={pruneMutation.isPending}
               onClick={() => prune(['tool_call', 'tool_output'], 'tool output')}
               data-testid="cleanup-tools-btn"
-              className="rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface)] px-3 py-1.5 text-xs font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+              className="px-3 py-1.5"
             >
               {isPruningToolOutput ? 'Pruning…' : 'Prune tool output'}
-            </button>
+            </Button>
           </div>
         </div>
       </section>

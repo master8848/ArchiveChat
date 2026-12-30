@@ -1,4 +1,12 @@
 import type { ReactNode } from 'react';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import type { CleanupRules } from '../../types';
 
 export function errorMessage(error: unknown): string {
@@ -46,20 +54,7 @@ export function toCleanupRules(state: RuleState): CleanupRules {
   };
 }
 
-export const inputClass =
-  'h-8 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] px-2.5 text-xs text-[var(--cv-ink)] focus:border-[var(--cv-accent)] focus:outline-none';
-
-export const selectClass =
-  'h-8 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] px-2.5 text-xs text-[var(--cv-ink)] focus:border-[var(--cv-accent)] focus:outline-none';
-
-export const btnPrimary =
-  'inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--cv-accent)] px-3.5 py-2 text-xs font-medium text-white hover:bg-[var(--cv-accent-hover)] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer';
-
-export const btnSecondary =
-  'inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface)] px-3 py-2 text-xs font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer';
-
-export const btnDanger =
-  'inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--cv-danger)] px-3.5 py-2 text-xs font-medium text-white hover:opacity-90 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer';
+export const NONE_VALUE = '__none__';
 
 export function SectionCard({
   title,
@@ -143,54 +138,59 @@ export function RuleFields({
 }) {
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      <label className="space-y-1 text-xs">
+      <div className="space-y-1 text-xs">
         <span className="block font-medium text-[var(--cv-ink-muted)]">Tool calls</span>
-        <select
+        <Select
           value={state.toolCalls}
-          onChange={(e) => patch({ toolCalls: e.target.value })}
-          className={`${selectClass} w-full`}
+          onValueChange={(value) => patch({ toolCalls: value })}
         >
-          <option value="keep_full">Keep full</option>
-          <option value="drop_output">Drop output</option>
-          <option value="summary_only">Summary only</option>
-          <option value="drop">Drop with placeholder</option>
-        </select>
-      </label>
-      <label className="space-y-1 text-xs">
+          <SelectTrigger aria-label="Tool calls" className="h-8 w-full text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="keep_full">Keep full</SelectItem>
+            <SelectItem value="drop_output">Drop output</SelectItem>
+            <SelectItem value="summary_only">Summary only</SelectItem>
+            <SelectItem value="drop">Drop with placeholder</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1 text-xs">
         <span className="block font-medium text-[var(--cv-ink-muted)]">Reasoning</span>
-        <select
+        <Select
           value={state.reasoning}
-          onChange={(e) => patch({ reasoning: e.target.value })}
-          className={`${selectClass} w-full`}
+          onValueChange={(value) => patch({ reasoning: value })}
         >
-          <option value="keep">Keep</option>
-          <option value="drop">Drop</option>
-        </select>
-      </label>
+          <SelectTrigger aria-label="Reasoning" className="h-8 w-full text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="keep">Keep</SelectItem>
+            <SelectItem value="drop">Drop</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
       <label className="flex items-center gap-2 text-xs text-[var(--cv-ink)]">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={state.collapseTranscript}
-          onChange={(e) => patch({ collapseTranscript: e.target.checked })}
-          className="h-3.5 w-3.5 rounded accent-[var(--cv-accent)]"
+          onCheckedChange={(checked) => patch({ collapseTranscript: checked === true })}
+          className="h-3.5 w-3.5"
         />
         <span>Collapse subagent transcript</span>
       </label>
       <label className="flex items-center gap-2 text-xs text-[var(--cv-ink)]">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={state.dropEvents}
-          onChange={(e) => patch({ dropEvents: e.target.checked })}
-          className="h-3.5 w-3.5 rounded accent-[var(--cv-accent)]"
+          onCheckedChange={(checked) => patch({ dropEvents: checked === true })}
+          className="h-3.5 w-3.5"
         />
         <span>Drop subagent events</span>
       </label>
       <label className="flex items-center gap-2 text-xs text-[var(--cv-ink)]">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={state.gcUnreferenced}
-          onChange={(e) => patch({ gcUnreferenced: e.target.checked })}
-          className="h-3.5 w-3.5 rounded accent-[var(--cv-accent)]"
+          onCheckedChange={(checked) => patch({ gcUnreferenced: checked === true })}
+          className="h-3.5 w-3.5"
         />
         <span>GC unreferenced assets</span>
       </label>

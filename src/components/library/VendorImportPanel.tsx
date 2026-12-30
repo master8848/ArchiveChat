@@ -6,15 +6,22 @@ import { getCleanupPresets, getConfig } from '../../api/client';
 import { previewVendorImport, startVendorImport } from '../../api/library';
 import type { ImportMode, ImportSelectionBody, ImportSelectionMode, ImportUnit } from '../../types/library';
 import type { MovePreflight, SourceRegistration } from '../../types';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import {
-  btnPrimary,
-  btnSecondary,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
   errorMessage,
-  inputClass,
   JsonBlock,
+  NONE_VALUE,
   Notice,
   SectionCard,
-  selectClass,
 } from './shared';
 import { ArchiveImportPanel } from './ArchiveImportPanel';
 
@@ -188,14 +195,15 @@ export function VendorImportPanel({
   if (pendingFile) {
     return (
       <div className="space-y-3">
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="xs"
           onClick={() => setPendingFile(null)}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)] cursor-pointer"
+          className="px-0 text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)]"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           <span>Back to sources</span>
-        </button>
+        </Button>
         <ArchiveImportPanel
           initialFile={pendingFile}
           onClearInitial={() => setPendingFile(null)}
@@ -230,12 +238,13 @@ export function VendorImportPanel({
             {vendorSources.map((source) => {
               const vendor = sourceVendor(source);
               return (
-                <button
+                <Button
                   key={source.id}
-                  type="button"
+                  variant="outline"
+                  size="sm"
                   data-testid={`import-desktop-${vendor || source.id}`}
                   onClick={() => pickSource(source)}
-                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] px-4 py-3 text-sm font-medium text-[var(--cv-ink)] transition-colors hover:border-[var(--cv-border-strong)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+                  className="h-auto w-full justify-between gap-3 rounded-xl bg-[var(--cv-surface)] px-4 py-3 text-sm font-medium text-[var(--cv-ink)] hover:border-[var(--cv-border-strong)] hover:bg-[var(--cv-surface-tonal)]"
                 >
                   <span className="flex items-center gap-2.5">
                     <SourceIcon vendor={vendor} />
@@ -249,7 +258,7 @@ export function VendorImportPanel({
                     )}
                     <span className="font-mono">manual</span>
                   </span>
-                </button>
+                </Button>
               );
             })}
           </div>
@@ -285,14 +294,15 @@ export function VendorImportPanel({
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-4">
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="xs"
           onClick={resetSelection}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)] cursor-pointer"
+          className="px-0 text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)]"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           <span>Back</span>
-        </button>
+        </Button>
         <span className="truncate text-xs font-medium text-[var(--cv-ink-subtle)]">
           {sourceLabel(selectedSource)}
           {selectedSource.path ? ` · ${selectedSource.path}` : ''}
@@ -307,9 +317,10 @@ export function VendorImportPanel({
           <span className="text-xs font-medium text-[var(--cv-ink-muted)]">Which chats</span>
           <div className="flex flex-wrap gap-1.5 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/40 p-1">
             {SELECTION_MODES.map((item) => (
-              <button
+              <Button
                 key={item.id}
-                type="button"
+                variant={selectionMode === item.id ? 'default' : 'ghost'}
+                size="xs"
                 title={item.hint}
                 onClick={() => {
                   setSelectionMode(item.id);
@@ -317,14 +328,9 @@ export function VendorImportPanel({
                   setResult(null);
                   setCheckedIds([]);
                 }}
-                className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                  selectionMode === item.id
-                    ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
-                    : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
-                }`}
               >
                 {item.label}
-              </button>
+              </Button>
             ))}
           </div>
         </div>
@@ -354,37 +360,39 @@ export function VendorImportPanel({
         )}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label className="space-y-1 text-xs">
+          <div className="space-y-1 text-xs">
             <span className="block font-medium text-[var(--cv-ink-muted)]">Cleanup preset</span>
-            <select
-              value={presetId}
-              onChange={(e) => setPresetId(e.target.value)}
-              className={`${selectClass} w-full`}
+            <Select
+              value={presetId || NONE_VALUE}
+              onValueChange={(value) => setPresetId(value === NONE_VALUE ? '' : value)}
             >
-              <option value="">No preset (keep everything)</option>
-              {presets.map((preset) => (
-                <option key={preset.id} value={preset.id}>
-                  {preset.name}
-                </option>
-              ))}
-            </select>
-          </label>
+              <SelectTrigger aria-label="Cleanup preset" className="h-8 w-full text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NONE_VALUE}>No preset (keep everything)</SelectItem>
+                {presets.map((preset) => (
+                  <SelectItem key={preset.id} value={preset.id}>
+                    {preset.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
           <div className="flex flex-col justify-end gap-1.5 text-xs">
             <label className="flex items-center gap-2 text-[var(--cv-ink)]">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={includeSubagents}
-                onChange={(e) => setIncludeSubagents(e.target.checked)}
-                className="h-3.5 w-3.5 rounded accent-[var(--cv-accent)]"
+                onCheckedChange={(checked) => setIncludeSubagents(checked === true)}
+                className="h-3.5 w-3.5"
               />
               <span>Include subagent transcripts</span>
             </label>
             <label className="flex items-center gap-2 text-[var(--cv-ink)]">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={asyncMode}
-                onChange={(e) => setAsyncMode(e.target.checked)}
-                className="h-3.5 w-3.5 rounded accent-[var(--cv-accent)]"
+                onCheckedChange={(checked) => setAsyncMode(checked === true)}
+                className="h-3.5 w-3.5"
               />
               <span>Run as a background job</span>
             </label>
@@ -397,12 +405,11 @@ export function VendorImportPanel({
               evictCapable ? 'cursor-pointer' : 'opacity-60'
             }`}
           >
-            <input
-              type="checkbox"
+            <Checkbox
               checked={clearSource && evictCapable}
               disabled={!evictCapable}
-              onChange={(e) => setClearSource(e.target.checked)}
-              className="mt-0.5 h-3.5 w-3.5 rounded accent-[var(--cv-danger)]"
+              onCheckedChange={(checked) => setClearSource(checked === true)}
+              className="mt-0.5 h-3.5 w-3.5"
             />
             <span className="space-y-0.5">
               <span className="block font-medium text-[var(--cv-ink)]">
@@ -418,17 +425,18 @@ export function VendorImportPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
+          <Button
+            variant="outline"
+            size="sm"
             disabled={previewMutation.isPending}
             onClick={() => previewMutation.mutate()}
-            className={btnSecondary}
             data-testid="vendor-preview-btn"
           >
             {previewMutation.isPending ? 'Preparing preview…' : 'Preview'}
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="default"
+            size="sm"
             disabled={
               runMutation.isPending ||
               (selectionMode === 'chats' && checkedIds.length === 0)
@@ -451,7 +459,6 @@ export function VendorImportPanel({
               body.async = asyncMode;
               runMutation.mutate(body);
             }}
-            className={btnPrimary}
             data-testid="vendor-import-btn"
           >
             {runMutation.isPending
@@ -459,7 +466,7 @@ export function VendorImportPanel({
               : mode === 'clear'
                 ? 'Import + remove from source'
                 : 'Import into library'}
-          </button>
+          </Button>
         </div>
 
         {error && <Notice>{error}</Notice>}
@@ -498,8 +505,9 @@ export function VendorImportPanel({
                     Chats ({checkedIds.length} selected)
                   </span>
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
+                    <Button
+                      variant="outline"
+                      size="xs"
                       onClick={() =>
                         setCheckedIds(
                           (preflight.entries ?? [])
@@ -507,17 +515,16 @@ export function VendorImportPanel({
                             .map((entry) => entry.rootId),
                         )
                       }
-                      className="rounded-md border border-[var(--cv-border)] px-2 py-1 text-[11px] text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
                     >
                       Select all
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="xs"
                       onClick={() => setCheckedIds([])}
-                      className="rounded-md border border-[var(--cv-border)] px-2 py-1 text-[11px] text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
                     >
                       Clear
-                    </button>
+                    </Button>
                   </div>
                 </div>
                 <div className="max-h-64 divide-y divide-[var(--cv-border)] overflow-auto rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/30">
@@ -532,18 +539,17 @@ export function VendorImportPanel({
                         }`}
                       >
                         <span className="flex min-w-0 items-center gap-2">
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             disabled={!entry.eligible}
                             checked={entry.eligible && checked}
-                            onChange={(e) =>
+                            onCheckedChange={(value) =>
                               setCheckedIds((prev) =>
-                                e.target.checked
+                                value === true
                                   ? Array.from(new Set([...prev, entry.rootId]))
                                   : prev.filter((id) => id !== entry.rootId),
                               )
                             }
-                            className="h-3.5 w-3.5 rounded accent-[var(--cv-accent)]"
+                            className="h-3.5 w-3.5"
                           />
                           <span className="min-w-0 truncate font-medium text-[var(--cv-ink)]">
                             {title}
@@ -613,21 +619,25 @@ function WindowInputs({
     <div className="space-y-1 text-xs">
       <span className="block font-medium text-[var(--cv-ink-muted)]">{label}</span>
       <div className="flex items-center gap-2">
-        <input
+        <Input
           type="number"
           min={1}
           value={value}
           onChange={(e) => onValue(e.target.value)}
-          className={`${inputClass} w-24`}
+          className="h-8 w-24 text-xs"
         />
-        <select
+        <Select
           value={unit}
-          onChange={(e) => onUnit(e.target.value === 'days' ? 'days' : 'hours')}
-          className={selectClass}
+          onValueChange={(next) => onUnit(next === 'days' ? 'days' : 'hours')}
         >
-          <option value="hours">hours</option>
-          <option value="days">days</option>
-        </select>
+          <SelectTrigger aria-label={`${label} unit`} className="h-8 text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="hours">hours</SelectItem>
+            <SelectItem value="days">days</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
     </div>
   );

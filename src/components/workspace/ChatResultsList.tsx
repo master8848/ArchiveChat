@@ -11,9 +11,15 @@ import type {
 } from '../../types/vault';
 import { FilterToolbar } from '../ui/FilterToolbar';
 import { EmptyState } from '../ui/Primitives';
+import { Button } from '../ui/button';
+import { Checkbox } from '../ui/checkbox';
+import { Label } from '../ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { ChatResultRow } from './ChatResultRow';
 import { getSearchScopeLabel } from './helpers';
 import type { RemoteSearch, WorkspaceResultRow } from './types';
+
+const MOVE_TARGET_PLACEHOLDER = '__move_target_placeholder__';
 
 export interface ChatResultsListProps {
   chats: Chat[];
@@ -193,52 +199,64 @@ export function ChatResultsList({
             {selectedIds.length} selected
           </span>
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={moveTarget}
-              onChange={(e) => {
-                if (e.target.value) {
-                  onMoveChatsToProject(selectedIds, e.target.value);
+            <Select
+              value={moveTarget || MOVE_TARGET_PLACEHOLDER}
+              onValueChange={(value) => {
+                if (value !== MOVE_TARGET_PLACEHOLDER) {
+                  onMoveChatsToProject(selectedIds, value);
                   onChangeMoveTarget('');
                   onChangeSelectedIds([]);
                 }
               }}
-              aria-label="Move selected chats to project folder"
-              className="h-8 rounded-md border border-[var(--cv-border)] bg-[var(--cv-surface)] px-2.5 text-xs text-[var(--cv-ink)]"
             >
-              <option value="">Move to folder…</option>
-              {availableProjects.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger
+                aria-label="Move selected chats to project folder"
+                className="h-8 w-full text-xs"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={MOVE_TARGET_PLACEHOLDER}>Move to folder…</SelectItem>
+                {availableProjects.map((p) => (
+                  <SelectItem key={p} value={p}>
+                    {p}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             {onPruneChatsByClass && (
               <>
-                <button
+                <Button
                   type="button"
                   onClick={() => onPruneChatsByClass(selectedIds, 'thinking')}
+                  variant="outline"
+                  size="xs"
                   className="inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] bg-[var(--cv-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-danger)] cursor-pointer"
                 >
                   <Scissors className="h-3 w-3" />
                   <span>Delete thinking</span>
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
                   onClick={() => onPruneChatsByClass(selectedIds, 'all_tools')}
+                  variant="outline"
+                  size="xs"
                   className="inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] bg-[var(--cv-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-danger)] cursor-pointer"
                 >
                   <Scissors className="h-3 w-3" />
                   <span>Delete tools</span>
-                </button>
+                </Button>
               </>
             )}
-            <button
+            <Button
               type="button"
               onClick={() => onChangeSelectedIds([])}
+              variant="ghost"
+              size="xs"
               className="px-2 py-1 text-xs text-[var(--cv-accent-ink)] hover:underline cursor-pointer"
             >
               Clear
-            </button>
+            </Button>
           </div>
         </div>
       )}
@@ -274,11 +292,10 @@ export function ChatResultsList({
           data-testid="conversation-list"
         >
           <div className="flex shrink-0 items-center justify-between gap-3 rounded-t-xl border-b border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/50 px-4 py-2 text-xs text-[var(--cv-ink-muted)]">
-            <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
-              <input
-                type="checkbox"
+            <Label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+              <Checkbox
                 checked={allVisibleSelected}
-                onChange={() =>
+                onCheckedChange={() =>
                   onChangeSelectedIds(
                     allVisibleSelected
                       ? []
@@ -292,7 +309,7 @@ export function ChatResultsList({
                 {results.length}{' '}
                 {results.length === 1 ? 'conversation' : 'conversations'}
               </span>
-            </label>
+            </Label>
             <span className="text-[11px] text-[var(--cv-ink-subtle)]">
               {getSearchScopeLabel(searchScope, searchRole)}
             </span>

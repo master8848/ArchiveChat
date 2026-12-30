@@ -10,7 +10,15 @@ import { decodeChatId } from '../../state/vault';
 import type { Chat } from '../../types/vault';
 import { formatBytes } from '../../utils/format';
 import { SegmentedControl } from '../ui/Primitives';
-import { errorMessage, Notice, selectClass } from '../library/shared';
+import { Button } from '../ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../ui/select';
+import { errorMessage, NONE_VALUE, Notice } from '../library/shared';
 
 type ExportScope = 'library' | 'single';
 type SingleFormat = 'html' | 'md';
@@ -117,20 +125,27 @@ export function ExportScreen({
                 >
                   Chat
                 </label>
-                <select
-                  id="export-single-chat"
-                  value={selectedChat?.chat_id ?? ''}
-                  onChange={(event) => setSelectedChatId(event.target.value)}
+                <Select
+                  value={selectedChat?.chat_id ?? NONE_VALUE}
+                  onValueChange={(value) =>
+                    setSelectedChatId(value === NONE_VALUE ? '' : value)
+                  }
                   disabled={activeChats.length === 0}
-                  className={`${selectClass} w-full`}
                 >
-                  {activeChats.length === 0 && <option value="">No chats available</option>}
-                  {activeChats.map((chat) => (
-                    <option key={chat.chat_id} value={chat.chat_id}>
-                      {chat.title}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger id="export-single-chat" className="h-8 w-full text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {activeChats.length === 0 && (
+                      <SelectItem value={NONE_VALUE}>No chats available</SelectItem>
+                    )}
+                    {activeChats.map((chat) => (
+                      <SelectItem key={chat.chat_id} value={chat.chat_id}>
+                        {chat.title}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
 
               <div className="space-y-2">
@@ -161,12 +176,13 @@ export function ExportScreen({
 
         {error && <Notice>{error}</Notice>}
 
-        <button
-          type="button"
+        <Button
+          variant="default"
+          size="default"
           disabled={!canExport || exportMutation.isPending}
           onClick={() => exportMutation.mutate()}
           data-testid="export-run-btn"
-          className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--cv-accent)] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[var(--cv-accent-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+          className="w-full"
         >
           <Download className="h-4 w-4" />
           <span>
@@ -178,7 +194,7 @@ export function ExportScreen({
                   ? 'Export chat as HTML'
                   : 'Export chat as Markdown (.md)'}
           </span>
-        </button>
+        </Button>
       </section>
     </div>
   );

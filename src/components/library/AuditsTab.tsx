@@ -2,7 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { ShieldCheck } from 'lucide-react';
 import { getAudits } from '../../api/client';
 import { formatShortDate } from '../../utils/format';
-import { btnSecondary, errorMessage, JsonBlock, Notice, SectionCard } from './shared';
+import { Button } from '@/components/ui/button';
+import { errorMessage, JsonBlock, Notice, SectionCard } from './shared';
 
 export function AuditsTab() {
   const auditsQuery = useQuery({ queryKey: ['audits'], queryFn: getAudits });
@@ -14,13 +15,9 @@ export function AuditsTab() {
         title="Eviction audits"
         description="Verified Move/Evict runs record their backup packs, evicted session trees, and verification status here."
         actions={
-          <button
-            type="button"
-            onClick={() => auditsQuery.refetch()}
-            className={btnSecondary}
-          >
+          <Button variant="outline" size="sm" onClick={() => auditsQuery.refetch()}>
             Refresh
-          </button>
+          </Button>
         }
       >
         {auditsQuery.isLoading && <Notice kind="info">Loading audits…</Notice>}

@@ -24,6 +24,8 @@ import {
   SOURCE_LABELS,
 } from '../../utils/format';
 import { InlineMetaRow } from '../ui/Primitives';
+import { Button } from '../ui/button';
+import { Input } from '../ui/input';
 import {
   getLivePartCounts,
   getMessageClipboardText,
@@ -314,18 +316,20 @@ export function ChatReader({
       {/* Top Bar: Back + Editable Chat Title (No breadcrumb) + View Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--cv-border)] px-6 py-2.5">
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <button
+          <Button
             type="button"
             onClick={onBackToList}
             aria-label="Back to all chats"
             data-testid="reader-back-btn"
+            variant="ghost"
+            size="icon-sm"
             className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-          </button>
+          </Button>
 
           {editingTitle ? (
-            <input
+            <Input
               type="text"
               autoFocus
               value={titleDraft}
@@ -349,10 +353,10 @@ export function ChatReader({
               }}
               aria-label="Edit chat title"
               data-testid="reader-title-input"
-              className="min-w-0 flex-1 rounded-md border border-[var(--cv-accent)] bg-[var(--cv-surface-tonal)] px-2.5 py-1 font-display text-sm font-semibold text-[var(--cv-ink)] focus:outline-none"
+              className="h-8 min-w-0 flex-1 rounded-md border-[var(--cv-accent)] bg-[var(--cv-surface-tonal)] px-2.5 py-1 font-display text-sm font-semibold text-[var(--cv-ink)] focus:outline-none"
             />
           ) : (
-            <button
+            <Button
               type="button"
               onClick={() => {
                 setTitleDraft(selectedChat.title);
@@ -360,18 +364,20 @@ export function ChatReader({
               }}
               title="Click to edit title"
               data-testid="reader-title-btn"
+              variant="ghost"
+              size="xs"
               className="group/title flex min-w-0 items-center gap-2 text-left cursor-pointer"
             >
               <h1 className="truncate font-display text-base font-semibold tracking-tight text-[var(--cv-ink)] group-hover/title:text-[var(--cv-accent)] transition-colors">
                 {selectedChat.title}
               </h1>
               <Pencil className="h-3 w-3 shrink-0 text-[var(--cv-ink-subtle)] opacity-60 group-hover/title:opacity-100 group-hover/title:text-[var(--cv-accent)]" />
-            </button>
+            </Button>
           )}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          <button
+          <Button
             type="button"
             onClick={() =>
               onCopyText(buildResumeCommand(selectedChat), 'Copied resume command')
@@ -379,13 +385,15 @@ export function ChatReader({
             aria-label="Copy resume command"
             title={`Copy: ${buildResumeCommand(selectedChat)}`}
             data-testid="reader-copy-resume-btn"
+            variant="ghost"
+            size="sm"
             className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] transition-colors cursor-pointer"
           >
             <Terminal className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Resume</span>
-          </button>
+          </Button>
 
-          <button
+          <Button
             type="button"
             onClick={() => {
               setShowFindBar((v) => !v);
@@ -394,6 +402,8 @@ export function ChatReader({
             aria-label="Search in chat"
             title="Search in chat ( / or ⌘F )"
             data-testid="reader-find-toggle"
+            variant="ghost"
+            size="icon-sm"
             className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
               showFindBar
                 ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
@@ -401,14 +411,16 @@ export function ChatReader({
             }`}
           >
             <Search className="h-4 w-4" />
-          </button>
+          </Button>
 
-          <button
+          <Button
             type="button"
             onClick={() => setShowInspector((v) => !v)}
             aria-label="Chat info and controls"
             title="Info, Thinking & Tools ( I )"
             data-testid="reader-details-toggle"
+            variant="ghost"
+            size="icon-sm"
             className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
               showInspector
                 ? 'bg-[var(--cv-surface-tonal)] text-[var(--cv-ink)]'
@@ -416,7 +428,7 @@ export function ChatReader({
             }`}
           >
             <Info className="h-4 w-4" />
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -433,7 +445,7 @@ export function ChatReader({
         return (
           <div className="flex items-center gap-2 border-b border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/50 px-6 py-2">
             <Search className="h-3.5 w-3.5 shrink-0 text-[var(--cv-ink-subtle)]" />
-            <input
+            <Input
               ref={findInputRef}
               type="text"
               value={findQuery}
@@ -441,24 +453,26 @@ export function ChatReader({
               placeholder="Find in this chat…"
               aria-label="Find in this chat"
               data-testid="reader-find-input"
-              className="min-w-0 flex-1 bg-transparent text-xs text-[var(--cv-ink)] placeholder:text-[var(--cv-ink-subtle)] focus:outline-none"
+              className="h-8 min-w-0 flex-1 border-transparent bg-transparent text-xs text-[var(--cv-ink)] placeholder:text-[var(--cv-ink-subtle)] shadow-none focus:outline-none"
             />
             {q && (
               <span className="font-mono text-[11px] tabular-nums text-[var(--cv-ink-subtle)]">
                 {matchCount} {matchCount === 1 ? 'match' : 'matches'}
               </span>
             )}
-            <button
+            <Button
               type="button"
               aria-label="Close find bar"
               onClick={() => {
                 setShowFindBar(false);
                 setFindQuery('');
               }}
+              variant="ghost"
+              size="icon-xs"
               className="rounded p-1 text-[var(--cv-ink-subtle)] hover:text-[var(--cv-ink)] cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
-            </button>
+            </Button>
           </div>
         );
       })()}
@@ -498,18 +512,20 @@ export function ChatReader({
                     key={tag}
                     className="group/tag inline-flex items-center gap-1 font-mono text-[11px] text-[var(--cv-ink-muted)]"
                   >
-                    <button
+                    <Button
                       type="button"
                       onClick={() => {
                         onChangeTokens([{ key: 'tag', value: tag }]);
                         onBackToList();
                       }}
                       title={`Filter all chats tagged "${tag}"`}
+                      variant="ghost"
+                      size="xs"
                       className="hover:text-[var(--cv-accent)] hover:underline cursor-pointer"
                     >
                       {tag}
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
                       onClick={() =>
                         onUpdateChatTags(
@@ -518,15 +534,17 @@ export function ChatReader({
                         )
                       }
                       aria-label={`Remove tag ${tag}`}
+                      variant="ghost"
+                      size="icon-xs"
                       className="opacity-40 hover:opacity-100 hover:text-[var(--cv-danger)] cursor-pointer"
                     >
                       <X className="h-2.5 w-2.5" />
-                    </button>
+                    </Button>
                   </span>
                 ))}
 
                 {addingTag ? (
-                  <input
+                  <Input
                     type="text"
                     autoFocus
                     value={newTagDraft}
@@ -541,18 +559,20 @@ export function ChatReader({
                     }}
                     placeholder="new-tag"
                     data-testid="reader-inline-tag-input"
-                    className="h-5 w-24 rounded border border-[var(--cv-accent)] bg-[var(--cv-surface-tonal)] px-1.5 font-mono text-[11px] text-[var(--cv-ink)] focus:outline-none"
+                    className="h-5 w-24 rounded border-[var(--cv-accent)] bg-[var(--cv-surface-tonal)] px-1.5 font-mono text-[11px] text-[var(--cv-ink)] focus:outline-none"
                   />
                 ) : (
-                  <button
+                  <Button
                     type="button"
                     onClick={() => setAddingTag(true)}
                     data-testid="reader-add-tag-btn"
+                    variant="ghost"
+                    size="xs"
                     className="inline-flex items-center gap-0.5 text-[11px] text-[var(--cv-accent)] hover:underline cursor-pointer"
                   >
                     <Plus className="h-3 w-3" />
                     <span>Add tag</span>
-                  </button>
+                  </Button>
                 )}
               </div>
 

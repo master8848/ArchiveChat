@@ -12,18 +12,24 @@ import {
   type CleanupTarget,
 } from '../../api/client';
 import type { CleanupPreview } from '../../types';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
-  btnPrimary,
-  btnSecondary,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
   DEFAULT_RULE_STATE,
   errorMessage,
-  inputClass,
   JsonBlock,
+  NONE_VALUE,
   Notice,
   RuleFields,
   RuleState,
   SectionCard,
-  selectClass,
   toCleanupRules,
 } from './shared';
 
@@ -215,53 +221,62 @@ export function CleanupTab() {
         description="Preview a cleanup transform on a source or library pack, then download or import the cleaned copy."
       >
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <label className="space-y-1 text-xs">
+          <div className="space-y-1 text-xs">
             <span className="block font-medium text-[var(--cv-ink-muted)]">Source</span>
-            <select
-              value={sourceId}
-              onChange={(e) => setSourceId(e.target.value)}
-              aria-label="Cleanup source"
-              className={`${selectClass} w-full`}
+            <Select
+              value={sourceId || NONE_VALUE}
+              onValueChange={(value) => setSourceId(value === NONE_VALUE ? '' : value)}
             >
-              <option value="">Default source</option>
-              {sources.map((source) => (
-                <option key={source.id} value={source.id}>
-                  {source.label || source.vendor || source.id}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="space-y-1 text-xs">
+              <SelectTrigger aria-label="Cleanup source" className="h-8 w-full text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NONE_VALUE}>Default source</SelectItem>
+                {sources.map((source) => (
+                  <SelectItem key={source.id} value={source.id}>
+                    {source.label || source.vendor || source.id}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1 text-xs">
             <span className="block font-medium text-[var(--cv-ink-muted)]">Preset</span>
-            <select
-              value={presetId}
-              onChange={(e) => setPresetId(e.target.value)}
-              aria-label="Cleanup preset"
-              className={`${selectClass} w-full`}
+            <Select
+              value={presetId || NONE_VALUE}
+              onValueChange={(value) => setPresetId(value === NONE_VALUE ? '' : value)}
             >
-              <option value="">Custom rules</option>
-              {presets.map((preset) => (
-                <option key={preset.id} value={preset.id}>
-                  {preset.name}
-                  {preset.builtin ? ' (built-in)' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="space-y-1 text-xs">
+              <SelectTrigger aria-label="Cleanup preset" className="h-8 w-full text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NONE_VALUE}>Custom rules</SelectItem>
+                {presets.map((preset) => (
+                  <SelectItem key={preset.id} value={preset.id}>
+                    {preset.name}
+                    {preset.builtin ? ' (built-in)' : ''}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1 text-xs">
             <span className="block font-medium text-[var(--cv-ink-muted)]">Profile</span>
-            <select
+            <Select
               value={profile}
-              onChange={(e) =>
-                setProfile(e.target.value === 'compact' ? 'compact' : 'readable')
+              onValueChange={(value) =>
+                setProfile(value === 'compact' ? 'compact' : 'readable')
               }
-              aria-label="Cleanup profile"
-              className={`${selectClass} w-full`}
             >
-              <option value="readable">Readable</option>
-              <option value="compact">Compact</option>
-            </select>
-          </label>
+              <SelectTrigger aria-label="Cleanup profile" className="h-8 w-full text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="readable">Readable</SelectItem>
+                <SelectItem value="compact">Compact</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         </div>
 
         {selectedPreset ? (
@@ -276,18 +291,19 @@ export function CleanupTab() {
                 )}
               </div>
               {!selectedPreset.builtin && (
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="xs"
                   onClick={() => {
                     if (window.confirm(`Delete cleanup preset "${selectedPreset.name}"?`)) {
                       deletePresetMutation.mutate(selectedPreset.id);
                     }
                   }}
-                  className="inline-flex items-center gap-1 text-[11px] text-[var(--cv-danger)] hover:underline cursor-pointer"
+                  className="text-[11px] text-[var(--cv-danger)] hover:text-[var(--cv-danger)]"
                 >
                   <Trash2 className="h-3 w-3" />
                   <span>Delete preset</span>
-                </button>
+                </Button>
               )}
             </div>
             {selectedPreset.description && (
@@ -304,39 +320,40 @@ export function CleanupTab() {
               <span className="font-medium text-[var(--cv-ink-muted)]">
                 Only sessions older than (days)
               </span>
-              <input
+              <Input
                 type="number"
                 min={0}
                 value={ageDays}
                 onChange={(e) => setAgeDays(e.target.value)}
-                className={`${inputClass} w-20`}
+                className="h-8 w-20 text-xs"
               />
             </label>
           </div>
         )}
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
+          <Button
+            variant="outline"
+            size="sm"
             disabled={busy}
             onClick={() => previewMutation.mutate()}
-            className={btnSecondary}
             data-testid="cleanup-preview-btn"
           >
             <Eye className="h-3.5 w-3.5" />
             <span>{previewMutation.isPending ? 'Previewing…' : 'Preview cleanup'}</span>
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             disabled={busy}
             onClick={() => applyMutation.mutate('download')}
-            className={btnSecondary}
           >
             <Download className="h-3.5 w-3.5" />
             <span>Clean &amp; download</span>
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="default"
+            size="sm"
             disabled={busy}
             onClick={() => {
               const ok = window.confirm(
@@ -345,12 +362,11 @@ export function CleanupTab() {
               if (!ok) return;
               applyMutation.mutate('import');
             }}
-            className={btnPrimary}
             data-testid="cleanup-apply-btn"
           >
             <Wand2 className="h-3.5 w-3.5" />
             <span>Clean &amp; import to library</span>
-          </button>
+          </Button>
         </div>
 
         {error && <Notice>{error}</Notice>}
@@ -366,22 +382,22 @@ export function CleanupTab() {
         <div className="flex flex-wrap items-end gap-2">
           <label className="min-w-[220px] flex-1 space-y-1 text-xs">
             <span className="block font-medium text-[var(--cv-ink-muted)]">Preset name</span>
-            <input
+            <Input
               type="text"
               value={presetName}
               onChange={(e) => setPresetName(e.target.value)}
               placeholder="e.g. drop-reasoning"
-              className={`${inputClass} w-full`}
+              className="h-8 text-xs"
             />
           </label>
-          <button
-            type="button"
+          <Button
+            variant="default"
+            size="sm"
             disabled={!presetName.trim() || savePresetMutation.isPending}
             onClick={() => savePresetMutation.mutate()}
-            className={btnPrimary}
           >
             Save preset
-          </button>
+          </Button>
         </div>
         {presetsQuery.isLoading && <Notice kind="info">Loading presets…</Notice>}
         {presetsQuery.error && <Notice>{errorMessage(presetsQuery.error)}</Notice>}

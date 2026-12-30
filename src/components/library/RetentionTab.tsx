@@ -7,11 +7,10 @@ import {
   saveRetention,
 } from '../../api/client';
 import { formatBytes, formatShortDate } from '../../utils/format';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
-  btnDanger,
-  btnPrimary,
   errorMessage,
-  inputClass,
   JsonBlock,
   Notice,
   SectionCard,
@@ -77,24 +76,25 @@ export function RetentionTab() {
             <span className="block font-medium text-[var(--cv-ink-muted)]">
               Retain backups (days)
             </span>
-            <input
+            <Input
               type="number"
               min={1}
               value={days}
               onChange={(e) => setDays(e.target.value)}
-              className={`${inputClass} w-24`}
+              className="h-8 w-24 text-xs"
             />
           </label>
-          <button
-            type="button"
+          <Button
+            variant="default"
+            size="sm"
             disabled={!daysValid || saveMutation.isPending}
             onClick={() => saveMutation.mutate()}
-            className={btnPrimary}
           >
             Save retention
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="destructive"
+            size="sm"
             disabled={cleanupMutation.isPending}
             onClick={() => {
               if (
@@ -105,11 +105,10 @@ export function RetentionTab() {
                 cleanupMutation.mutate();
               }
             }}
-            className={btnDanger}
           >
             <Trash2 className="h-3.5 w-3.5" />
             <span>{cleanupMutation.isPending ? 'Purging…' : 'Purge expired backups'}</span>
-          </button>
+          </Button>
         </div>
 
         {error && <Notice>{error}</Notice>}

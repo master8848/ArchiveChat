@@ -108,12 +108,14 @@ export function SettingsScreen({
             const Icon = tab.icon;
             const active = activeTab === tab.id;
             return (
-              <button
+              <Button
                 key={tab.id}
                 type="button"
+                variant="ghost"
+                size="sm"
                 data-testid={`settings-tab-${tab.id}`}
                 onClick={() => onSelectTab(tab.id)}
-                className={`flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`justify-between gap-3 px-3 py-2 ${
                   active
                     ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
                     : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
@@ -128,7 +130,7 @@ export function SettingsScreen({
                     {tab.meta}
                   </span>
                 )}
-              </button>
+              </Button>
             );
           })}
         </nav>

@@ -3,14 +3,20 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useDropzone } from 'react-dropzone';
 import { ArrowLeft, CheckCircle2, FileArchive, Upload } from 'lucide-react';
 import { importArchive, previewArchive } from '../../api/client';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
-  btnPrimary,
-  btnSecondary,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
   errorMessage,
   JsonBlock,
   Notice,
   SectionCard,
-  selectClass,
 } from './shared';
 
 const ARCHIVE_ACCEPT = {
@@ -102,8 +108,9 @@ export function ArchiveImportPanel({
       description="Preview and import a ChatVault archive file or unpacked folder into the library."
       actions={
         (file || preview || onClearInitial) && (
-          <button
-            type="button"
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => {
               setFile(null);
               setPath('');
@@ -112,11 +119,10 @@ export function ArchiveImportPanel({
               setError(null);
               onClearInitial?.();
             }}
-            className={btnSecondary}
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>Reset</span>
-          </button>
+          </Button>
         )
       }
     >
@@ -128,36 +134,42 @@ export function ArchiveImportPanel({
             <span className="block font-medium text-[var(--cv-ink-muted)]">
               Archive path
             </span>
-            <input
+            <Input
               type="text"
               value={path}
               onChange={(e) => setPath(e.target.value)}
               placeholder="/path/to/archive.mbsksacc"
-              className="h-8 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] px-2.5 font-mono text-xs text-[var(--cv-ink)] focus:border-[var(--cv-accent)] focus:outline-none"
+              className="h-8 font-mono text-xs"
             />
           </label>
-          <button
-            type="button"
+          <Button
+            variant="outline"
+            size="sm"
             disabled={!path.trim() || busy}
             onClick={() => previewMutation.mutate({ path: path.trim() })}
-            className={btnSecondary}
           >
             Preview path
-          </button>
-          <label className="space-y-1 text-xs">
+          </Button>
+          <div className="space-y-1 text-xs">
             <span className="block font-medium text-[var(--cv-ink-muted)]">Validation</span>
-            <select
+            <Select
               value={validationMode}
-              onChange={(e) =>
-                setValidationMode(e.target.value === 'strict' ? 'strict' : 'tolerant')
+              onValueChange={(value) =>
+                setValidationMode(value === 'strict' ? 'strict' : 'tolerant')
               }
-              aria-label="Archive validation mode"
-              className={selectClass}
             >
-              <option value="tolerant">Tolerant</option>
-              <option value="strict">Strict</option>
-            </select>
-          </label>
+              <SelectTrigger
+                aria-label="Archive validation mode"
+                className="h-8 w-full text-xs"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="tolerant">Tolerant</SelectItem>
+                <SelectItem value="strict">Strict</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         </div>
       )}
 
@@ -210,19 +222,19 @@ export function ArchiveImportPanel({
             <JsonBlock value={preview} label="Preview response" />
           )}
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
+            <Button
+              variant="default"
+              size="sm"
               disabled={busy}
               onClick={() => {
                 if (file) importMutation.mutate({ file });
                 else if (path.trim()) importMutation.mutate({ path: path.trim() });
               }}
-              className={btnPrimary}
               data-testid="archive-import-btn"
             >
               <Upload className="h-3.5 w-3.5" />
               <span>{importMutation.isPending ? 'Importing…' : 'Import into library'}</span>
-            </button>
+            </Button>
           </div>
         </div>
       )}

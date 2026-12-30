@@ -11,6 +11,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import type { BatchSummary } from '../../types/vault';
+import { Button } from '../ui/button';
 import { AuditsTab } from '../library/AuditsTab';
 import { CleanupTab } from '../library/CleanupTab';
 import { ImportHistoryPanel } from '../library/ImportHistoryPanel';
@@ -75,7 +76,7 @@ export function ImportScreen(_props: {
           const Icon = item.icon;
           const active = tab === item.id;
           return (
-            <button
+            <Button
               key={item.id}
               type="button"
               role="tab"
@@ -84,7 +85,9 @@ export function ImportScreen(_props: {
               aria-controls={`library-panel-${item.id}`}
               data-testid={`library-tab-${item.id}`}
               onClick={() => setTab(item.id)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              variant="ghost"
+              size="sm"
+              className={`gap-1.5 px-3 py-1.5 ${
                 active
                   ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
                   : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
@@ -92,7 +95,7 @@ export function ImportScreen(_props: {
             >
               <Icon className="h-3.5 w-3.5" />
               <span>{item.label}</span>
-            </button>
+            </Button>
           );
         })}
       </div>

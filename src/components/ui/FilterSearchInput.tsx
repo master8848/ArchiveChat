@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useCombobox } from 'downshift';
 import type { Chat, ParsedFilterToken, SearchRole, SearchScope, SourcePlatform } from '../../types/vault';
 import { SOURCE_LABELS, SOURCE_SLUG } from '../../utils/format';
+import { Button } from './button';
+import { Input } from './input';
 
 type FilterKey = ParsedFilterToken['key'];
 
@@ -206,16 +208,17 @@ function FilterSuggestionMenu({
         suggestions.map((item, idx) => {
           const active = idx === highlightedIndex;
           return (
-            <button
+            <Button
               key={`${item.kind}-${item.label}`}
-              type="button"
+              variant="ghost"
+              size="sm"
               {...getItemProps({
                 item,
                 index: idx,
-                className: `flex w-full items-center justify-between gap-4 rounded-lg px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
+                className: `flex h-auto w-full items-center justify-between gap-4 rounded-lg px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
                   active
                     ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
-                    : 'text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)]'
+                    : 'text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
                 }`,
               })}
             >
@@ -227,7 +230,7 @@ function FilterSuggestionMenu({
               >
                 {item.description}
               </span>
-            </button>
+            </Button>
           );
         })}
     </div>
@@ -352,7 +355,7 @@ export function FilterSearchInput({
 
   return (
     <>
-      <input
+      <Input
         {...getInputProps({
           ref: inputRef,
           onFocus: () => openMenu(),
@@ -370,7 +373,7 @@ export function FilterSearchInput({
           'aria-label': 'Search chats',
           'data-testid': 'github-filter-input',
           className:
-            'min-w-0 flex-1 bg-transparent text-xs text-[var(--cv-ink)] placeholder:text-[var(--cv-ink-subtle)] focus:outline-none',
+            'h-auto min-w-0 w-auto flex-1 rounded-none border-0 bg-transparent px-0 py-0 text-xs text-[var(--cv-ink)] shadow-none placeholder:text-[var(--cv-ink-subtle)] focus:outline-none focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent',
         })}
       />
       <FilterSuggestionMenu

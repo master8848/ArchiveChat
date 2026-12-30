@@ -4,13 +4,8 @@ import { Play, RotateCcw, Square, XCircle } from 'lucide-react';
 import { cancelJob, getJobs, jobsEventsUrl, retryJob } from '../../api/client';
 import type { JobRecord } from '../../types';
 import { formatShortDate } from '../../utils/format';
-import {
-  btnDanger,
-  btnSecondary,
-  errorMessage,
-  Notice,
-  SectionCard,
-} from './shared';
+import { Button } from '@/components/ui/button';
+import { errorMessage, Notice, SectionCard } from './shared';
 
 function statusColor(status: string): string {
   switch (status) {
@@ -73,26 +68,26 @@ function JobRow({
         </div>
         <div className="flex items-center gap-1.5">
           {active && (
-            <button
-              type="button"
+            <Button
+              variant="destructive"
+              size="sm"
               disabled={busy}
               onClick={() => onCancel(job)}
-              className={btnDanger}
             >
               <Square className="h-3 w-3" />
               <span>Cancel</span>
-            </button>
+            </Button>
           )}
           {canRetry && (
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="sm"
               disabled={busy}
               onClick={() => onRetry(job)}
-              className={btnSecondary}
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Retry</span>
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -182,13 +177,9 @@ export function JobsTab() {
         title="Jobs"
         description="Import, move/evict, and collection-policy jobs run in the background with live progress."
         actions={
-          <button
-            type="button"
-            onClick={() => jobsQuery.refetch()}
-            className={btnSecondary}
-          >
+          <Button variant="outline" size="sm" onClick={() => jobsQuery.refetch()}>
             Refresh
-          </button>
+          </Button>
         }
       >
         <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--cv-ink-muted)]">

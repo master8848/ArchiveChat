@@ -18,6 +18,8 @@ import {
   SOURCE_LABELS,
 } from '../../utils/format';
 import type { SnippetLabel } from './types';
+import { Button } from '../ui/button';
+import { Checkbox } from '../ui/checkbox';
 
 export interface ChatResultRowProps {
   chat: Chat;
@@ -78,10 +80,9 @@ export function ChatResultRow({
       }`}
     >
       <div className="flex items-start gap-3">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={selected}
-          onChange={onToggleSelect}
+          onCheckedChange={onToggleSelect}
           aria-label={`Select ${chat.title}`}
           className="mt-1 h-3.5 w-3.5 shrink-0 rounded accent-[var(--cv-accent)] cursor-pointer"
         />
@@ -89,13 +90,14 @@ export function ChatResultRow({
         <div className="min-w-0 flex-1 space-y-1.5">
           {/* Line 1: Full title + right-aligned date & size */}
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
-            <button
+            <Button
               type="button"
               onClick={() => onSelectChat(chat.chat_id, matchedMessageId)}
+              variant="ghost"
               className="min-w-0 flex-1 text-left text-[14px] font-medium leading-snug text-[var(--cv-ink)] hover:text-[var(--cv-accent)] transition-colors cursor-pointer"
             >
               {chat.title}
-            </button>
+            </Button>
             <div className="flex shrink-0 items-center gap-2 text-[11px] text-[var(--cv-ink-subtle)] tabular-nums">
               <span>{formatShortDate(chat.created_at)}</span>
               <span aria-hidden="true">·</span>
@@ -141,15 +143,17 @@ export function ChatResultRow({
                   </span>
                   <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
                     {chat.import_tags.map((tag) => (
-                      <button
+                      <Button
                         key={tag}
                         type="button"
                         onClick={() => onAddToken({ key: 'tag', value: tag })}
+                        variant="ghost"
+                        size="xs"
                         className="font-mono text-[11px] text-[var(--cv-ink-subtle)] hover:text-[var(--cv-accent)] transition-colors cursor-pointer"
                         title={`Filter by #${tag}`}
                       >
                         #{tag}
-                      </button>
+                      </Button>
                     ))}
                   </span>
                 </>
@@ -157,88 +161,98 @@ export function ChatResultRow({
             </div>
 
             <div className="flex shrink-0 items-center gap-0.5">
-              <button
+              <Button
                 type="button"
                 onClick={() =>
                   onCopyText(buildResumeCommand(chat), 'Copied resume command')
                 }
                 title="Copy resume command"
                 aria-label={`Copy resume command for ${chat.title}`}
+                variant="ghost"
+                size="icon-xs"
                 className="rounded-md p-1.5 text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-surface-hover)] hover:text-[var(--cv-accent)] cursor-pointer"
               >
                 <Terminal className="h-3.5 w-3.5" />
-              </button>
+              </Button>
 
               <div
                 className="relative"
                 ref={exportMenuOpen ? exportMenuRef : undefined}
               >
-                <button
+                <Button
                   type="button"
                   onClick={onToggleExportMenu}
                   title="Export chat"
                   aria-label={`Export ${chat.title}`}
                   data-testid={`chat-export-btn-${chat.chat_id}`}
+                  variant="ghost"
+                  size="icon-xs"
                   className="rounded-md p-1.5 text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-surface-hover)] hover:text-[var(--cv-accent)] cursor-pointer"
                 >
                   <Download className="h-3.5 w-3.5" />
-                </button>
+                </Button>
 
                 {exportMenuOpen && (
                   <div
                     role="menu"
                     className="absolute right-0 top-7 z-30 w-44 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-1 text-left shadow-lg"
                   >
-                    <button
+                    <Button
                       type="button"
                       role="menuitem"
                       onClick={() => onExport('bin')}
+                      variant="ghost"
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
                     >
                       <Download className="h-3 w-3 text-[var(--cv-ink-muted)]" />
                       <span>Export .bin</span>
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
                       role="menuitem"
                       onClick={() => onExport('markdown_zip')}
+                      variant="ghost"
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
                     >
                       <Download className="h-3 w-3 text-[var(--cv-ink-muted)]" />
                       <span>Markdown (.zip)</span>
-                    </button>
+                    </Button>
                   </div>
                 )}
               </div>
 
               <div className="relative" ref={rowMenuOpen ? rowMenuRef : undefined}>
-                <button
+                <Button
                   type="button"
                   onClick={onToggleRowMenu}
                   aria-label={`More actions for ${chat.title}`}
+                  variant="ghost"
+                  size="icon-xs"
                   className="rounded-md p-1.5 text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-surface-hover)] hover:text-[var(--cv-ink)] cursor-pointer"
                 >
                   <MoreHorizontal className="h-3.5 w-3.5" />
-                </button>
+                </Button>
 
                 {rowMenuOpen && (
                   <div
                     role="menu"
                     className="absolute right-0 top-7 z-30 w-44 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-1 text-left shadow-lg"
                   >
-                    <button
+                    <Button
                       type="button"
                       role="menuitem"
                       onClick={() => onOpenChatWithDetails(chat.chat_id)}
+                      variant="ghost"
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
                     >
                       <Info className="h-3 w-3 text-[var(--cv-ink-muted)]" />
                       <span>Details & edit</span>
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
                       role="menuitem"
                       onClick={() => onToggleHidden(chat.chat_id)}
+                      variant="ghost"
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
                     >
                       {chat.hidden ? (
@@ -247,17 +261,18 @@ export function ChatResultRow({
                         <EyeOff className="h-3 w-3 text-[var(--cv-ink-muted)]" />
                       )}
                       <span>{chat.hidden ? 'Unhide' : 'Hide chat'}</span>
-                    </button>
+                    </Button>
                     {onDeleteChat && (
-                      <button
+                      <Button
                         type="button"
                         role="menuitem"
                         onClick={() => onDeleteChat(chat.chat_id)}
+                        variant="destructive"
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-[var(--cv-danger)] hover:bg-[var(--cv-danger-bg)] cursor-pointer"
                       >
                         <Trash2 className="h-3 w-3" />
                         <span>Delete permanently…</span>
-                      </button>
+                      </Button>
                     )}
                   </div>
                 )}
@@ -267,9 +282,10 @@ export function ChatResultRow({
 
           {/* Line 3: Match snippet (with role label) or touched files preview */}
           {snippet ? (
-            <button
+            <Button
               type="button"
               onClick={() => onSelectChat(chat.chat_id, matchedMessageId)}
+              variant="ghost"
               className="flex w-full items-baseline gap-2 rounded-md bg-[var(--cv-surface-tonal)]/65 px-2.5 py-1.5 text-left hover:bg-[var(--cv-surface-tonal)] transition-colors cursor-pointer"
             >
               {snippetLabel && (
@@ -280,7 +296,7 @@ export function ChatResultRow({
               <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--cv-ink-muted)]">
                 {snippet}
               </span>
-            </button>
+            </Button>
           ) : chat.files_touched && chat.files_touched.length > 0 ? (
             <div className="flex items-center gap-1.5 truncate font-mono text-[11px] text-[var(--cv-ink-subtle)]">
               <FileCode2 className="h-3 w-3 shrink-0 opacity-70" />

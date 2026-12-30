@@ -11,6 +11,10 @@ import {
 import type { Chat } from '../../types/vault';
 import { buildCompactContextMarkdown, formatBytes } from '../../utils/format';
 import { ToggleSwitch } from '../ui/Primitives';
+import { Button } from '../ui/button';
+import { Input } from '../ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { Textarea } from '../ui/textarea';
 import type { LivePartCounts } from './helpers';
 import type { PruneClass } from './types';
 import type { ReaderState } from './useReaderState';
@@ -105,11 +109,13 @@ export function ReaderInspector({
           Delete bytes below permanently (keeps readable stub size).
         </p>
         <div className="mt-2.5 space-y-1.5">
-          <button
+          <Button
             type="button"
             disabled={liveCounts.thinking === 0}
             onClick={() => onPruneChatByClass('thinking')}
-            className="flex w-full items-center justify-between rounded-lg border border-[var(--cv-border)] px-3 py-2 text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] disabled:opacity-40 cursor-pointer"
+            variant="outline"
+            size="sm"
+            className="flex h-auto w-full items-center justify-between rounded-lg px-3 py-2 text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] disabled:opacity-40 cursor-pointer"
           >
             <span className="inline-flex items-center gap-2">
               <Scissors className="h-3.5 w-3.5 text-[var(--cv-ink-muted)]" />
@@ -118,12 +124,14 @@ export function ReaderInspector({
             <span className="font-mono text-[11px] tabular-nums text-[var(--cv-ink-subtle)]">
               {liveCounts.thinking}
             </span>
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             disabled={liveCounts.tool_call === 0}
             onClick={() => onPruneChatByClass('tool_call')}
-            className="flex w-full items-center justify-between rounded-lg border border-[var(--cv-border)] px-3 py-2 text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] disabled:opacity-40 cursor-pointer"
+            variant="outline"
+            size="sm"
+            className="flex h-auto w-full items-center justify-between rounded-lg px-3 py-2 text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] disabled:opacity-40 cursor-pointer"
           >
             <span className="inline-flex items-center gap-2">
               <Scissors className="h-3.5 w-3.5 text-[var(--cv-ink-muted)]" />
@@ -132,12 +140,14 @@ export function ReaderInspector({
             <span className="font-mono text-[11px] tabular-nums text-[var(--cv-ink-subtle)]">
               {liveCounts.tool_call}
             </span>
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             disabled={liveCounts.tool_output === 0}
             onClick={() => onPruneChatByClass('tool_output')}
-            className="flex w-full items-center justify-between rounded-lg border border-[var(--cv-border)] px-3 py-2 text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] disabled:opacity-40 cursor-pointer"
+            variant="outline"
+            size="sm"
+            className="flex h-auto w-full items-center justify-between rounded-lg px-3 py-2 text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] disabled:opacity-40 cursor-pointer"
           >
             <span className="inline-flex items-center gap-2">
               <Scissors className="h-3.5 w-3.5 text-[var(--cv-ink-muted)]" />
@@ -146,20 +156,22 @@ export function ReaderInspector({
             <span className="font-mono text-[11px] tabular-nums text-[var(--cv-ink-subtle)]">
               {liveCounts.tool_output}
             </span>
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             disabled={
               liveCounts.tool_call === 0 && liveCounts.tool_output === 0
             }
             onClick={() => onPruneChatByClass('all_tools')}
-            className="flex w-full items-center justify-between rounded-lg border border-[var(--cv-border)] px-3 py-2 text-xs font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] disabled:opacity-40 cursor-pointer"
+            variant="outline"
+            size="sm"
+            className="flex h-auto w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] disabled:opacity-40 cursor-pointer"
           >
             <span>Delete all tools</span>
             <span className="font-mono text-[11px] tabular-nums text-[var(--cv-ink-subtle)]">
               {liveCounts.tool_call + liveCounts.tool_output}
             </span>
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -172,7 +184,7 @@ export function ReaderInspector({
             <dt className="text-[var(--cv-ink-subtle)]">Archived folder</dt>
             <dd>
               {editingProject ? (
-                <input
+                <Input
                   type="text"
                   autoFocus
                   value={projectDraft}
@@ -194,24 +206,26 @@ export function ReaderInspector({
                     }
                     if (e.key === 'Escape') setEditingProject(false);
                   }}
-                  className="w-full rounded border border-[var(--cv-accent)] bg-[var(--cv-surface-tonal)] px-2 py-1 text-xs text-[var(--cv-ink)] focus:outline-none"
+                  className="h-8 w-full rounded border-[var(--cv-accent)] bg-[var(--cv-surface-tonal)] px-2 py-1 text-xs text-[var(--cv-ink)] focus:outline-none"
                 />
               ) : (
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-[var(--cv-ink)]">
                     {chat.project_name}
                   </span>
-                  <button
+                  <Button
                     type="button"
                     onClick={() => {
                       setProjectDraft(chat.project_name);
                       setEditingProject(true);
                     }}
                     aria-label="Rename project folder"
+                    variant="ghost"
+                    size="icon-xs"
                     className="text-[var(--cv-ink-subtle)] hover:text-[var(--cv-accent)] cursor-pointer"
                   >
                     <Pencil className="h-3 w-3" />
-                  </button>
+                  </Button>
                 </div>
               )}
             </dd>
@@ -229,18 +243,24 @@ export function ReaderInspector({
           <div className="flex justify-between gap-3 pt-1">
             <dt className="text-[var(--cv-ink-subtle)]">Move to folder</dt>
             <dd>
-              <select
+              <Select
                 value={chat.project_name}
-                onChange={(e) => onMoveChatsToProject(e.target.value)}
-                aria-label="Move chat to folder"
-                className="h-7 rounded border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] px-2 text-[11px] text-[var(--cv-ink)]"
+                onValueChange={(value) => onMoveChatsToProject(value)}
               >
-                {availableProjects.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  aria-label="Move chat to folder"
+                  className="h-8 w-full text-xs"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {availableProjects.map((p) => (
+                    <SelectItem key={p} value={p}>
+                      {p}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </dd>
           </div>
 
@@ -260,46 +280,51 @@ export function ReaderInspector({
             Quick note
           </h3>
           {!editingNote && (
-            <button
+            <Button
               type="button"
               onClick={() => {
                 setNoteDraft(chat.note ?? '');
                 setEditingNote(true);
               }}
+              variant="ghost"
+              size="xs"
               className="text-[11px] text-[var(--cv-accent)] hover:underline cursor-pointer"
             >
               {chat.note ? 'Edit' : 'Add'}
-            </button>
+            </Button>
           )}
         </div>
         {editingNote ? (
           <div className="space-y-1.5">
-            <textarea
+            <Textarea
               autoFocus
               rows={3}
               value={noteDraft}
               onChange={(e) => setNoteDraft(e.target.value)}
               placeholder="Short decision summary or context…"
-              className="w-full rounded-lg border border-[var(--cv-accent)] bg-[var(--cv-surface-tonal)] p-2 text-xs text-[var(--cv-ink)] focus:outline-none"
+              className="w-full rounded-lg border-[var(--cv-accent)] bg-[var(--cv-surface-tonal)] p-2 text-xs text-[var(--cv-ink)] focus:outline-none"
             />
             <div className="flex justify-end gap-2">
-              <button
+              <Button
                 type="button"
                 onClick={() => setEditingNote(false)}
+                variant="ghost"
+                size="xs"
                 className="px-2 py-1 text-[11px] text-[var(--cv-ink-subtle)] hover:text-[var(--cv-ink)] cursor-pointer"
               >
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 onClick={() => {
                   onUpdateChatNote(noteDraft.trim());
                   setEditingNote(false);
                 }}
+                size="xs"
                 className="rounded bg-[var(--cv-accent)] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[var(--cv-accent-hover)] cursor-pointer"
               >
                 Save
-              </button>
+              </Button>
             </div>
           </div>
         ) : (
@@ -335,7 +360,7 @@ export function ReaderInspector({
       </div>
 
       <div className="border-t border-[var(--cv-border)] pt-4 space-y-2">
-        <button
+        <Button
           type="button"
           onClick={() =>
             onCopyText(
@@ -344,14 +369,18 @@ export function ReaderInspector({
             )
           }
           data-testid="reader-copy-context-btn"
+          variant="outline"
+          size="sm"
           className="flex w-full items-center gap-2 rounded-lg border border-[var(--cv-border)] px-3 py-2 text-xs font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
         >
           <Copy className="h-3.5 w-3.5 text-[var(--cv-accent)]" />
           <span>Copy compact context</span>
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
           onClick={onToggleHidden}
+          variant="outline"
+          size="sm"
           className="flex w-full items-center gap-2 rounded-lg border border-[var(--cv-border)] px-3 py-2 text-xs font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
         >
           {chat.hidden ? (
@@ -360,35 +389,41 @@ export function ReaderInspector({
             <EyeOff className="h-3.5 w-3.5" />
           )}
           <span>{chat.hidden ? 'Unhide chat' : 'Hide chat'}</span>
-        </button>
+        </Button>
         {onDeleteChat && (
-          <button
+          <Button
             type="button"
             onClick={onDeleteChat}
+            variant="destructive"
+            size="sm"
             className="flex w-full items-center gap-2 rounded-lg border border-[var(--cv-border)] px-3 py-2 text-xs font-medium text-[var(--cv-danger)] hover:bg-[var(--cv-danger-bg)] cursor-pointer"
           >
             <Trash2 className="h-3.5 w-3.5" />
             <span>Delete chat permanently…</span>
-          </button>
+          </Button>
         )}
 
         <div className="grid grid-cols-2 gap-1.5 pt-1">
-          <button
+          <Button
             type="button"
             onClick={() => onExportChat('bin')}
+            variant="outline"
+            size="sm"
             className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--cv-border)] px-2.5 py-2 text-xs font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Export .bin</span>
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             onClick={() => onExportChat('markdown_zip')}
+            variant="outline"
+            size="sm"
             className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--cv-border)] px-2.5 py-2 text-xs font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
             <span>.md (.zip)</span>
-          </button>
+          </Button>
         </div>
       </div>
 

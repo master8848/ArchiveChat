@@ -10,15 +10,22 @@ import {
   saveCollectionPolicy,
 } from '../../api/client';
 import type { CollectionPolicy } from '../../types';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import {
-  btnPrimary,
-  btnSecondary,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import {
   errorMessage,
-  inputClass,
   JsonBlock,
   Notice,
   SectionCard,
-  selectClass,
 } from './shared';
 
 const DEFAULT_POLICY_RULES = `{
@@ -206,83 +213,83 @@ export function PoliciesTab() {
         description="Policies bundle source selection, age scope, cleanup rules, and copy/clear mode for repeatable runs."
         actions={
           editingId && (
-            <button type="button" onClick={resetForm} className={btnSecondary}>
+            <Button variant="outline" size="sm" onClick={resetForm}>
               Cancel edit
-            </button>
+            </Button>
           )
         }
       >
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-xs">
             <span className="block font-medium text-[var(--cv-ink-muted)]">Name</span>
-            <input
+            <Input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. nightly-copy"
-              className={`${inputClass} w-full`}
+              className="h-8 text-xs"
             />
           </label>
-          <label className="space-y-1 text-xs">
+          <div className="space-y-1 text-xs">
             <span className="block font-medium text-[var(--cv-ink-muted)]">Mode</span>
-            <select
+            <Select
               value={mode}
-              onChange={(e) => setMode(e.target.value === 'clear' ? 'clear' : 'copy')}
-              aria-label="Policy mode"
-              className={`${selectClass} w-full`}
+              onValueChange={(value) => setMode(value === 'clear' ? 'clear' : 'copy')}
             >
-              <option value="copy">Copy to library (source read-only)</option>
-              <option value="clear">Move / evict from source (requires evict capability)</option>
-            </select>
-          </label>
+              <SelectTrigger aria-label="Policy mode" className="h-8 w-full text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="copy">Copy to library (source read-only)</SelectItem>
+                <SelectItem value="clear">
+                  Move / evict from source (requires evict capability)
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         </div>
 
         <label className="block space-y-1 text-xs">
           <span className="block font-medium text-[var(--cv-ink-muted)]">
             Rules (JSON)
           </span>
-          <textarea
+          <Textarea
             value={rulesText}
             onChange={(e) => setRulesText(e.target.value)}
             rows={8}
             spellCheck={false}
-            className="w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] p-3 font-mono text-[11px] leading-relaxed text-[var(--cv-ink)] focus:border-[var(--cv-accent)] focus:outline-none"
+            className="font-mono text-xs leading-relaxed"
           />
         </label>
 
         <label className="flex items-center gap-2 text-xs text-[var(--cv-ink)]">
-          <input
-            type="checkbox"
+          <Checkbox
             checked={asyncMode}
-            onChange={(e) => setAsyncMode(e.target.checked)}
-            className="h-3.5 w-3.5 rounded accent-[var(--cv-accent)]"
+            onCheckedChange={(checked) => setAsyncMode(checked === true)}
+            className="h-3.5 w-3.5"
           />
           <span>Run as a background job</span>
         </label>
 
-        <button
-          type="button"
+        <Button
+          variant="default"
+          size="sm"
           disabled={saveMutation.isPending}
           onClick={submitPolicy}
-          className={btnPrimary}
           data-testid="policy-save-btn"
         >
           <Plus className="h-3.5 w-3.5" />
           <span>{editingId ? 'Update policy' : 'Create policy'}</span>
-        </button>
+        </Button>
       </SectionCard>
 
       <SectionCard
         title="Saved policies"
         description="Preview or run a policy and track long-running work in the Jobs tab."
         actions={
-          <button
-            type="button"
-            onClick={() => policiesQuery.refetch()}
-            className={btnSecondary}
-          >
+          <Button variant="outline" size="sm" onClick={() => policiesQuery.refetch()}>
             Refresh
-          </button>
+          </Button>
         }
       >
         {error && <Notice>{error}</Notice>}
@@ -327,34 +334,35 @@ export function PoliciesTab() {
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
+                    <Button
+                      variant="outline"
+                      size="sm"
                       disabled={busyId !== null}
                       onClick={() => previewPolicy(policy)}
-                      className={btnSecondary}
                     >
                       <Eye className="h-3.5 w-3.5" />
                       <span>{isPreviewBusy ? 'Previewing…' : 'Preview'}</span>
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
+                      variant="default"
+                      size="sm"
                       disabled={busyId !== null}
                       onClick={() => runPolicy(policy)}
-                      className={btnPrimary}
                     >
                       <Play className="h-3.5 w-3.5" />
                       <span>{isRunBusy ? 'Running…' : 'Run'}</span>
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
                       disabled={busyId !== null}
                       onClick={() => editPolicy(policy)}
-                      className={btnSecondary}
                     >
                       Edit
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
                       disabled={busyId !== null}
                       onClick={() => {
                         if (window.confirm(`Delete collection policy "${policy.name}"?`)) {
@@ -362,10 +370,10 @@ export function PoliciesTab() {
                         }
                       }}
                       aria-label={`Delete policy ${policy.name}`}
-                      className="inline-flex items-center justify-center rounded-md p-2 text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)] cursor-pointer"
+                      className="text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    </Button>
                   </div>
                 </div>
 

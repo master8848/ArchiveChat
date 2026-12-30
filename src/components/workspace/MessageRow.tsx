@@ -14,6 +14,8 @@ import type { Message, Part, SavedList } from '../../types/vault';
 import { getFirstTextSnippet } from './helpers';
 import { MessagePart } from './MessagePart';
 import type { ListPickerMode, ListReferenceItem } from './types';
+import { Button } from '../ui/button';
+import { Input } from '../ui/input';
 
 export interface MessageRowProps {
   msg: Message;
@@ -157,12 +159,14 @@ export function MessageRow({
 
         {/* Always-visible Copy, Edit, and Three-dot message actions */}
         <div className="flex items-center gap-1">
-          <button
+          <Button
             type="button"
             aria-label="Copy message"
             title="Copy message"
             data-testid={`msg-copy-btn-${msg.message_id}`}
             onClick={() => onCopyMessage(msg.message_id, msg.parts)}
+            variant="ghost"
+            size="xs"
             className={`inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
               copiedMsgId === msg.message_id
                 ? 'text-[var(--cv-accent)] bg-[var(--cv-accent-container)]/60'
@@ -180,10 +184,10 @@ export function MessageRow({
                 <span>Copy</span>
               </>
             )}
-          </button>
+          </Button>
 
           {editableTextPart && (
-            <button
+            <Button
               type="button"
               aria-label="Edit message"
               title="Edit message"
@@ -194,24 +198,28 @@ export function MessageRow({
                   editableTextPart.content ?? ''
                 )
               }
+              variant="ghost"
+              size="icon-xs"
               className="flex h-6 w-6 items-center justify-center rounded text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer"
             >
               <Pencil className="h-3 w-3" />
-            </button>
+            </Button>
           )}
 
           <div className="relative" ref={menuOpen ? menuRef : undefined}>
-            <button
+            <Button
               type="button"
               aria-label="Message actions"
               data-testid={`msg-menu-btn-${msg.message_id}`}
               onClick={() => onToggleMenu(msg.message_id)}
+              variant="ghost"
+              size="icon-xs"
               className={`flex h-6 w-6 items-center justify-center rounded text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer ${
                 menuOpen ? 'bg-[var(--cv-surface-tonal)]' : ''
               }`}
             >
               <MoreHorizontal className="h-4 w-4" />
-            </button>
+            </Button>
 
             {menuOpen && (
               <div
@@ -236,39 +244,42 @@ export function MessageRow({
 
                 {!listPickerMode ? (
                   <div className="pt-1 space-y-0.5">
-                    <button
+                    <Button
                       type="button"
                       role="menuitem"
                       onClick={() => onSetListPickerMode('message')}
+                      variant="ghost"
                       className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
                     >
                       <BookmarkPlus className="h-3.5 w-3.5 text-[var(--cv-ink-muted)]" />
                       <span>Add message to list…</span>
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
                       role="menuitem"
                       onClick={() => onSetListPickerMode('chat')}
+                      variant="ghost"
                       className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
                     >
                       <MessageSquare className="h-3.5 w-3.5 text-[var(--cv-ink-muted)]" />
                       <span>Add entire chat to list…</span>
-                    </button>
+                    </Button>
                     {onDeleteMessage && (
                       <>
                         <div className="my-1 border-t border-[var(--cv-border)]" />
-                        <button
+                        <Button
                           type="button"
                           role="menuitem"
                           onClick={() => {
                             onCloseMenu();
                             onDeleteMessage(chatId, msg.message_id);
                           }}
+                          variant="destructive"
                           className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--cv-danger)] hover:bg-[var(--cv-danger-bg)] cursor-pointer"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                           <span>Delete message permanently…</span>
-                        </button>
+                        </Button>
                       </>
                     )}
                   </div>
@@ -281,34 +292,37 @@ export function MessageRow({
                             ? 'Save message reference to:'
                             : 'Save entire chat to:'}
                         </span>
-                        <button
+                        <Button
                           type="button"
                           onClick={() => onSetListPickerMode(null)}
+                          variant="ghost"
+                          size="xs"
                           className="text-[var(--cv-accent)] hover:underline cursor-pointer"
                         >
                           Back
-                        </button>
+                        </Button>
                       </div>
                       <div className="space-y-0.5">
                         {savedLists.map((list) => (
-                          <button
+                          <Button
                             key={list.list_id}
                             type="button"
                             onClick={() => {
                               onAddToList(list.list_id, pickerItem);
                               onCloseMenu();
                             }}
+                            variant="ghost"
                             className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
                           >
                             <span className="truncate">{list.name}</span>
                             <span className="font-mono text-[10px] text-[var(--cv-ink-subtle)]">
                               {list.items.length}
                             </span>
-                          </button>
+                          </Button>
                         ))}
                       </div>
                       <div className="flex gap-1 border-t border-[var(--cv-border)] pt-1.5 px-1">
-                        <input
+                        <Input
                           type="text"
                           value={newListName}
                           onChange={(e) => onChangeNewListName(e.target.value)}
@@ -320,9 +334,9 @@ export function MessageRow({
                             }
                           }}
                           placeholder="New list name…"
-                          className="h-7 flex-1 rounded border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] px-2 text-[11px] text-[var(--cv-ink)] focus:outline-none focus:border-[var(--cv-accent)]"
+                          className="h-8 flex-1 rounded border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] px-2 text-[11px] text-[var(--cv-ink)] focus:outline-none focus:border-[var(--cv-accent)]"
                         />
-                        <button
+                        <Button
                           type="button"
                           aria-label="Create list and add"
                           onClick={() => {
@@ -331,10 +345,11 @@ export function MessageRow({
                             onCloseMenu();
                             onChangeNewListName('');
                           }}
+                          size="icon-sm"
                           className="flex h-7 w-7 items-center justify-center rounded bg-[var(--cv-accent)] text-white cursor-pointer"
                         >
                           <Plus className="h-3.5 w-3.5" />
-                        </button>
+                        </Button>
                       </div>
                     </div>
                   )

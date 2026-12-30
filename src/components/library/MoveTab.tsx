@@ -8,18 +8,25 @@ import {
   movePreflight,
 } from '../../api/client';
 import type { MovePreflight } from '../../types';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import {
-  btnPrimary,
-  btnSecondary,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
   DEFAULT_RULE_STATE,
   errorMessage,
-  inputClass,
   JsonBlock,
+  NONE_VALUE,
   Notice,
   RuleFields,
   RuleState,
   SectionCard,
-  selectClass,
   toCleanupRules,
 } from './shared';
 
@@ -130,42 +137,50 @@ export function MoveTab() {
         )}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label className="space-y-1 text-xs">
+          <div className="space-y-1 text-xs">
             <span className="block font-medium text-[var(--cv-ink-muted)]">
               Vendor source (evict-capable)
             </span>
-            <select
-              value={effectiveSourceId}
-              onChange={(e) => setSourceId(e.target.value)}
-              aria-label="Move source"
+            <Select
+              value={effectiveSourceId || NONE_VALUE}
+              onValueChange={(value) => setSourceId(value === NONE_VALUE ? '' : value)}
               disabled={evictSources.length === 0}
-              className={`${selectClass} w-full`}
             >
-              {evictSources.length === 0 && <option value="">No evict-capable sources</option>}
-              {evictSources.map((source) => (
-                <option key={source.id} value={source.id}>
-                  {source.label || source.vendor || source.id}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="space-y-1 text-xs">
+              <SelectTrigger aria-label="Move source" className="h-8 w-full text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {evictSources.length === 0 && (
+                  <SelectItem value={NONE_VALUE}>No evict-capable sources</SelectItem>
+                )}
+                {evictSources.map((source) => (
+                  <SelectItem key={source.id} value={source.id}>
+                    {source.label || source.vendor || source.id}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1 text-xs">
             <span className="block font-medium text-[var(--cv-ink-muted)]">Preset</span>
-            <select
-              value={presetId}
-              onChange={(e) => setPresetId(e.target.value)}
-              aria-label="Move cleanup preset"
-              className={`${selectClass} w-full`}
+            <Select
+              value={presetId || NONE_VALUE}
+              onValueChange={(value) => setPresetId(value === NONE_VALUE ? '' : value)}
             >
-              <option value="">Custom rules</option>
-              {presets.map((preset) => (
-                <option key={preset.id} value={preset.id}>
-                  {preset.name}
-                  {preset.builtin ? ' (built-in)' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
+              <SelectTrigger aria-label="Move cleanup preset" className="h-8 w-full text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NONE_VALUE}>Custom rules</SelectItem>
+                {presets.map((preset) => (
+                  <SelectItem key={preset.id} value={preset.id}>
+                    {preset.name}
+                    {preset.builtin ? ' (built-in)' : ''}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         </div>
 
         {!presetId && (
@@ -175,66 +190,68 @@ export function MoveTab() {
               <span className="font-medium text-[var(--cv-ink-muted)]">
                 Only sessions older than (days)
               </span>
-              <input
+              <Input
                 type="number"
                 min={0}
                 value={ageDays}
                 onChange={(e) => setAgeDays(e.target.value)}
-                className={`${inputClass} w-20`}
+                className="h-8 w-20 text-xs"
               />
             </label>
           </div>
         )}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <label className="space-y-1 text-xs">
+          <div className="space-y-1 text-xs">
             <span className="block font-medium text-[var(--cv-ink-muted)]">Profile</span>
-            <select
+            <Select
               value={profile}
-              onChange={(e) =>
-                setProfile(e.target.value === 'compact' ? 'compact' : 'readable')
+              onValueChange={(value) =>
+                setProfile(value === 'compact' ? 'compact' : 'readable')
               }
-              aria-label="Move profile"
-              className={`${selectClass} w-full`}
             >
-              <option value="readable">Readable</option>
-              <option value="compact">Compact</option>
-            </select>
-          </label>
+              <SelectTrigger aria-label="Move profile" className="h-8 w-full text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="readable">Readable</SelectItem>
+                <SelectItem value="compact">Compact</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
           <label className="space-y-1 text-xs">
             <span className="block font-medium text-[var(--cv-ink-muted)]">
               Backup retention (days)
             </span>
-            <input
+            <Input
               type="number"
               min={1}
               value={retentionDays}
               onChange={(e) => setRetentionDays(e.target.value)}
-              className={`${inputClass} w-full`}
+              className="h-8 text-xs"
             />
           </label>
         </div>
 
         <div className="space-y-2 rounded-lg border border-[var(--cv-border)] px-3.5 py-3">
           <label className="flex items-center gap-2 text-xs text-[var(--cv-ink)]">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={skipBackup}
-              onChange={(e) => {
-                setSkipBackup(e.target.checked);
-                if (!e.target.checked) setConfirmIrreversible(false);
+              onCheckedChange={(checked) => {
+                const next = checked === true;
+                setSkipBackup(next);
+                if (!next) setConfirmIrreversible(false);
               }}
-              className="h-3.5 w-3.5 rounded accent-[var(--cv-accent)]"
+              className="h-3.5 w-3.5"
             />
             <span>Skip raw backup pack (irreversible)</span>
           </label>
           {skipBackup && (
             <label className="flex items-center gap-2 text-xs text-[var(--cv-warn)]">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={confirmIrreversible}
-                onChange={(e) => setConfirmIrreversible(e.target.checked)}
-                className="h-3.5 w-3.5 rounded accent-[var(--cv-accent)]"
+                onCheckedChange={(checked) => setConfirmIrreversible(checked === true)}
+                className="h-3.5 w-3.5"
               />
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
               <span>I understand this cannot be undone without a raw backup.</span>
@@ -243,26 +260,26 @@ export function MoveTab() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
+          <Button
+            variant="outline"
+            size="sm"
             disabled={busy || !effectiveSourceId}
             onClick={() => preflightMutation.mutate()}
-            className={btnSecondary}
             data-testid="move-preflight-btn"
           >
             <Eye className="h-3.5 w-3.5" />
             <span>{preflightMutation.isPending ? 'Checking…' : 'Run preflight'}</span>
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="default"
+            size="sm"
             disabled={busy || !effectiveSourceId || (skipBackup && !confirmIrreversible)}
             onClick={runExecute}
-            className={btnPrimary}
             data-testid="move-execute-btn"
           >
             <ArrowRightLeft className="h-3.5 w-3.5" />
             <span>{executeMutation.isPending ? 'Moving…' : 'Move / Evict'}</span>
-          </button>
+          </Button>
         </div>
 
         {!selectedSource && effectiveSourceId && (

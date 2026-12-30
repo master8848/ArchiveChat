@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 import type { ConfirmDialogConfig, SnackbarItem } from '../../types/vault';
+import { Button } from './button';
 
 interface SegmentedOption<T extends string> {
   value: T;
@@ -223,29 +224,23 @@ export function ConfirmDialog({
         )}
 
         <div className="mt-6 flex items-center justify-end gap-2">
-          <button
-            type="button"
+          <Button
+            variant="outline"
             onClick={onCancel}
             data-testid="confirm-dialog-cancel"
-            className="rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface)] px-4 py-2 text-xs font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             Cancel
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant={config.destructive ? 'destructive' : 'default'}
             data-testid="confirm-dialog-accept"
             onClick={() => {
               config.onConfirm();
               onCancel();
             }}
-            className={`rounded-lg px-4 py-2 text-xs font-medium text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              config.destructive
-                ? 'bg-[var(--cv-danger)] hover:opacity-90'
-                : 'bg-[var(--cv-accent)] hover:bg-[var(--cv-accent-hover)]'
-            }`}
           >
             {config.confirmLabel}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

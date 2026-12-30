@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 
-import { asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { type BunSQLiteDatabase, drizzle } from "drizzle-orm/bun-sqlite";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
 
@@ -16,7 +16,18 @@ import type {
   DecodedPack,
   ImagePayload,
   JsonObject,
+  LibraryImportCreateInput,
+  LibraryImportDeleteResult,
+  LibraryImportPatch,
+  LibraryImportRecord,
   LibraryPackRecord,
+  LibraryPruneClass,
+  LibraryPruneRequest,
+  LibraryPruneResult,
+  LibrarySearchHit,
+  LibrarySearchRequest,
+  LibrarySearchResult,
+  LibrarySearchScope,
   LibraryStore,
   MbsksaccContainer,
   MbsksaccProfile,
@@ -25,6 +36,7 @@ import type {
   Project,
   Session,
   SessionEvent,
+  SessionMutationResult,
   SessionPage,
   SessionQuery,
   SourceDescriptor,
@@ -38,6 +50,7 @@ import type {
   CleanupTransformSummary,
   CollectionPolicyRecord,
   EvictionAuditRecord,
+  ImportStatus,
   JobRecord,
   JobStatus,
   LibrarySessionMetadata,
@@ -175,7 +188,183 @@ function rowToPack(row: PackRow): LibraryPackRecord {
       ? { cleanup: parseJSON(row.cleanupJson) as CleanupTransformSummary }
       : {}),
     ...(row.deletedAt ? { deletedAt: row.deletedAt } : {}),
+    importId: row.importId ?? null,
   };
+}
+
+function rowToImport(row: typeof schema.imports.$inferSelect): LibraryImportRecord {
+  const options = parseJSON(row.optionsJson) ?? {};
+  const error = parseJSON(row.errorJson);
+  const result = parseJSON(row.resultJson);
+  return {
+    id: row.id,
+    sourceId: row.sourceId,
+    vendor: row.vendor,
+    mode: row.mode === "clear" ? "clear" : "copy",
+    status: row.status as ImportStatus,
+    createdAt: row.createdAt,
+    startedAt: row.startedAt,
+    completedAt: row.completedAt,
+    jobId: row.jobId,
+    packId: row.packId ?? null,
+    totalCount: row.totalCount,
+    importedCount: row.importedCount,
+    failedCount: row.failedCount,
+    skippedCount: row.skippedCount,
+    attemptCount: row.attemptCount,
+    options,
+    optionsJson: row.optionsJson,
+    error,
+    errorJson: error,
+    result,
+    resultJson: result,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function escapeLikePattern(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
+}
+
+function escapeHtmlText(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function parseBoundaryTimestamp(value: string | number | undefined, edge: "start" | "end"): number | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  const asNumber = Number(raw);
+  if (Number.isFinite(asNumber)) return asNumber;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const parsed = Date.parse(`${raw}T${edge === "end" ? "23:59:59.999" : "00:00:00.000"}Z`);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function normalizeListInput(value: string | string[] | undefined): string[] {
+  if (value === undefined) return [];
+  const list = Array.isArray(value) ? value : [value];
+  return Array.from(new Set(list.map((item) => String(item).trim()).filter(Boolean)));
+}
+
+function buildSearchSnippet(rawText: string, terms: string[]): {
+  text: string;
+  html: string;
+  ranges: Array<{ start: number; end: number }>;
+} {
+  const text = rawText ?? "";
+  const haystack = text.toLowerCase();
+  const rawRanges: Array<{ start: number; end: number }> = [];
+  for (const term of terms) {
+    const needle = term.toLowerCase();
+    if (!needle) continue;
+    let cursor = 0;
+    while (rawRanges.length < 200) {
+      const idx = haystack.indexOf(needle, cursor);
+      if (idx < 0) break;
+      rawRanges.push({ start: idx, end: idx + needle.length });
+      cursor = idx + Math.max(1, needle.length);
+    }
+  }
+  rawRanges.sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const range of rawRanges) {
+    const last = merged[merged.length - 1];
+    if (last && range.start <= last.end) {
+      last.end = Math.max(last.end, range.end);
+    } else {
+      merged.push({ ...range });
+    }
+  }
+  const maxSnippet = 320;
+  let windowStart = 0;
+  let windowEnd = Math.min(text.length, 240);
+  if (merged.length) {
+    windowStart = Math.max(0, merged[0].start - 80);
+    windowEnd = Math.min(text.length, Math.max(merged[0].end + 80, windowStart + maxSnippet));
+    if (windowEnd - windowStart > maxSnippet) {
+      windowEnd = windowStart + maxSnippet;
+    }
+  }
+  const prefix = windowStart > 0 ? "…" : "";
+  const suffix = windowEnd < text.length ? "…" : "";
+  const windowText = `${prefix}${text.slice(windowStart, windowEnd)}${suffix}`;
+  const prefixLen = prefix.length;
+  const clippedRanges: Array<{ start: number; end: number }> = [];
+  for (const range of merged) {
+    if (range.end <= windowStart || range.start >= windowEnd) continue;
+    const start = Math.max(range.start, windowStart) - windowStart + prefixLen;
+    const end = Math.min(range.end, windowEnd) - windowStart + prefixLen;
+    if (end > start) clippedRanges.push({ start, end });
+  }
+  let html = "";
+  let cursor = 0;
+  for (const range of clippedRanges) {
+    if (range.start > cursor) html += escapeHtmlText(windowText.slice(cursor, range.start));
+    html += `<mark>${escapeHtmlText(windowText.slice(range.start, range.end))}</mark>`;
+    cursor = range.end;
+  }
+  if (cursor < windowText.length) html += escapeHtmlText(windowText.slice(cursor));
+  if (!html) html = escapeHtmlText(windowText);
+  return { text: windowText, html, ranges: clippedRanges };
+}
+
+const PRUNE_STUBS: Record<LibraryPruneClass, string> = {
+  thinking: "[pruned thinking]",
+  tool_call: "[pruned tool call]",
+  tool_output: "[pruned tool output]",
+};
+
+function isThinkingPartType(type: string): boolean {
+  return type === "reasoning" || type === "thinking";
+}
+
+function isToolPartType(type: string): boolean {
+  return type === "tool" || type.startsWith("tool_") || type === "tool-result" || type === "tool_output";
+}
+
+function toolPartHasOutput(dataJson: string): boolean {
+  try {
+    const parsed = JSON.parse(dataJson) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+    const hasValue = (value: unknown): boolean =>
+      value !== undefined && value !== null && !(typeof value === "string" && value.length === 0);
+    const record = parsed as Record<string, unknown>;
+    if (
+      hasValue(record.output) ||
+      hasValue(record.content) ||
+      hasValue(record.error) ||
+      hasValue(record.result)
+    ) {
+      return true;
+    }
+    const state = record.state;
+    if (state && typeof state === "object" && !Array.isArray(state)) {
+      const stateRecord = state as Record<string, unknown>;
+      return (
+        hasValue(stateRecord.output) ||
+        hasValue(stateRecord.content) ||
+        hasValue(stateRecord.error) ||
+        hasValue(stateRecord.result)
+      );
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function isTerminalImportStatus(status: ImportStatus): boolean {
+  return status === "completed" || status === "partial" || status === "failed" || status === "canceled";
 }
 
 function rowToProject(row: ProjectRow): Project {
@@ -1108,7 +1297,8 @@ export class DrizzleLibraryStore implements LibraryStore {
     return { removedSessions: deleteIds.length };
   }
 
-  private pruneOrphanedAssets(candidateShas: string[]): void {
+  private pruneOrphanedAssets(candidateShas: string[]): number {
+    let removed = 0;
     for (const sha of candidateShas) {
       const stillUsed = this.db
         .select({ id: schema.parts.id })
@@ -1126,6 +1316,7 @@ export class DrizzleLibraryStore implements LibraryStore {
       if (!assetRow) continue;
 
       this.db.delete(schema.assets).where(eq(schema.assets.sha256, sha)).run();
+      removed += 1;
       if (assetRow.storagePath) {
         const base = resolve(this.assetsDir);
         const resolved = resolve(assetRow.storagePath);
@@ -1138,6 +1329,7 @@ export class DrizzleLibraryStore implements LibraryStore {
         }
       }
     }
+    return removed;
   }
 
   async putAsset(asset: {
@@ -1389,7 +1581,10 @@ export class DrizzleLibraryStore implements LibraryStore {
         .get();
       return Number(row?.count ?? 0);
     };
-    const dbSizeBytes = existsSync(this.dbPath) ? statSync(this.dbPath).size : 0;
+    const walPath = `${this.dbPath}-wal`;
+    const dbSizeBytes =
+      (existsSync(this.dbPath) ? statSync(this.dbPath).size : 0) +
+      (existsSync(walPath) ? statSync(walPath).size : 0);
     return {
       packs: countOf(schema.packs),
       projects: countOf(schema.projects),
@@ -2289,6 +2484,1391 @@ export class DrizzleLibraryStore implements LibraryStore {
     };
     this.db.update(schema.evictionAudits).set(row).where(eq(schema.evictionAudits.id, id)).run();
     return this.rowToAudit(row);
+  }
+
+  private refreshPackCounts(packId: string): void {
+    const counts = this.sqlite
+      .query(
+        `SELECT
+           (SELECT COUNT(*) FROM sessions WHERE pack_id = ?) AS sessions,
+           (SELECT COUNT(*) FROM messages WHERE pack_id = ?) AS messages,
+           (SELECT COUNT(*) FROM events WHERE pack_id = ?) AS events,
+           (SELECT COUNT(DISTINCT asset_sha256) FROM parts WHERE pack_id = ? AND asset_sha256 IS NOT NULL) AS assets,
+           (SELECT COALESCE(SUM(LENGTH(COALESCE(text_content, '')) + LENGTH(COALESCE(data_json, ''))), 0) FROM parts WHERE pack_id = ?) AS bytes`,
+      )
+      .get(packId, packId, packId, packId, packId) as {
+      sessions: number;
+      messages: number;
+      events: number;
+      assets: number;
+      bytes: number;
+    };
+    this.db
+      .update(schema.packs)
+      .set({
+        sessionCount: Number(counts.sessions ?? 0),
+        messageCount: Number(counts.messages ?? 0),
+        eventCount: Number(counts.events ?? 0),
+        assetCount: Number(counts.assets ?? 0),
+        byteSize: Number(counts.bytes ?? 0),
+      })
+      .where(eq(schema.packs.id, packId))
+      .run();
+  }
+
+  private lastChanges(): number {
+    const row = this.sqlite.query("SELECT changes() AS count").get() as {
+      count: number;
+    } | null;
+    return Number(row?.count ?? 0);
+  }
+
+  async listImports(): Promise<LibraryImportRecord[]> {
+    const rows = this.db.select().from(schema.imports).orderBy(desc(schema.imports.createdAt)).all();
+    return rows.map(rowToImport);
+  }
+
+  async getImport(id: string): Promise<LibraryImportRecord | null> {
+    const row = this.db.select().from(schema.imports).where(eq(schema.imports.id, id)).get();
+    return row ? rowToImport(row) : null;
+  }
+
+  async getImportPackId(importId: string): Promise<string | null> {
+    const row = this.db.select().from(schema.imports).where(eq(schema.imports.id, importId)).get();
+    if (row?.packId) return row.packId;
+    const pack = this.db
+      .select({ id: schema.packs.id })
+      .from(schema.packs)
+      .where(eq(schema.packs.importId, importId))
+      .all()[0];
+    return pack?.id ?? null;
+  }
+
+  async createImport(input: LibraryImportCreateInput): Promise<LibraryImportRecord> {
+    const vendor = input.vendor?.trim();
+    if (!vendor) throw new Error("Import vendor is required");
+    const now = new Date().toISOString();
+    const status = (input.status ?? "running") as ImportStatus;
+    const startedAt =
+      input.startedAt !== undefined ? input.startedAt : status === "running" ? now : null;
+    const completedAt =
+      input.completedAt !== undefined
+        ? input.completedAt
+        : isTerminalImportStatus(status)
+          ? now
+          : null;
+    const row: typeof schema.imports.$inferInsert = {
+      id: input.id ?? newId("import"),
+      sourceId: input.sourceId ?? null,
+      vendor,
+      mode: input.mode === "clear" ? "clear" : "copy",
+      status,
+      createdAt: input.createdAt ?? now,
+      startedAt,
+      completedAt,
+      jobId: input.jobId ?? null,
+      packId: input.packId ?? null,
+      totalCount: input.totalCount ?? 0,
+      importedCount: input.importedCount ?? 0,
+      failedCount: input.failedCount ?? 0,
+      skippedCount: input.skippedCount ?? 0,
+      attemptCount: input.attemptCount ?? 1,
+      optionsJson: serializeJson(input.options ?? {}) ?? "{}",
+      errorJson: serializeJson(input.errorJson ?? null),
+      resultJson: serializeJson(input.resultJson ?? null),
+      updatedAt: input.updatedAt ?? now,
+    };
+    this.db.insert(schema.imports).values(row).run();
+    return rowToImport(row as typeof schema.imports.$inferSelect);
+  }
+
+  async updateImport(
+    id: string,
+    patch: LibraryImportPatch,
+  ): Promise<LibraryImportRecord | null> {
+    const existing = this.db.select().from(schema.imports).where(eq(schema.imports.id, id)).get();
+    if (!existing) return null;
+    const now = new Date().toISOString();
+    const next: Partial<typeof schema.imports.$inferInsert> = {
+      updatedAt: patch.updatedAt ?? now,
+    };
+    if (patch.sourceId !== undefined) next.sourceId = patch.sourceId;
+    if (patch.vendor !== undefined) next.vendor = patch.vendor;
+    if (patch.mode !== undefined) next.mode = patch.mode === "clear" ? "clear" : "copy";
+    if (patch.status !== undefined) next.status = patch.status;
+    if (patch.startedAt !== undefined) next.startedAt = patch.startedAt;
+    if (patch.completedAt !== undefined) next.completedAt = patch.completedAt;
+    if (patch.jobId !== undefined) next.jobId = patch.jobId;
+    if (patch.packId !== undefined) next.packId = patch.packId;
+    if (patch.totalCount !== undefined) next.totalCount = patch.totalCount;
+    if (patch.importedCount !== undefined) next.importedCount = patch.importedCount;
+    if (patch.failedCount !== undefined) next.failedCount = patch.failedCount;
+    if (patch.skippedCount !== undefined) next.skippedCount = patch.skippedCount;
+    if (patch.attemptCount !== undefined) next.attemptCount = patch.attemptCount;
+    if (patch.options !== undefined) next.optionsJson = serializeJson(patch.options) ?? "{}";
+    const errorPatch = patch.errorJson !== undefined ? patch.errorJson : patch.error;
+    if (errorPatch !== undefined) next.errorJson = serializeJson(errorPatch);
+    const resultPatch = patch.resultJson !== undefined ? patch.resultJson : patch.result;
+    if (resultPatch !== undefined) next.resultJson = serializeJson(resultPatch);
+    const nextStatus = (patch.status ?? existing.status) as ImportStatus;
+    if (patch.completedAt === undefined && !existing.completedAt && isTerminalImportStatus(nextStatus)) {
+      next.completedAt = now;
+    }
+    if (patch.startedAt === undefined && !existing.startedAt && nextStatus === "running") {
+      next.startedAt = now;
+    }
+    this.db.update(schema.imports).set(next).where(eq(schema.imports.id, id)).run();
+    return this.getImport(id);
+  }
+
+  async beginImport(input: {
+    sourceId?: string;
+    vendor: string;
+    mode: "copy" | "clear";
+    filename?: string;
+    options?: JsonObject;
+    jobId?: string;
+  }): Promise<{ import: LibraryImportRecord; packId: string }> {
+    const vendor = input.vendor?.trim();
+    if (!vendor) throw new Error("Import vendor is required");
+    const now = new Date().toISOString();
+    const importId = newId("import");
+    const packId = newId("pack");
+    const packRow: PackInsert = {
+      id: packId,
+      hash: `import:${newId("hash")}`,
+      filename: input.filename?.trim() || `import-${importId}.mbsksacc`,
+      profile: "readable",
+      container: "zip",
+      formatVersion: 1,
+      schemaVersion: 1,
+      scope: "library",
+      vendorsJson: JSON.stringify([vendor]),
+      projectCount: 0,
+      sessionCount: 0,
+      messageCount: 0,
+      eventCount: 0,
+      assetCount: 0,
+      byteSize: 0,
+      importedAt: now,
+      sourceMetaJson:
+        serializeJson({
+          origin: "import",
+          importId,
+          ...(input.sourceId ? { sourceId: input.sourceId } : {}),
+          mode: input.mode === "clear" ? "clear" : "copy",
+        }) ?? "{}",
+      origin: "import",
+      importId,
+    };
+    const importRow: typeof schema.imports.$inferInsert = {
+      id: importId,
+      sourceId: input.sourceId ?? null,
+      vendor,
+      mode: input.mode === "clear" ? "clear" : "copy",
+      status: "running",
+      createdAt: now,
+      startedAt: now,
+      completedAt: null,
+      jobId: input.jobId ?? null,
+      packId,
+      totalCount: 0,
+      importedCount: 0,
+      failedCount: 0,
+      skippedCount: 0,
+      attemptCount: 1,
+      optionsJson: serializeJson(input.options ?? {}) ?? "{}",
+      errorJson: null,
+      resultJson: null,
+      updatedAt: now,
+    };
+    this.sqlite.transaction(() => {
+      this.db.insert(schema.packs).values(packRow).run();
+      this.db.insert(schema.imports).values(importRow).run();
+    })();
+    const inserted = this.db
+      .select()
+      .from(schema.imports)
+      .where(eq(schema.imports.id, importId))
+      .get()!;
+    return { import: rowToImport(inserted), packId };
+  }
+
+  async appendImportSession(
+    importId: string,
+    input: {
+      project?: CanonicalProject;
+      session: CanonicalSession;
+      events?: CanonicalEvent[];
+      messages: CanonicalMessage[];
+      assets?: Map<string, { data: Uint8Array; mime: string; ext: string; name: string | null }>;
+    },
+  ): Promise<{
+    sessionId: string;
+    logicalId: string;
+    messageCount: number;
+    partCount: number;
+    assetCount: number;
+    skipped: boolean;
+  }> {
+    const importRow = this.db
+      .select()
+      .from(schema.imports)
+      .where(eq(schema.imports.id, importId))
+      .get();
+    if (!importRow) throw new Error(`Import not found: ${importId}`);
+    const packId = importRow.packId ?? (await this.getImportPackId(importId));
+    if (!packId) throw new Error(`Import ${importId} has no backing pack`);
+
+    const mappedSessionId = `${packId}:ses:${input.session.id}`;
+    const existing = this.db
+      .select()
+      .from(schema.sessions)
+      .where(
+        or(
+          eq(schema.sessions.id, mappedSessionId),
+          and(
+            eq(schema.sessions.importId, importId),
+            eq(schema.sessions.originVendorSessionId, input.session.id),
+          ),
+        )!,
+      )
+      .all()[0];
+    if (existing) {
+      const counts = this.sqlite
+        .query(
+          `SELECT
+             (SELECT COUNT(*) FROM messages WHERE session_id = ?) AS messages,
+             (SELECT COUNT(*) FROM parts WHERE session_id = ?) AS parts,
+             (SELECT COUNT(DISTINCT asset_sha256) FROM parts WHERE session_id = ? AND asset_sha256 IS NOT NULL) AS assets`,
+        )
+        .get(existing.id, existing.id, existing.id) as {
+        messages: number;
+        parts: number;
+        assets: number;
+      };
+      return {
+        sessionId: existing.id,
+        logicalId: existing.logicalId ?? input.session.logicalId ?? `${input.session.vendor}:${input.session.id}`,
+        messageCount: Number(counts.messages ?? 0),
+        partCount: Number(counts.parts ?? 0),
+        assetCount: Number(counts.assets ?? 0),
+        skipped: true,
+      };
+    }
+
+    const logicalId =
+      input.session.logicalId ?? `${input.session.vendor}:${input.session.id}`;
+    let projectId: string | null = null;
+    let newProjectRow: ProjectInsert | null = null;
+    if (input.project) {
+      const projectLogicalId = input.project.logicalId ?? input.project.id;
+      const mappedProjectId = `${packId}:proj:${input.project.id}`;
+      let projectRow = this.db
+        .select()
+        .from(schema.projects)
+        .where(
+          or(
+            eq(schema.projects.logicalId, projectLogicalId),
+            eq(schema.projects.id, mappedProjectId),
+          )!,
+        )
+        .all()[0];
+      if (!projectRow) {
+        projectRow = this.db
+          .select()
+          .from(schema.projects)
+          .where(
+            and(
+              eq(schema.projects.packId, packId),
+              eq(schema.projects.vendorProjectId, input.project.id),
+            )!,
+          )
+          .all()[0];
+      }
+      if (projectRow) {
+        projectId = projectRow.id;
+      } else {
+        newProjectRow = {
+          id: mappedProjectId,
+          packId,
+          vendorProjectId: input.project.id,
+          logicalId: projectLogicalId,
+          name: input.project.name,
+          worktree: input.project.worktree ?? "",
+          iconColor: input.project.iconColor ?? null,
+          createdAt: parseTimestamp(input.project.createdAt),
+          updatedAt: parseTimestamp(input.project.updatedAt),
+          vendorMetaJson: serializeJson(input.project.vendorMeta),
+          adapter: input.session.vendor,
+          provenanceJson: serializeJson(input.project.provenance),
+        };
+        projectId = mappedProjectId;
+      }
+    } else if (input.session.projectId) {
+      const key = input.session.projectId;
+      const projectRow = this.db
+        .select()
+        .from(schema.projects)
+        .where(
+          or(
+            eq(schema.projects.id, key),
+            eq(schema.projects.logicalId, key),
+            eq(schema.projects.vendorProjectId, key),
+          )!,
+        )
+        .all()[0];
+      if (projectRow) projectId = projectRow.id;
+    }
+
+    let parentId: string | null = null;
+    if (input.session.parentId) {
+      const parentKey = input.session.parentId;
+      const parentRow = this.db
+        .select({ id: schema.sessions.id })
+        .from(schema.sessions)
+        .where(
+          or(
+            eq(schema.sessions.id, parentKey),
+            eq(schema.sessions.logicalId, parentKey),
+            and(
+              eq(schema.sessions.importId, importId),
+              eq(schema.sessions.originVendorSessionId, parentKey),
+            ),
+          )!,
+        )
+        .all()[0];
+      parentId = parentRow?.id ?? `${packId}:ses:${parentKey}`;
+    }
+
+    const sessionRow: SessionInsert = {
+      id: mappedSessionId,
+      packId,
+      projectId,
+      parentId,
+      parentCallId: input.session.parentCallId ?? null,
+      relation: input.session.relation ?? null,
+      title: input.session.title ?? null,
+      summary: input.session.summary ?? null,
+      directory: input.session.directory ?? null,
+      status: input.session.status ?? null,
+      vendor: input.session.vendor,
+      sourcePath: input.session.sourcePath ?? null,
+      createdAt: parseTimestamp(input.session.createdAt),
+      updatedAt: parseTimestamp(input.session.updatedAt),
+      vendorMetaJson: serializeJson(input.session.vendorMeta),
+      logicalId,
+      originVendorSessionId: input.session.id,
+      originVendorProjectId: input.session.projectId ?? null,
+      adapter: input.session.vendor,
+      sourceId:
+        typeof input.session.provenance?.sourceId === "string"
+          ? input.session.provenance.sourceId
+          : null,
+      provenanceJson: serializeJson(input.session.provenance),
+      lifecycle: input.session.lifecycle ?? "imported",
+      hiddenAt: input.session.hidden ? Date.now() : null,
+      trashedAt: input.session.trashed ? Date.now() : null,
+      starred: input.session.starred ? 1 : 0,
+      pinned: input.session.pinned ? 1 : 0,
+      importedAt: new Date().toISOString(),
+      importId,
+    };
+
+    const stagedAssets = input.assets ?? new Map<string, { data: Uint8Array; mime: string; ext: string; name: string | null }>();
+    const { assetRows, writtenPaths } = this.stageAssetsToDisk(stagedAssets);
+    const sessionIdMap = new Map<string, string>([[input.session.id, mappedSessionId]]);
+    const eventRows = buildEventRows(
+      packId,
+      [{ session: input.session, events: input.events ?? [] }],
+      sessionIdMap,
+    );
+    const { messageRows, partRows } = buildMessageAndPartRows(
+      packId,
+      [{ session: input.session, messages: input.messages }],
+      sessionIdMap,
+    );
+
+    try {
+      this.sqlite.transaction(() => {
+        if (newProjectRow) {
+          this.db.insert(schema.projects).values(newProjectRow).run();
+        }
+        batchInsert(assetRows, (chunk) => {
+          this.db.insert(schema.assets).values(chunk).onConflictDoNothing().run();
+        });
+        this.db.insert(schema.sessions).values(sessionRow).run();
+        batchInsert(eventRows, (chunk) => {
+          this.db.insert(schema.events).values(chunk).run();
+        });
+        batchInsert(messageRows, (chunk) => {
+          this.db.insert(schema.messages).values(chunk).run();
+        });
+        batchInsert(partRows, (chunk) => {
+          this.db.insert(schema.parts).values(chunk).run();
+        });
+        this.seedSessionMetadata([sessionRow]);
+        this.refreshPackCounts(packId);
+      })();
+    } catch (error) {
+      for (const path of writtenPaths) {
+        try {
+          unlinkSync(path);
+        } catch {
+          // ignore cleanup failure
+        }
+      }
+      throw error;
+    }
+
+    const referencedAssets = new Set(
+      partRows
+        .map((row) => row.assetSha256)
+        .filter((sha): sha is string => typeof sha === "string" && sha.length > 0),
+    );
+    return {
+      sessionId: mappedSessionId,
+      logicalId,
+      messageCount: messageRows.length,
+      partCount: partRows.length,
+      assetCount: referencedAssets.size || assetRows.length,
+      skipped: false,
+    };
+  }
+
+  async finalizeImport(
+    importId: string,
+    patch: {
+      status: "completed" | "partial" | "failed" | "canceled";
+      importedCount: number;
+      failedCount: number;
+      skippedCount: number;
+      totalCount: number;
+      errorJson?: JsonObject | null;
+      resultJson?: JsonObject | null;
+      completedAt?: string;
+    },
+  ): Promise<LibraryImportRecord | null> {
+    const updated = await this.updateImport(importId, {
+      status: patch.status,
+      importedCount: patch.importedCount,
+      failedCount: patch.failedCount,
+      skippedCount: patch.skippedCount,
+      totalCount: patch.totalCount,
+      errorJson: patch.errorJson,
+      resultJson: patch.resultJson,
+      completedAt: patch.completedAt ?? new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+    if (!updated) return null;
+    const packId = updated.packId ?? (await this.getImportPackId(importId));
+    if (packId) this.refreshPackCounts(packId);
+    return updated;
+  }
+
+  async deleteImportData(id: string): Promise<LibraryImportDeleteResult> {
+    const importRow = this.db.select().from(schema.imports).where(eq(schema.imports.id, id)).get();
+    const packIds = new Set<string>();
+    if (importRow?.packId) packIds.add(importRow.packId);
+    const packsByImport = this.db
+      .select({ id: schema.packs.id })
+      .from(schema.packs)
+      .where(eq(schema.packs.importId, id))
+      .all();
+    for (const row of packsByImport) packIds.add(row.id);
+    const sessionsByImport = this.db
+      .select({
+        id: schema.sessions.id,
+        packId: schema.sessions.packId,
+        projectId: schema.sessions.projectId,
+      })
+      .from(schema.sessions)
+      .where(eq(schema.sessions.importId, id))
+      .all();
+    for (const row of sessionsByImport) packIds.add(row.packId);
+    const packIdList = Array.from(packIds);
+
+    const sessionRows = packIdList.length
+      ? this.db
+          .select({
+            id: schema.sessions.id,
+            packId: schema.sessions.packId,
+            projectId: schema.sessions.projectId,
+          })
+          .from(schema.sessions)
+          .where(
+            or(
+              inArray(schema.sessions.packId, packIdList),
+              eq(schema.sessions.importId, id),
+            )!,
+          )
+          .all()
+      : sessionsByImport;
+    const sessionIds = Array.from(new Set(sessionRows.map((row) => row.id)));
+    if (!importRow && !packIdList.length && !sessionIds.length) {
+      return {
+        deleted: false,
+        importId: id,
+        packs: 0,
+        sessions: 0,
+        messages: 0,
+        parts: 0,
+        events: 0,
+        projects: 0,
+        assets: 0,
+      };
+    }
+
+    const messageCount = sessionIds.length
+      ? Number(
+          this.db
+            .select({ count: sql<number>`count(*)` })
+            .from(schema.messages)
+            .where(inArray(schema.messages.sessionId, sessionIds))
+            .get()?.count ?? 0,
+        )
+      : 0;
+    const partCount = sessionIds.length
+      ? Number(
+          this.db
+            .select({ count: sql<number>`count(*)` })
+            .from(schema.parts)
+            .where(inArray(schema.parts.sessionId, sessionIds))
+            .get()?.count ?? 0,
+        )
+      : 0;
+    const eventCount = sessionIds.length
+      ? Number(
+          this.db
+            .select({ count: sql<number>`count(*)` })
+            .from(schema.events)
+            .where(inArray(schema.events.sessionId, sessionIds))
+            .get()?.count ?? 0,
+        )
+      : 0;
+
+    const projectIds = new Set<string>();
+    for (const row of sessionRows) {
+      if (row.projectId) projectIds.add(row.projectId);
+    }
+    if (packIdList.length) {
+      const projectRows = this.db
+        .select({ id: schema.projects.id })
+        .from(schema.projects)
+        .where(inArray(schema.projects.packId, packIdList))
+        .all();
+      for (const row of projectRows) projectIds.add(row.id);
+    }
+
+    const candidateAssets = sessionIds.length
+      ? this.db
+          .selectDistinct({ sha256: schema.parts.assetSha256 })
+          .from(schema.parts)
+          .where(inArray(schema.parts.sessionId, sessionIds))
+          .all()
+          .map((row) => row.sha256)
+          .filter((sha): sha is string => typeof sha === "string" && SHA256_RE.test(sha))
+      : [];
+
+    let deletedPacks = 0;
+    let deletedProjects = 0;
+    this.sqlite.transaction(() => {
+      for (const packId of packIdList) {
+        deletePackFtsEntries(this.sqlite, packId);
+      }
+      if (packIdList.length) {
+        this.db
+          .delete(schema.packRetention)
+          .where(inArray(schema.packRetention.packId, packIdList))
+          .run();
+        this.db
+          .delete(schema.packs)
+          .where(inArray(schema.packs.id, packIdList))
+          .run();
+        deletedPacks = this.lastChanges();
+      }
+      if (sessionIds.length) {
+        for (const sessionId of sessionIds) {
+          this.sqlite.query("DELETE FROM messages_fts WHERE session_id = ?").run(sessionId);
+          this.sqlite.query("DELETE FROM sessions_fts WHERE session_id = ?").run(sessionId);
+        }
+        this.db.delete(schema.sessions).where(inArray(schema.sessions.id, sessionIds)).run();
+      }
+      for (const projectId of projectIds) {
+        const remaining = this.db
+          .select({ id: schema.sessions.id })
+          .from(schema.sessions)
+          .where(eq(schema.sessions.projectId, projectId))
+          .limit(1)
+          .get();
+        if (remaining) continue;
+        this.db.delete(schema.projects).where(eq(schema.projects.id, projectId)).run();
+        deletedProjects += this.lastChanges();
+      }
+      if (importRow) {
+        this.db.delete(schema.imports).where(eq(schema.imports.id, id)).run();
+      }
+    })();
+
+    const assets = this.pruneOrphanedAssets(candidateAssets);
+    return {
+      deleted: true,
+      importId: id,
+      packs: deletedPacks,
+      sessions: sessionIds.length,
+      messages: messageCount,
+      parts: partCount,
+      events: eventCount,
+      projects: deletedProjects,
+      assets,
+    };
+  }
+
+  async renameSessionTitle(sessionId: string, title: string): Promise<SessionMutationResult> {
+    const key = sessionId.trim();
+    if (!key) return { updated: 0, sessionId: null };
+    const matches = this.db
+      .select({ id: schema.sessions.id })
+      .from(schema.sessions)
+      .where(or(eq(schema.sessions.id, key), eq(schema.sessions.logicalId, key))!)
+      .all();
+    if (!matches.length) return { updated: 0, sessionId: null };
+    const nextTitle = title.trim();
+    this.db
+      .update(schema.sessions)
+      .set({ title: nextTitle })
+      .where(or(eq(schema.sessions.id, key), eq(schema.sessions.logicalId, key))!)
+      .run();
+    return { updated: matches.length, sessionId: matches[0].id };
+  }
+
+  async renameProject(projectIdOrName: string, name: string): Promise<SessionMutationResult> {
+    const key = projectIdOrName.trim();
+    if (!key) return { updated: 0, projectId: null };
+    let matches = this.db
+      .select({ id: schema.projects.id, logicalId: schema.projects.logicalId })
+      .from(schema.projects)
+      .where(
+        or(
+          eq(schema.projects.id, key),
+          eq(schema.projects.logicalId, key),
+          eq(schema.projects.name, key),
+        )!,
+      )
+      .all();
+    if (!matches.length) {
+      const lowered = key.toLowerCase();
+      matches = this.db
+        .select({ id: schema.projects.id, logicalId: schema.projects.logicalId })
+        .from(schema.projects)
+        .where(sql`lower(${schema.projects.name}) = ${lowered}`)
+        .all();
+    }
+    if (!matches.length) return { updated: 0, projectId: null };
+    const ids = Array.from(new Set(matches.map((row) => row.id)));
+    const logicalIds = Array.from(
+      new Set(matches.map((row) => row.logicalId).filter((value): value is string => Boolean(value))),
+    );
+    const nameConditions: SQL[] = [inArray(schema.projects.id, ids)];
+    if (logicalIds.length) nameConditions.push(inArray(schema.projects.logicalId, logicalIds));
+    const targetCond = nameConditions.length === 1 ? nameConditions[0] : or(...nameConditions)!;
+    const nextName = name.trim();
+    this.db
+      .update(schema.projects)
+      .set({ name: nextName, updatedAt: Date.now() })
+      .where(targetCond)
+      .run();
+    const updated = this.lastChanges();
+    return { updated, projectId: matches[0].id };
+  }
+
+  private resolveProjectRow(key: string): ProjectRow | null {
+    const trimmed = key.trim();
+    if (!trimmed) return null;
+    const direct = this.db
+      .select()
+      .from(schema.projects)
+      .where(
+        or(
+          eq(schema.projects.id, trimmed),
+          eq(schema.projects.logicalId, trimmed),
+          eq(schema.projects.name, trimmed),
+          eq(schema.projects.worktree, trimmed),
+        )!,
+      )
+      .all()[0];
+    if (direct) return direct;
+    const lowered = trimmed.toLowerCase();
+    return (
+      this.db
+        .select()
+        .from(schema.projects)
+        .where(
+          sql`lower(${schema.projects.name}) = ${lowered} OR lower(${schema.projects.worktree}) = ${lowered} OR lower(${schema.projects.logicalId}) = ${lowered}`,
+        )
+        .all()[0] ?? null
+    );
+  }
+
+  private createManualProject(name: string, worktree: string): ProjectRow {
+    const id = newId("proj");
+    const now = Date.now();
+    const effectiveWorktree = worktree.trim() || name.trim();
+    const row: ProjectInsert = {
+      id,
+      packId: null,
+      vendorProjectId: `manual:${id}`,
+      logicalId: `manual:${effectiveWorktree.toLowerCase() || id}`,
+      name: name.trim() || effectiveWorktree,
+      worktree: effectiveWorktree,
+      iconColor: null,
+      createdAt: now,
+      updatedAt: now,
+      vendorMetaJson: null,
+      adapter: "manual",
+      sourceId: null,
+      provenanceJson: serializeJson({ origin: "manual", createdBy: "library" }),
+      metadataJson: null,
+    };
+    this.db.insert(schema.projects).values(row).run();
+    return this.db.select().from(schema.projects).where(eq(schema.projects.id, id)).get()!;
+  }
+
+  async moveSessionProject(
+    sessionId: string,
+    target: string | { projectId?: string; projectName?: string; worktree?: string; name?: string },
+  ): Promise<SessionMutationResult> {
+    const key = sessionId.trim();
+    if (!key) return { updated: 0, sessionId: null, projectId: null };
+    const sessionMatches = this.db
+      .select({ id: schema.sessions.id })
+      .from(schema.sessions)
+      .where(or(eq(schema.sessions.id, key), eq(schema.sessions.logicalId, key))!)
+      .all();
+    if (!sessionMatches.length) return { updated: 0, sessionId: null, projectId: null };
+
+    let projectRow: ProjectRow | null = null;
+    let createName = "";
+    let createWorktree = "";
+    if (typeof target === "string") {
+      const lookup = target.trim();
+      if (!lookup) return { updated: 0, sessionId: sessionMatches[0].id, projectId: null };
+      projectRow = this.resolveProjectRow(lookup);
+      createName = lookup.includes("/")
+        ? lookup.split(/[\\/]/).filter(Boolean).pop() || lookup
+        : lookup;
+      createWorktree = lookup;
+    } else {
+      const candidates = [target.projectId, target.projectName, target.name, target.worktree]
+        .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+        .map((value) => value.trim());
+      for (const candidate of candidates) {
+        projectRow = this.resolveProjectRow(candidate);
+        if (projectRow) break;
+      }
+      if (!projectRow) {
+        createName = (target.projectName ?? target.name ?? target.projectId ?? target.worktree ?? "").trim();
+        createWorktree = (target.worktree ?? (target.projectId?.includes("/") ? target.projectId : "") ?? createName).trim() || createName;
+        if (!createName) {
+          return { updated: 0, sessionId: sessionMatches[0].id, projectId: null };
+        }
+      }
+    }
+    if (!projectRow) {
+      projectRow = this.createManualProject(createName, createWorktree);
+    }
+    this.db
+      .update(schema.sessions)
+      .set({ projectId: projectRow.id })
+      .where(or(eq(schema.sessions.id, key), eq(schema.sessions.logicalId, key))!)
+      .run();
+    const updated = this.lastChanges();
+    return { updated, sessionId: sessionMatches[0].id, projectId: projectRow.id };
+  }
+
+  async deleteLibraryMessage(sessionId: string, messageId: string): Promise<SessionMutationResult> {
+    const sessionKey = sessionId.trim();
+    const messageKey = messageId.trim();
+    if (!sessionKey || !messageKey) {
+      return { deleted: 0, sessionId: sessionKey || null, messageId: messageKey || null };
+    }
+    const sessionRow = this.db
+      .select({ id: schema.sessions.id })
+      .from(schema.sessions)
+      .where(or(eq(schema.sessions.id, sessionKey), eq(schema.sessions.logicalId, sessionKey))!)
+      .all()[0];
+    const resolvedSessionId = sessionRow?.id ?? sessionKey;
+    const messageRow = this.db
+      .select({ id: schema.messages.id })
+      .from(schema.messages)
+      .where(
+        and(
+          eq(schema.messages.id, messageKey),
+          eq(schema.messages.sessionId, resolvedSessionId),
+        )!,
+      )
+      .get();
+    if (!messageRow) {
+      return { deleted: 0, sessionId: resolvedSessionId, messageId: messageKey, parts: 0 };
+    }
+    const partRows = this.db
+      .select({ id: schema.parts.id, assetSha256: schema.parts.assetSha256 })
+      .from(schema.parts)
+      .where(eq(schema.parts.messageId, messageKey))
+      .all();
+    const candidateAssets = partRows
+      .map((row) => row.assetSha256)
+      .filter((sha): sha is string => typeof sha === "string" && SHA256_RE.test(sha));
+    this.sqlite.transaction(() => {
+      this.sqlite.query("DELETE FROM messages_fts WHERE message_id = ?").run(messageKey);
+      this.db
+        .update(schema.messages)
+        .set({ parentId: null })
+        .where(eq(schema.messages.parentId, messageKey))
+        .run();
+      this.db.delete(schema.parts).where(eq(schema.parts.messageId, messageKey)).run();
+      this.db.delete(schema.messages).where(eq(schema.messages.id, messageKey)).run();
+    })();
+    const assets = this.pruneOrphanedAssets(candidateAssets);
+    return {
+      deleted: 1,
+      sessionId: resolvedSessionId,
+      messageId: messageKey,
+      parts: partRows.length,
+      assets,
+    };
+  }
+
+  async deleteLibrarySession(sessionId: string): Promise<SessionMutationResult> {
+    const key = sessionId.trim();
+    if (!key) return { deleted: 0, sessionId: null };
+    const allSessions = this.db
+      .select({
+        id: schema.sessions.id,
+        parentId: schema.sessions.parentId,
+        logicalId: schema.sessions.logicalId,
+        vendor: schema.sessions.vendor,
+        originVendorSessionId: schema.sessions.originVendorSessionId,
+      })
+      .from(schema.sessions)
+      .all();
+    const roots = allSessions.filter(
+      (row) => row.id === key || row.logicalId === key || row.originVendorSessionId === key,
+    );
+    if (!roots.length) return { deleted: 0, sessionId: null };
+    const childrenByParent = new Map<string, string[]>();
+    for (const row of allSessions) {
+      if (!row.parentId) continue;
+      const children = childrenByParent.get(row.parentId) ?? [];
+      children.push(row.id);
+      childrenByParent.set(row.parentId, children);
+    }
+    const toDelete = new Set<string>();
+    const queue: string[] = [];
+    for (const row of roots) {
+      if (toDelete.has(row.id)) continue;
+      toDelete.add(row.id);
+      queue.push(row.id);
+    }
+    while (queue.length) {
+      const current = queue.shift() as string;
+      for (const child of childrenByParent.get(current) ?? []) {
+        if (toDelete.has(child)) continue;
+        toDelete.add(child);
+        queue.push(child);
+      }
+    }
+    const deleteIds = Array.from(toDelete);
+    const deleteRows = allSessions.filter((row) => toDelete.has(row.id));
+    const logicalIds = new Set<string>();
+    for (const row of deleteRows) {
+      if (row.logicalId) logicalIds.add(row.logicalId);
+      logicalIds.add(`${row.vendor}:${row.id}`);
+    }
+    const messageCount = Number(
+      this.db
+        .select({ count: sql<number>`count(*)` })
+        .from(schema.messages)
+        .where(inArray(schema.messages.sessionId, deleteIds))
+        .get()?.count ?? 0,
+    );
+    const partRows = this.db
+      .select({ count: sql<number>`count(*)` })
+      .from(schema.parts)
+      .where(inArray(schema.parts.sessionId, deleteIds))
+      .get();
+    const partCount = Number(partRows?.count ?? 0);
+    const eventRow = this.db
+      .select({ count: sql<number>`count(*)` })
+      .from(schema.events)
+      .where(inArray(schema.events.sessionId, deleteIds))
+      .get();
+    const eventCount = Number(eventRow?.count ?? 0);
+    const logicalList = Array.from(logicalIds);
+    let metadataDeleted = 0;
+    let tagsDeleted = 0;
+    if (logicalList.length) {
+      this.db
+        .delete(schema.sessionMetadata)
+        .where(inArray(schema.sessionMetadata.logicalSessionId, logicalList))
+        .run();
+      metadataDeleted = this.lastChanges();
+      this.db
+        .delete(schema.sessionTags)
+        .where(inArray(schema.sessionTags.logicalSessionId, logicalList))
+        .run();
+      tagsDeleted = this.lastChanges();
+    }
+    const removed = await this.deleteSessions(deleteIds);
+    return {
+      deleted: removed.removedSessions,
+      sessionId: roots[0].id,
+      sessions: removed.removedSessions,
+      messages: messageCount,
+      parts: partCount,
+      events: eventCount,
+      metadata: metadataDeleted,
+      tags: tagsDeleted,
+    };
+  }
+
+  async pruneLibraryParts(request: LibraryPruneRequest): Promise<LibraryPruneResult> {
+    const requested =
+      request.classes && request.classes.length
+        ? request.classes
+        : (["thinking", "tool_call", "tool_output"] as LibraryPruneClass[]);
+    const classes = new Set<LibraryPruneClass>(
+      requested.filter(
+        (value): value is LibraryPruneClass =>
+          value === "thinking" || value === "tool_call" || value === "tool_output",
+      ),
+    );
+    const emptyResult: LibraryPruneResult = {
+      matchedParts: 0,
+      affectedMessages: 0,
+      affectedSessions: 0,
+      prunedParts: 0,
+      preview: Boolean(request.preview),
+      byClass: { thinking: 0, tool_call: 0, tool_output: 0 },
+    };
+    if (!classes.size) return emptyResult;
+
+    const classConditions: SQL[] = [];
+    if (classes.has("thinking")) {
+      classConditions.push(sql`${schema.parts.type} IN ('reasoning','thinking')`);
+    }
+    const toolTypeSql = sql`(${schema.parts.type} = 'tool' OR ${schema.parts.type} LIKE 'tool%')`;
+    if (classes.has("tool_call")) classConditions.push(toolTypeSql);
+    if (classes.has("tool_output")) {
+      classConditions.push(
+        sql`${toolTypeSql} AND (${schema.parts.dataJson} LIKE ${'%"output"%'} OR ${schema.parts.dataJson} LIKE ${'%"content"%'} OR ${schema.parts.dataJson} LIKE ${'%"error"%'} OR ${schema.parts.dataJson} LIKE ${'%"result"%'})`,
+      );
+    }
+    const conditions: SQL[] = [
+      classConditions.length === 1 ? classConditions[0] : or(...classConditions)!,
+    ];
+    const scope = request.scope ?? {};
+    const combinedSessionKeys = Array.from(
+      new Set([
+        ...normalizeListInput(scope.sessionIds),
+        ...normalizeListInput(scope.logicalSessionIds),
+      ]),
+    );
+    if (combinedSessionKeys.length) {
+      conditions.push(
+        or(
+          inArray(schema.sessions.id, combinedSessionKeys),
+          inArray(schema.sessions.logicalId, combinedSessionKeys),
+          inArray(schema.sessions.originVendorSessionId, combinedSessionKeys),
+        )!,
+      );
+    }
+    const searchIds = normalizeListInput(scope.searchIds);
+    if (searchIds.length) {
+      conditions.push(
+        or(
+          inArray(schema.sessions.id, searchIds),
+          inArray(schema.sessions.logicalId, searchIds),
+          inArray(schema.parts.messageId, searchIds),
+          inArray(schema.parts.id, searchIds),
+        )!,
+      );
+    }
+    const messageIdsFilter = normalizeListInput(scope.messageIds);
+    if (messageIdsFilter.length) {
+      conditions.push(inArray(schema.parts.messageId, messageIdsFilter));
+    }
+    const partIdsFilter = normalizeListInput(scope.partIds);
+    if (partIdsFilter.length) {
+      conditions.push(inArray(schema.parts.id, partIdsFilter));
+    }
+    const projectIds = normalizeListInput(scope.projectIds);
+    if (projectIds.length) {
+      conditions.push(
+        or(
+          inArray(schema.sessions.projectId, projectIds),
+          sql`${schema.sessions.projectId} IN (SELECT id FROM projects WHERE logical_id IN (${sql.join(projectIds.map((id) => sql`${id}`), sql`, `)}))`,
+        )!,
+      );
+    }
+    const tagNames = normalizeListInput(scope.tagNames);
+    if (tagNames.length) {
+      conditions.push(
+        sql`EXISTS (SELECT 1 FROM session_tags st INNER JOIN tags t ON t.id = st.tag_id WHERE st.logical_session_id = COALESCE(${schema.sessions.logicalId}, ${schema.sessions.vendor} || ':' || ${schema.sessions.id}) AND t.name IN (${sql.join(tagNames.map((name) => sql`${name}`), sql`, `)}))`,
+      );
+    }
+    const whereCond = conditions.length === 1 ? conditions[0] : and(...conditions)!;
+    const candidates = this.db
+      .select({
+        id: schema.parts.id,
+        type: schema.parts.type,
+        dataJson: schema.parts.dataJson,
+        messageId: schema.parts.messageId,
+        sessionId: schema.parts.sessionId,
+      })
+      .from(schema.parts)
+      .innerJoin(schema.sessions, eq(schema.parts.sessionId, schema.sessions.id))
+      .where(whereCond)
+      .all();
+
+    const byClass: Record<LibraryPruneClass, number> = {
+      thinking: 0,
+      tool_call: 0,
+      tool_output: 0,
+    };
+    const idsByClass: Record<LibraryPruneClass, string[]> = {
+      thinking: [],
+      tool_call: [],
+      tool_output: [],
+    };
+    const messageIds = new Set<string>();
+    const sessionIds = new Set<string>();
+    let matchedParts = 0;
+    for (const row of candidates) {
+      let cls: LibraryPruneClass | null = null;
+      if (isThinkingPartType(row.type)) {
+        if (classes.has("thinking")) cls = "thinking";
+      } else if (isToolPartType(row.type)) {
+        const hasOutput = toolPartHasOutput(row.dataJson);
+        if (classes.has("tool_call") && classes.has("tool_output")) {
+          cls = hasOutput ? "tool_output" : "tool_call";
+        } else if (classes.has("tool_output")) {
+          cls = hasOutput ? "tool_output" : null;
+        } else if (classes.has("tool_call")) {
+          cls = "tool_call";
+        }
+      }
+      if (!cls) continue;
+      byClass[cls] += 1;
+      idsByClass[cls].push(row.id);
+      matchedParts += 1;
+      messageIds.add(row.messageId);
+      sessionIds.add(row.sessionId);
+    }
+    const preview = Boolean(request.preview);
+    let prunedParts = 0;
+    if (!preview && matchedParts > 0) {
+      this.sqlite.transaction(() => {
+        for (const cls of ["thinking", "tool_call", "tool_output"] as LibraryPruneClass[]) {
+          const ids = idsByClass[cls];
+          if (!ids.length) continue;
+          const stub = PRUNE_STUBS[cls];
+          for (let i = 0; i < ids.length; i += INSERT_BATCH_SIZE) {
+            const chunk = ids.slice(i, i + INSERT_BATCH_SIZE);
+            this.db
+              .update(schema.parts)
+              .set({ textContent: stub, dataJson: "{}" })
+              .where(inArray(schema.parts.id, chunk))
+              .run();
+            prunedParts += this.lastChanges();
+          }
+        }
+      })();
+    }
+    return {
+      matchedParts,
+      affectedMessages: messageIds.size,
+      affectedSessions: sessionIds.size,
+      prunedParts: preview ? 0 : prunedParts,
+      preview,
+      byClass,
+    };
+  }
+
+  async searchLibrary(request: LibrarySearchRequest): Promise<LibrarySearchResult> {
+    const req = request ?? {};
+    const qRaw = (req.q ?? req.query ?? "").trim();
+    const terms = qRaw.split(/\s+/).filter(Boolean);
+    const tags = new Set<string>(normalizeListInput(req.tags));
+    const excludeTags = new Set<string>(normalizeListInput(req.excludeTags));
+    const providers = new Set<string>(normalizeListInput(req.provider));
+    const vendors = new Set<string>(normalizeListInput(req.vendor));
+    const scopes = new Set<LibrarySearchScope>();
+    for (const item of req.roles ?? []) scopes.add(item);
+    for (const item of req.scopes ?? []) scopes.add(item);
+    if (req.scope && req.scope !== "all" && req.scope !== "title") scopes.add(req.scope);
+    let titleOnly = req.scope === "title";
+    let pinned = Boolean(req.pinned);
+    let hasAssets = Boolean(req.hasAssets);
+    let ascii = Boolean(req.ascii);
+    let before = req.before;
+    let after = req.after;
+    let includeHidden = Boolean(req.includeHidden);
+    let includeTrashed = Boolean(req.includeTrashed);
+    let includePurged = Boolean(req.includePurged);
+    const projectTerms: string[] = [];
+
+    for (const token of req.tokens ?? []) {
+      if (!token || typeof token !== "object") continue;
+      const key = String(token.key ?? "").trim().toLowerCase();
+      const value = String(token.value ?? "").trim();
+      if (!key || !value) continue;
+      if (key === "tag") tags.add(value);
+      else if (key === "excludetag" || key === "exclude_tag") excludeTags.add(value);
+      else if (key === "provider") providers.add(value);
+      else if (key === "vendor") vendors.add(value);
+      else if (key === "project") projectTerms.push(value);
+      else if (key === "before") before = before ?? value;
+      else if (key === "after") after = after ?? value;
+      else if (key === "is") {
+        const lower = value.toLowerCase();
+        if (lower === "pinned") pinned = true;
+        else if (lower === "ascii") ascii = true;
+        else if (lower === "hidden") includeHidden = true;
+      } else if (key === "has") {
+        const lower = value.toLowerCase();
+        if (lower === "thinking") scopes.add("thinking");
+        else if (lower === "tools" || lower === "tool_call" || lower === "tool_output") {
+          scopes.add("tools");
+        } else if (lower === "attachment" || lower === "attachments" || lower === "assets") {
+          hasAssets = true;
+        }
+      }
+    }
+
+    const conditions: SQL[] = [];
+    const visibilityParts: SQL[] = [];
+    if (!includeHidden) visibilityParts.push(sql`sm.hidden = 1`);
+    if (!includeTrashed) visibilityParts.push(sql`sm.trashed = 1`);
+    if (!includePurged) visibilityParts.push(sql`sm.lifecycle = 'purged'`);
+    if (visibilityParts.length) {
+      const logicalExpr = sql`COALESCE(${schema.sessions.logicalId}, ${schema.sessions.vendor} || ':' || ${schema.sessions.id})`;
+      conditions.push(
+        sql`NOT EXISTS (SELECT 1 FROM session_metadata sm WHERE sm.logical_session_id = ${logicalExpr} AND (${sql.join(visibilityParts, sql` OR `)}))`,
+      );
+    }
+    const projectIds = Array.from(
+      new Set(
+        [
+          ...(req.projectId ? [req.projectId] : []),
+          ...(req.projectIds ?? []),
+        ]
+          .map((id) => id.trim())
+          .filter(Boolean),
+      ),
+    );
+    if (projectIds.length) {
+      conditions.push(
+        or(
+          inArray(schema.sessions.projectId, projectIds),
+          sql`${schema.sessions.projectId} IN (SELECT id FROM projects WHERE logical_id IN (${sql.join(projectIds.map((id) => sql`${id}`), sql`, `)}))`,
+        )!,
+      );
+    }
+    for (const term of projectTerms) {
+      const pattern = `%${escapeLikePattern(term.toLowerCase())}%`;
+      conditions.push(
+        sql`(lower(COALESCE(${schema.projects.name}, '')) LIKE ${pattern} ESCAPE '\\' OR lower(COALESCE(${schema.projects.worktree}, '')) LIKE ${pattern} ESCAPE '\\' OR lower(COALESCE(${schema.projects.logicalId}, '')) LIKE ${pattern} ESCAPE '\\')`,
+      );
+    }
+    if (providers.size) {
+      const list = Array.from(providers);
+      conditions.push(
+        or(
+          ...list.map((value) => {
+            const pattern = `%${escapeLikePattern(value.toLowerCase())}%`;
+            return sql`(lower(COALESCE(${schema.messages.providerId}, '')) LIKE ${pattern} ESCAPE '\\' OR lower(COALESCE(${schema.sessions.vendor}, '')) LIKE ${pattern} ESCAPE '\\')`;
+          }),
+        )!,
+      );
+    }
+    if (vendors.size) {
+      const list = Array.from(vendors);
+      conditions.push(
+        or(
+          ...list.map((value) => {
+            const pattern = `%${escapeLikePattern(value.toLowerCase())}%`;
+            return sql`lower(COALESCE(${schema.sessions.vendor}, '')) LIKE ${pattern} ESCAPE '\\'`;
+          }),
+        )!,
+      );
+    }
+    if (tags.size) {
+      const list = Array.from(tags);
+      const tagList = sql.join(list.map((name) => sql`${name}`), sql`, `);
+      if (req.tagMatchMode === "all" && list.length > 1) {
+        conditions.push(
+          sql`COALESCE(${schema.sessions.logicalId}, ${schema.sessions.vendor} || ':' || ${schema.sessions.id}) IN (SELECT st.logical_session_id FROM session_tags st INNER JOIN tags t ON t.id = st.tag_id WHERE t.name IN (${tagList}) GROUP BY st.logical_session_id HAVING COUNT(DISTINCT t.name) = ${list.length})`,
+        );
+      } else {
+        conditions.push(
+          sql`COALESCE(${schema.sessions.logicalId}, ${schema.sessions.vendor} || ':' || ${schema.sessions.id}) IN (SELECT st.logical_session_id FROM session_tags st INNER JOIN tags t ON t.id = st.tag_id WHERE t.name IN (${tagList}))`,
+        );
+      }
+    }
+    if (excludeTags.size) {
+      const list = Array.from(excludeTags);
+      conditions.push(
+        sql`COALESCE(${schema.sessions.logicalId}, ${schema.sessions.vendor} || ':' || ${schema.sessions.id}) NOT IN (SELECT st.logical_session_id FROM session_tags st INNER JOIN tags t ON t.id = st.tag_id WHERE t.name IN (${sql.join(list.map((name) => sql`${name}`), sql`, `)}))`,
+      );
+    }
+    if (scopes.size) {
+      const scopeConditions: SQL[] = [];
+      for (const scope of scopes) {
+        if (scope === "user") {
+          scopeConditions.push(eq(schema.messages.role, "user"));
+        } else if (scope === "assistant") {
+          scopeConditions.push(
+            and(
+              eq(schema.messages.role, "assistant"),
+              sql`${schema.parts.type} NOT IN ('reasoning','thinking','tool','tool_result','tool-result','tool-output')`,
+            )!,
+          );
+        } else if (scope === "tools") {
+          scopeConditions.push(
+            or(
+              sql`${schema.parts.type} IN ('tool','tool_result','tool-result','tool-output')`,
+              inArray(schema.messages.role, ["tool", "toolResult", "tool_result"]),
+            )!,
+          );
+        } else if (scope === "thinking") {
+          scopeConditions.push(sql`${schema.parts.type} IN ('reasoning','thinking')`);
+        }
+      }
+      if (scopeConditions.length === 1) conditions.push(scopeConditions[0]);
+      else if (scopeConditions.length > 1) conditions.push(or(...scopeConditions)!);
+    }
+    const fullHaystack = sql`COALESCE(${schema.parts.textContent}, '') || ' ' || COALESCE(${schema.parts.toolName}, '') || ' ' || COALESCE(${schema.sessions.title}, '') || ' ' || COALESCE(${schema.sessions.summary}, '') || ' ' || COALESCE(${schema.messages.agent}, '') || ' ' || COALESCE(${schema.messages.modelId}, '') || ' ' || COALESCE(${schema.messages.providerId}, '') || ' ' || COALESCE(${schema.messages.role}, '') || ' ' || COALESCE(${schema.messages.kind}, '')`;
+    const titleHaystack = sql`COALESCE(${schema.sessions.title}, '') || ' ' || COALESCE(${schema.sessions.summary}, '')`;
+    const haystack = titleOnly ? titleHaystack : fullHaystack;
+    for (const term of terms) {
+      conditions.push(
+        sql`${haystack} LIKE ${`%${escapeLikePattern(term)}%`} ESCAPE '\\'`,
+      );
+    }
+    if (ascii) {
+      conditions.push(
+        sql`length(CAST(${haystack} AS BLOB)) = length(${haystack})`,
+      );
+    }
+    const beforeTs = parseBoundaryTimestamp(before, "end");
+    if (beforeTs !== null) {
+      conditions.push(
+        sql`COALESCE(${schema.messages.createdAt}, ${schema.sessions.updatedAt}, ${schema.sessions.createdAt}, 0) <= ${beforeTs}`,
+      );
+    }
+    const afterTs = parseBoundaryTimestamp(after, "start");
+    if (afterTs !== null) {
+      conditions.push(
+        sql`COALESCE(${schema.messages.createdAt}, ${schema.sessions.updatedAt}, ${schema.sessions.createdAt}, 0) >= ${afterTs}`,
+      );
+    }
+    if (pinned) conditions.push(eq(schema.sessions.pinned, 1));
+    if (hasAssets) {
+      conditions.push(
+        sql`EXISTS (SELECT 1 FROM parts p2 WHERE p2.session_id = ${schema.sessions.id} AND p2.asset_sha256 IS NOT NULL)`,
+      );
+    }
+
+    const page = Math.max(1, Math.floor(Number(req.page ?? 1)) || 1);
+    const limit = Math.min(200, Math.max(1, Math.floor(Number(req.limit ?? 25)) || 25));
+    const offset = (page - 1) * limit;
+    const whereCond = conditions.length === 1 ? conditions[0] : and(...conditions)!;
+
+    const totalRow = this.db
+      .select({ count: sql<number>`count(*)` })
+      .from(schema.parts)
+      .innerJoin(schema.messages, eq(schema.parts.messageId, schema.messages.id))
+      .innerJoin(schema.sessions, eq(schema.parts.sessionId, schema.sessions.id))
+      .leftJoin(schema.projects, eq(schema.sessions.projectId, schema.projects.id))
+      .where(whereCond)
+      .get();
+    const total = Number(totalRow?.count ?? 0);
+    if (total === 0) {
+      return { hits: [], total: 0, page, limit, hasMore: false };
+    }
+    const rows = this.db
+      .select({
+        sessionId: schema.sessions.id,
+        logicalId: schema.sessions.logicalId,
+        title: schema.sessions.title,
+        vendor: schema.sessions.vendor,
+        projectId: schema.sessions.projectId,
+        projectName: schema.projects.name,
+        sessionUpdatedAt: schema.sessions.updatedAt,
+        messageId: schema.messages.id,
+        role: schema.messages.role,
+        providerId: schema.messages.providerId,
+        messageCreatedAt: schema.messages.createdAt,
+        partId: schema.parts.id,
+        partType: schema.parts.type,
+        textContent: schema.parts.textContent,
+        toolName: schema.parts.toolName,
+      })
+      .from(schema.parts)
+      .innerJoin(schema.messages, eq(schema.parts.messageId, schema.messages.id))
+      .innerJoin(schema.sessions, eq(schema.parts.sessionId, schema.sessions.id))
+      .leftJoin(schema.projects, eq(schema.sessions.projectId, schema.projects.id))
+      .where(whereCond)
+      .orderBy(
+        sql`COALESCE(${schema.messages.createdAt}, ${schema.sessions.updatedAt}, ${schema.sessions.createdAt}, 0) DESC`,
+        asc(schema.messages.ordinal),
+        asc(schema.parts.ordinal),
+        asc(schema.parts.id),
+      )
+      .limit(limit)
+      .offset(offset)
+      .all();
+
+    const messageIds = Array.from(new Set(rows.map((row) => row.messageId)));
+    const partTypesByMessage = new Map<string, string[]>();
+    if (messageIds.length) {
+      const typeRows = this.db
+        .selectDistinct({ messageId: schema.parts.messageId, type: schema.parts.type })
+        .from(schema.parts)
+        .where(inArray(schema.parts.messageId, messageIds))
+        .all();
+      for (const typeRow of typeRows) {
+        const list = partTypesByMessage.get(typeRow.messageId) ?? [];
+        list.push(typeRow.type);
+        partTypesByMessage.set(typeRow.messageId, list);
+      }
+    }
+    const hits: LibrarySearchHit[] = rows.map((row) => {
+      const rawText = (row.textContent ?? "").trim() || row.toolName || row.title || "";
+      const snippet = buildSearchSnippet(rawText, terms);
+      return {
+        sessionId: row.sessionId,
+        ...(row.logicalId ? { logicalId: row.logicalId } : {}),
+        chatMessageId: row.messageId,
+        messageId: row.messageId,
+        partId: row.partId,
+        role: row.role,
+        kind: row.partType,
+        snippet: snippet.html,
+        matchRanges: snippet.ranges,
+        snippetData: snippet,
+        timestamp: row.messageCreatedAt ?? row.sessionUpdatedAt ?? null,
+        projectId: row.projectId,
+        projectName: row.projectName,
+        title: row.title,
+        provider: row.providerId ?? row.vendor ?? null,
+        providerId: row.providerId,
+        vendor: row.vendor,
+        partTypes: partTypesByMessage.get(row.messageId) ?? [row.partType],
+      };
+    });
+    return { hits, total, page, limit, hasMore: offset + hits.length < total };
   }
 
   close(): void {

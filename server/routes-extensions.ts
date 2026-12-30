@@ -10,6 +10,11 @@ import type {
   CleanupTransformSummary,
   CollectionPolicyRecord,
   JobRecord,
+  LibraryPruneClass,
+  LibraryPruneRequest,
+  LibraryPruneScope,
+  LibrarySearchRequest,
+  LibrarySearchScope,
   LibrarySessionMetadata,
   MbsksaccProfile,
   SessionLifecycle,
@@ -20,6 +25,11 @@ import type { ArchiveManager } from "./library/archive-service";
 import { CopyCollectionService } from "./library/collection-service";
 import type { MoveEvictService } from "./library/move-service";
 import type { SourceHub } from "./library/source-hub";
+import {
+  StreamImportService,
+  type StreamImportDateFilter,
+  type StreamImportInput,
+} from "./library/stream-import";
 import { buildStandaloneHtml } from "./standalone";
 
 export type ExtensionContext = {
@@ -677,6 +687,39 @@ async function handleArchiveRoutes(
           validationMode: input.mode,
           origin: input.origin,
         });
+    try {
+      if (ctx.library?.createImport) {
+        const record = result as unknown as {
+          pack?: { id?: string; sessionCount?: number };
+          deduplicated?: boolean;
+        };
+        const sessionCount = Number(record.pack?.sessionCount ?? 0);
+        await ctx.library.createImport({
+          vendor: "archive",
+          sourceId: input.filename ?? input.path ?? "archive",
+          mode: "copy",
+          status: "completed",
+          completedAt: new Date().toISOString(),
+          totalCount: sessionCount,
+          importedCount: record.deduplicated ? 0 : sessionCount,
+          skippedCount: record.deduplicated ? sessionCount : 0,
+          failedCount: 0,
+          packId: record.pack?.id ?? null,
+          options: {
+            origin: "file",
+            filename: input.filename ?? null,
+            path: input.path ?? null,
+          },
+          resultJson: {
+            packId: record.pack?.id ?? null,
+            sessionCount,
+            deduplicated: record.deduplicated === true,
+          },
+        });
+      }
+    } catch {
+      /* import history is best effort for archive files */
+    }
     return json({ ok: true, ...result });
   }
   const archiveMatch = pathname.match(/^\/api\/archives\/([^/]+)$/);
@@ -1626,6 +1669,451 @@ function normalizeTokens(raw: unknown): JsonBody[] {
   );
 }
 
+const PRUNE_CLASSES: LibraryPruneClass[] = ["thinking", "tool_call", "tool_output"];
+
+function parsePruneClasses(
+  raw: unknown,
+  fallback: LibraryPruneClass[] = ["thinking"],
+): LibraryPruneClass[] {
+  if (!Array.isArray(raw)) return fallback;
+  const values = raw
+    .map((value) => String(value ?? "").trim())
+    .filter((value): value is LibraryPruneClass =>
+      (PRUNE_CLASSES as string[]).includes(value),
+    );
+  return values.length ? Array.from(new Set(values)) : fallback;
+}
+
+function stringList(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const values = raw
+    .filter((value): value is string => typeof value === "string")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  return values.length ? values : undefined;
+}
+
+function parsePruneScope(raw: unknown): LibraryPruneScope | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as JsonBody;
+  const scope: LibraryPruneScope = {
+    ...(stringList(record.sessionIds) ? { sessionIds: stringList(record.sessionIds) } : {}),
+    ...(stringList(record.logicalSessionIds)
+      ? { logicalSessionIds: stringList(record.logicalSessionIds) }
+      : {}),
+    ...(stringList(record.projectIds) ? { projectIds: stringList(record.projectIds) } : {}),
+    ...(stringList(record.tagNames) ? { tagNames: stringList(record.tagNames) } : {}),
+    ...(stringList(record.searchIds) ? { searchIds: stringList(record.searchIds) } : {}),
+    ...(stringList(record.messageIds) ? { messageIds: stringList(record.messageIds) } : {}),
+    ...(stringList(record.partIds) ? { partIds: stringList(record.partIds) } : {}),
+  };
+  return Object.keys(scope).length ? scope : undefined;
+}
+
+function parseImportWindow(raw: unknown): StreamImportDateFilter | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as JsonBody;
+  const value = Number(record.value);
+  const unit = String(record.unit ?? "days").toLowerCase() === "hours" ? "hours" : "days";
+  if (!Number.isFinite(value) || value <= 0) return undefined;
+  return { value, unit };
+}
+
+async function resolveStreamImportRequest(
+  url: URL,
+  body: JsonBody,
+  ctx: ExtensionContext,
+): Promise<{
+  input: StreamImportInput;
+  mode: "copy" | "clear";
+  selection: JsonBody;
+}> {
+  const library = ctx.library;
+  if (!library) throw new StoreError("Library is not available", 403);
+  const explicitSourceId =
+    typeof body.sourceId === "string" && body.sourceId.trim()
+      ? body.sourceId.trim()
+      : url.searchParams.get("source") ?? undefined;
+  const resolved = explicitSourceId
+    ? { store: ctx.sourceHub.getStore(explicitSourceId), sourceId: explicitSourceId }
+    : ctx.sourceHub.resolveRequestSource(url);
+  const sourceStore = resolved.store;
+  const sourceId = explicitSourceId ?? resolved.sourceId ?? sourceStore.id;
+  const mode: "copy" | "clear" = body.mode === "clear" ? "clear" : "copy";
+  const rawSelection =
+    body.selection && typeof body.selection === "object" && !Array.isArray(body.selection)
+      ? (body.selection as JsonBody)
+      : {};
+  const selectionMode =
+    rawSelection.mode === "chats" ||
+    rawSelection.mode === "last" ||
+    rawSelection.mode === "before" ||
+    rawSelection.mode === "all"
+      ? rawSelection.mode
+      : undefined;
+  const sessionIds = stringList(body.sessionIds) ?? stringList(rawSelection.sessionIds);
+  let newerThan = parseImportWindow(body.newerThan) ?? parseImportWindow(rawSelection.last);
+  let olderThan = parseImportWindow(body.olderThan) ?? parseImportWindow(rawSelection.before);
+  if (selectionMode === "all" || selectionMode === "chats") {
+    newerThan = undefined;
+    olderThan = undefined;
+  }
+  if (selectionMode === "chats" && !sessionIds) {
+    throw new StoreError("Select at least one chat to import", 400);
+  }
+  const rulesRequested = Boolean(body.presetId || body.rules || body.cleanup);
+  const resolvedRules = rulesRequested
+    ? await resolveRules(body, library)
+    : { rules: undefined, presetId: undefined, presetName: undefined, presetVersion: undefined };
+  const input: StreamImportInput = {
+    sourceStore,
+    sourceId,
+    library,
+    mode,
+    ...(sessionIds ? { sessionIds } : {}),
+    ...(newerThan ? { newerThan } : {}),
+    ...(olderThan ? { olderThan } : {}),
+    ...(rulesRequested ? { rules: resolvedRules.rules } : {}),
+    ...(resolvedRules.presetId ? { presetId: resolvedRules.presetId } : {}),
+    ...(resolvedRules.presetName ? { presetName: resolvedRules.presetName } : {}),
+    ...(resolvedRules.presetVersion !== undefined
+      ? { presetVersion: resolvedRules.presetVersion }
+      : {}),
+    includeSubagents: body.includeSubagents !== false,
+    confirmIrreversible: body.confirmIrreversible === true,
+    dryRun: body.dryRun === true,
+    ...(typeof body.filename === "string" ? { filename: body.filename } : {}),
+    ...(body.profile === "compact" || body.profile === "readable"
+      ? { profile: body.profile as MbsksaccProfile }
+      : {}),
+  };
+  return {
+    input,
+    mode,
+    selection: {
+      mode: selectionMode ?? (sessionIds ? "chats" : "all"),
+      ...(sessionIds ? { sessionIds } : {}),
+      ...(newerThan ? { last: newerThan } : {}),
+      ...(olderThan ? { before: olderThan } : {}),
+    },
+  };
+}
+
+async function handleLibraryRoutes(
+  req: Request,
+  url: URL,
+  pathname: string,
+  ctx: ExtensionContext,
+): Promise<Response | null> {
+  const isLibrary = pathname.startsWith("/api/library/");
+  const isImports = pathname === "/api/imports" || pathname.startsWith("/api/imports/");
+  if (!isLibrary && !isImports) return null;
+  const library = ctx.library;
+  if (!library) return forbidden("Library is not available");
+  const method = req.method.toUpperCase();
+
+  if (isLibrary) {
+    if (pathname === "/api/library/stats" && method === "GET") {
+      const stats = await library.getStats();
+      return json({ ok: true, stats });
+    }
+
+    if (pathname === "/api/library/search" && method === "POST") {
+      if (!library.searchLibrary) return forbidden("Library search is not supported");
+      const body = (await readJson(req)) ?? {};
+      const roleRaw = String(body.role ?? "").toLowerCase();
+      const scopeRaw = String(body.scope ?? "").toLowerCase();
+      const scopes = [
+        ...(Array.isArray(body.scopes) ? body.scopes : []),
+        ...(Array.isArray(body.roles) ? body.roles : []),
+      ]
+        .map((value) => String(value ?? "").toLowerCase())
+        .filter((value): value is LibrarySearchScope =>
+          ["user", "assistant", "tools", "thinking"].includes(value),
+        );
+      const roleScope =
+        roleRaw === "user" ||
+        roleRaw === "assistant" ||
+        roleRaw === "tools" ||
+        roleRaw === "thinking"
+          ? (roleRaw as LibrarySearchScope)
+          : scopeRaw === "user" ||
+              scopeRaw === "assistant" ||
+              scopeRaw === "tools" ||
+              scopeRaw === "thinking"
+            ? (scopeRaw as LibrarySearchScope)
+            : undefined;
+      const finalScopes = Array.from(new Set([...scopes, ...(roleScope ? [roleScope] : [])]));
+      const pageRaw = Number(body.page ?? 1);
+      const limitRaw = Number(body.limit ?? 50);
+      const page = Number.isFinite(pageRaw) && pageRaw > 0 ? Math.floor(pageRaw) : 1;
+      const limit =
+        Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(200, Math.floor(limitRaw)) : 50;
+      const request: LibrarySearchRequest = {
+        q:
+          typeof body.q === "string"
+            ? body.q
+            : typeof body.query === "string"
+              ? body.query
+              : typeof body.freeText === "string"
+                ? body.freeText
+                : "",
+        ...(finalScopes.length ? { scopes: finalScopes } : {}),
+        ...(scopeRaw === "all" || scopeRaw === "title" ? { scope: scopeRaw } : {}),
+        ...(typeof body.provider === "string"
+          ? { provider: body.provider }
+          : Array.isArray(body.provider)
+            ? { provider: body.provider.map(String) }
+            : {}),
+        ...(typeof body.vendor === "string"
+          ? { vendor: body.vendor }
+          : Array.isArray(body.vendor)
+            ? { vendor: body.vendor.map(String) }
+            : {}),
+        ...(typeof body.projectId === "string" ? { projectId: body.projectId } : {}),
+        ...(stringList(body.projectIds) ? { projectIds: stringList(body.projectIds) } : {}),
+        ...(stringList(body.tags) ? { tags: stringList(body.tags) } : {}),
+        ...(stringList(body.excludeTags) ? { excludeTags: stringList(body.excludeTags) } : {}),
+        ...(body.tagMatchMode === "all" || body.tagMatchMode === "any"
+          ? { tagMatchMode: body.tagMatchMode }
+          : {}),
+        ...(body.before !== undefined ? { before: body.before as string | number } : {}),
+        ...(body.after !== undefined ? { after: body.after as string | number } : {}),
+        ...(typeof body.pinned === "boolean" ? { pinned: body.pinned } : {}),
+        ...(typeof body.hasAssets === "boolean" ? { hasAssets: body.hasAssets } : {}),
+        ...(typeof body.includeHidden === "boolean" ? { includeHidden: body.includeHidden } : {}),
+        ...(Array.isArray(body.tokens)
+          ? {
+              tokens: body.tokens.filter(
+                (token): token is JsonBody =>
+                  Boolean(token) && typeof token === "object" && !Array.isArray(token),
+              ),
+            }
+          : {}),
+        page,
+        limit,
+      };
+      const result = await library.searchLibrary(request);
+      return json({ ok: true, result });
+    }
+
+    if (pathname === "/api/library/prune" && method === "POST") {
+      if (!library.pruneLibraryParts) return forbidden("Library pruning is not supported");
+      const body = (await readJson(req)) ?? {};
+      const request: LibraryPruneRequest = {
+        classes: parsePruneClasses(body.classes, PRUNE_CLASSES),
+        scope: parsePruneScope(body.scope),
+        preview: body.preview === true,
+      };
+      const result = await library.pruneLibraryParts(request);
+      return json({ ok: true, result });
+    }
+
+    const messagePruneMatch = pathname.match(
+      /^\/api\/library\/sessions\/([^/]+)\/messages\/([^/]+)\/prune$/,
+    );
+    if (messagePruneMatch && method === "POST") {
+      if (!library.pruneLibraryParts) return forbidden("Library pruning is not supported");
+      const sessionId = decodeURIComponent(messagePruneMatch[1]);
+      const messageId = decodeURIComponent(messagePruneMatch[2]);
+      const body = (await readJson(req)) ?? {};
+      const result = await library.pruneLibraryParts({
+        classes: parsePruneClasses(body.classes, ["thinking", "tool_call", "tool_output"]),
+        scope: { sessionIds: [sessionId], messageIds: [messageId] } as LibraryPruneScope,
+        preview: body.preview === true,
+      });
+      return json({ ok: true, result });
+    }
+
+    const messageDeleteMatch = pathname.match(
+      /^\/api\/library\/sessions\/([^/]+)\/messages\/([^/]+)$/,
+    );
+    if (messageDeleteMatch && method === "DELETE") {
+      if (!library.deleteLibraryMessage) return forbidden("Library message delete is not supported");
+      const sessionId = decodeURIComponent(messageDeleteMatch[1]);
+      const messageId = decodeURIComponent(messageDeleteMatch[2]);
+      const result = await library.deleteLibraryMessage(sessionId, messageId);
+      return json({ ok: true, sessionId, messageId, result });
+    }
+
+    const sessionMatch = pathname.match(/^\/api\/library\/sessions\/([^/]+)$/);
+    if (sessionMatch) {
+      const sessionId = decodeURIComponent(sessionMatch[1]);
+      if (method === "PATCH" || method === "PUT") {
+        const body = (await readJson(req)) ?? {};
+        let result: Record<string, unknown> = {};
+        if (body.title !== undefined) {
+          if (typeof body.title !== "string" || !body.title.trim()) {
+            return badRequest("Title is required");
+          }
+          if (!library.renameSessionTitle) return forbidden("Session rename is not supported");
+          result = { ...result, ...(await library.renameSessionTitle(sessionId, body.title.trim())) };
+        }
+        if (
+          body.projectId !== undefined ||
+          body.projectName !== undefined ||
+          body.worktree !== undefined
+        ) {
+          if (!library.moveSessionProject) return forbidden("Session move is not supported");
+          const projectId =
+            typeof body.projectId === "string" && body.projectId.trim()
+              ? body.projectId.trim()
+              : undefined;
+          const projectName =
+            typeof body.projectName === "string" && body.projectName.trim()
+              ? body.projectName.trim()
+              : undefined;
+          const worktree =
+            typeof body.worktree === "string" && body.worktree.trim()
+              ? body.worktree.trim()
+              : undefined;
+          if (!projectId && !projectName) {
+            return badRequest("projectId or projectName is required");
+          }
+          result = {
+            ...result,
+            ...(await library.moveSessionProject(sessionId, {
+              ...(projectId ? { projectId } : {}),
+              ...(projectName ? { projectName } : {}),
+              ...(worktree ? { worktree } : {}),
+            })),
+          };
+        }
+        return json({ ok: true, sessionId, result });
+      }
+      if (method === "DELETE") {
+        if (!library.deleteLibrarySession) return forbidden("Session delete is not supported");
+        const result = await library.deleteLibrarySession(sessionId);
+        return json({ ok: true, sessionId, result });
+      }
+    }
+
+    const projectMatch = pathname.match(/^\/api\/library\/projects\/([^/]+)$/);
+    if (projectMatch && (method === "PATCH" || method === "PUT")) {
+      if (!library.renameProject) return forbidden("Project rename is not supported");
+      const projectId = decodeURIComponent(projectMatch[1]);
+      const body = (await readJson(req)) ?? {};
+      if (typeof body.name !== "string" || !body.name.trim()) {
+        return badRequest("Project name is required");
+      }
+      const result = await library.renameProject(projectId, body.name.trim());
+      return json({ ok: true, projectId, result });
+    }
+    return null;
+  }
+
+  if (pathname === "/api/imports/preview" && method === "POST") {
+    const body = (await readJson(req)) ?? {};
+    const resolved = await resolveStreamImportRequest(url, body, ctx);
+    const service = new StreamImportService({ library });
+    const preflight = await service.preflight(resolved.input);
+    return json({
+      ok: true,
+      mode: resolved.mode,
+      sourceId: resolved.input.sourceId ?? null,
+      selection: resolved.selection,
+      preflight,
+    });
+  }
+
+  if (pathname === "/api/imports" && method === "GET") {
+    const imports = library.listImports ? await library.listImports() : [];
+    return json({ ok: true, imports });
+  }
+
+  if (pathname === "/api/imports" && method === "POST") {
+    const body = (await readJson(req)) ?? {};
+    const resolved = await resolveStreamImportRequest(url, body, ctx);
+    const service = new StreamImportService({ library });
+    const asyncRequested = body.async === true || url.searchParams.get("async") === "1";
+    if (asyncRequested) {
+      const job = await ctx.jobs.create(
+        "import-vendor",
+        { ...body, mode: resolved.mode, sourceId: resolved.input.sourceId ?? null },
+        { total: 1, message: `Import from vendor (${resolved.mode})` },
+      );
+      void ctx.jobs.start(job.id, async (jobContext) => {
+        const result = await service.execute({ ...resolved.input, job: jobContext });
+        return result as unknown as Record<string, never>;
+      });
+      return json({ ok: true, mode: resolved.mode, job }, 202);
+    }
+    const result = await service.execute(resolved.input);
+    return json({
+      ok: result.ok,
+      mode: resolved.mode,
+      result,
+      import: result.import,
+      importId: result.importId,
+    });
+  }
+
+  const retryMatch = pathname.match(/^\/api\/imports\/([^/]+)\/retry$/);
+  if (retryMatch && method === "POST") {
+    const importId = decodeURIComponent(retryMatch[1]);
+    const record = library.getImport ? await library.getImport(importId) : null;
+    if (!record) return notFound("Import not found");
+    const body = (await readJson(req)) ?? {};
+    const sourceId =
+      (typeof body.sourceId === "string" && body.sourceId.trim()) || record.sourceId || undefined;
+    if (!sourceId) {
+      return badRequest("This import has no vendor source to retry");
+    }
+    const sourceStore = ctx.sourceHub.getStore(sourceId);
+    const service = new StreamImportService({ library });
+    const input = {
+      sourceStore,
+      sourceId,
+      library,
+      importId,
+      mode: record.mode,
+      confirmIrreversible: body.confirmIrreversible === true,
+    };
+    const asyncRequested = body.async === true || url.searchParams.get("async") === "1";
+    if (asyncRequested) {
+      const job = await ctx.jobs.create(
+        "import-vendor",
+        { importId, retry: true, mode: record.mode, sourceId },
+        { total: 1, message: `Retrying import ${importId}` },
+      );
+      void ctx.jobs.start(job.id, async (jobContext) => {
+        const result = await service.retry({ ...input, job: jobContext });
+        return result as unknown as Record<string, never>;
+      });
+      return json({ ok: true, importId, job }, 202);
+    }
+    const result = await service.retry(input);
+    return json({
+      ok: result.ok,
+      importId,
+      result,
+      import: result.import,
+    });
+  }
+
+  const importMatch = pathname.match(/^\/api\/imports\/([^/]+)$/);
+  if (importMatch) {
+    const importId = decodeURIComponent(importMatch[1]);
+    if (method === "GET") {
+      const record = library.getImport ? await library.getImport(importId) : null;
+      if (!record) return notFound("Import not found");
+      return json({ ok: true, import: record });
+    }
+    if (method === "DELETE") {
+      if (!library.deleteImportData) return forbidden("Import delete is not supported");
+      const existing = library.getImport ? await library.getImport(importId) : null;
+      if (!existing) return notFound("Import not found");
+      if (existing.status === "running") {
+        return badRequest("Cancel the active import job before deleting its data");
+      }
+      const result = await library.deleteImportData(importId);
+      if (!result.deleted) return notFound("Import not found");
+      return json({ ok: true, result });
+    }
+  }
+  return null;
+}
+
 async function handleListRoutes(
   req: Request,
   pathname: string,
@@ -1800,6 +2288,8 @@ export async function handleExtendedRequest(
     if (move) return move;
     const tags = await handleTagRoutes(req, pathname, ctx);
     if (tags) return tags;
+    const libraryRoutes = await handleLibraryRoutes(req, url, pathname, ctx);
+    if (libraryRoutes) return libraryRoutes;
     const lists = await handleListRoutes(req, pathname, ctx);
     if (lists) return lists;
     if (pathname === "/api/sources" && req.method === "OPTIONS") {

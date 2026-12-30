@@ -6,8 +6,17 @@ import type {
   CanonicalSession,
   ExportDocument,
   JsonObject,
+  LibraryImportCreateInput,
+  LibraryImportDeleteResult,
+  LibraryImportPatch,
+  LibraryImportRecord,
   LibraryPackRecord,
+  LibraryPruneRequest,
+  LibraryPruneResult,
+  LibrarySearchRequest,
+  LibrarySearchResult,
   MbsksaccContainer,
+  SessionMutationResult,
   ValidationIssue,
   MbsksaccManifest,
   MbsksaccProfile,
@@ -30,7 +39,21 @@ export type {
   ExportDocument,
   ImagePayload,
   JsonObject,
+  ImportStatus,
+  LibraryImportCreateInput,
+  LibraryImportDeleteResult,
+  LibraryImportPatch,
+  LibraryImportRecord,
   LibraryPackRecord,
+  LibraryPruneClass,
+  LibraryPruneRequest,
+  LibraryPruneResult,
+  LibraryPruneScope,
+  LibrarySearchHit,
+  LibrarySearchRequest,
+  LibrarySearchResult,
+  LibrarySearchScope,
+  LibrarySearchSnippet,
   MbsksaccContainer,
   ValidationIssue,
   MbsksaccManifest,
@@ -43,6 +66,7 @@ export type {
   SessionEvent,
   SessionPage,
   SessionQuery,
+  SessionMutationResult,
   SessionStore,
   Source,
   SourceDescriptor,
@@ -263,6 +287,60 @@ export interface LibraryStore extends SessionStore {
     input: { kind?: string; retainUntil?: string | null; status?: string },
   ): Promise<import("./types").JsonObject | null>;
   listPackRetention?(): Promise<import("./types").JsonObject[]>;
+  listImports?(): Promise<LibraryImportRecord[]>;
+  getImport?(id: string): Promise<LibraryImportRecord | null>;
+  getImportPackId?(importId: string): Promise<string | null>;
+  createImport?(input: LibraryImportCreateInput): Promise<LibraryImportRecord>;
+  updateImport?(id: string, patch: LibraryImportPatch): Promise<LibraryImportRecord | null>;
+  deleteImportData?(id: string): Promise<LibraryImportDeleteResult>;
+  beginImport?(input: {
+    sourceId?: string;
+    vendor: string;
+    mode: "copy" | "clear";
+    filename?: string;
+    options?: JsonObject;
+    jobId?: string;
+  }): Promise<{ import: LibraryImportRecord; packId: string }>;
+  appendImportSession?(
+    importId: string,
+    input: {
+      project?: CanonicalProject;
+      session: CanonicalSession;
+      events?: CanonicalEvent[];
+      messages: CanonicalMessage[];
+      assets?: Map<string, { data: Uint8Array; mime: string; ext: string; name: string | null }>;
+    },
+  ): Promise<{
+    sessionId: string;
+    logicalId: string;
+    messageCount: number;
+    partCount: number;
+    assetCount: number;
+    skipped: boolean;
+  }>;
+  finalizeImport?(
+    importId: string,
+    patch: {
+      status: "completed" | "partial" | "failed" | "canceled";
+      importedCount: number;
+      failedCount: number;
+      skippedCount: number;
+      totalCount: number;
+      errorJson?: JsonObject | null;
+      resultJson?: JsonObject | null;
+      completedAt?: string;
+    },
+  ): Promise<LibraryImportRecord | null>;
+  renameSessionTitle?(sessionId: string, title: string): Promise<SessionMutationResult>;
+  renameProject?(projectIdOrName: string, name: string): Promise<SessionMutationResult>;
+  moveSessionProject?(
+    sessionId: string,
+    target: string | { projectId?: string; projectName?: string; worktree?: string; name?: string },
+  ): Promise<SessionMutationResult>;
+  deleteLibraryMessage?(sessionId: string, messageId: string): Promise<SessionMutationResult>;
+  deleteLibrarySession?(sessionId: string): Promise<SessionMutationResult>;
+  pruneLibraryParts?(request: LibraryPruneRequest): Promise<LibraryPruneResult>;
+  searchLibrary?(request: LibrarySearchRequest): Promise<LibrarySearchResult>;
 }
 
 export type ExportOptions = {

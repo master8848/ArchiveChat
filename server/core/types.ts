@@ -552,6 +552,195 @@ export type LibraryPackRecord = {
   retentionUntil?: string | null;
   cleanup?: CleanupTransformSummary | null;
   deletedAt?: string | null;
+  importId?: string | null;
+};
+
+export type ImportStatus = "running" | "completed" | "partial" | "failed" | "canceled";
+
+export type LibraryImportRecord = {
+  id: string;
+  sourceId: string | null;
+  vendor: string;
+  mode: "copy" | "clear";
+  status: ImportStatus;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  jobId: string | null;
+  packId: string | null;
+  totalCount: number;
+  importedCount: number;
+  failedCount: number;
+  skippedCount: number;
+  attemptCount: number;
+  options: JsonObject;
+  optionsJson: string;
+  error: JsonObject | null;
+  errorJson: JsonObject | null;
+  result: JsonObject | null;
+  resultJson: JsonObject | null;
+  updatedAt: string;
+};
+
+export type LibraryImportCreateInput = {
+  id?: string;
+  sourceId?: string | null;
+  vendor: string;
+  mode: "copy" | "clear";
+  status?: ImportStatus;
+  createdAt?: string;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  jobId?: string | null;
+  packId?: string | null;
+  totalCount?: number;
+  importedCount?: number;
+  failedCount?: number;
+  skippedCount?: number;
+  attemptCount?: number;
+  options?: JsonObject;
+  errorJson?: JsonObject | null;
+  resultJson?: JsonObject | null;
+  updatedAt?: string;
+};
+
+export type LibraryImportPatch = Partial<{
+  sourceId: string | null;
+  vendor: string;
+  mode: "copy" | "clear";
+  status: ImportStatus;
+  startedAt: string | null;
+  completedAt: string | null;
+  jobId: string | null;
+  packId: string | null;
+  totalCount: number;
+  importedCount: number;
+  failedCount: number;
+  skippedCount: number;
+  attemptCount: number;
+  options: JsonObject;
+  errorJson: JsonObject | null;
+  resultJson: JsonObject | null;
+  error: JsonObject | null;
+  result: JsonObject | null;
+  updatedAt: string;
+}>;
+
+export type LibraryImportDeleteResult = {
+  deleted: boolean;
+  importId: string;
+  packs: number;
+  sessions: number;
+  messages: number;
+  parts: number;
+  events: number;
+  projects: number;
+  assets: number;
+};
+
+export type SessionMutationResult = {
+  updated?: number;
+  deleted?: number;
+  sessionId?: string | null;
+  projectId?: string | null;
+  messageId?: string | null;
+  sessions?: number;
+  messages?: number;
+  parts?: number;
+  events?: number;
+  metadata?: number;
+  tags?: number;
+  assets?: number;
+};
+
+export type LibraryPruneClass = "thinking" | "tool_call" | "tool_output";
+
+export type LibraryPruneScope = {
+  sessionIds?: string[];
+  projectIds?: string[];
+  tagNames?: string[];
+  logicalSessionIds?: string[];
+  searchIds?: string[];
+  messageIds?: string[];
+  partIds?: string[];
+};
+
+export type LibraryPruneRequest = {
+  classes?: LibraryPruneClass[];
+  scope?: LibraryPruneScope;
+  preview?: boolean;
+};
+
+export type LibraryPruneResult = {
+  matchedParts: number;
+  affectedMessages: number;
+  affectedSessions: number;
+  prunedParts: number;
+  preview: boolean;
+  byClass: Record<LibraryPruneClass, number>;
+};
+
+export type LibrarySearchScope = "user" | "assistant" | "tools" | "thinking";
+
+export type LibrarySearchRequest = {
+  q?: string;
+  query?: string;
+  scopes?: LibrarySearchScope[];
+  roles?: LibrarySearchScope[];
+  scope?: "all" | "title" | LibrarySearchScope;
+  provider?: string | string[];
+  vendor?: string | string[];
+  projectId?: string;
+  projectIds?: string[];
+  tags?: string[];
+  excludeTags?: string[];
+  tagMatchMode?: "all" | "any";
+  before?: string | number;
+  after?: string | number;
+  pinned?: boolean;
+  hasAssets?: boolean;
+  ascii?: boolean;
+  includeHidden?: boolean;
+  includeTrashed?: boolean;
+  includePurged?: boolean;
+  page?: number;
+  limit?: number;
+  tokens?: JsonObject[];
+};
+
+export type LibrarySearchSnippet = {
+  text: string;
+  html: string;
+  ranges: Array<{ start: number; end: number }>;
+};
+
+export type LibrarySearchHit = {
+  sessionId: string;
+  logicalId?: string;
+  chatMessageId?: string;
+  messageId: string;
+  partId?: string;
+  role: string | null;
+  kind: string;
+  snippet: string;
+  matchRanges: Array<{ start: number; end: number }>;
+  snippetData: LibrarySearchSnippet;
+  timestamp: number | null;
+  projectId: string | null;
+  projectName: string | null;
+  title: string | null;
+  provider: string | null;
+  providerId?: string | null;
+  vendor: string;
+  partTypes: string[];
+};
+
+export type LibrarySearchResult = {
+  hits: LibrarySearchHit[];
+  total: number;
+  page: number;
+  limit: number;
+  hasMore: boolean;
 };
 
 export type ValidationIssue = {

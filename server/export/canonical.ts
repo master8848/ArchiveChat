@@ -1,6 +1,6 @@
 import { encodeJsonl } from "../codecs/json";
 import { toolCallNormalizationCodec } from "../codecs/tool-call";
-import type { Exporter, ExportOptions } from "../core/ports";
+import type { DecodedSessionEntry, Exporter, ExportOptions } from "../core/ports";
 import { ContainerRegistry, StoreError } from "../core/registry";
 import type {
   ArchivePackEntry,
@@ -991,4 +991,80 @@ export function createExporter(
 
 export function decodeDataUri(dataUri: string) {
   return dataUriToImage(dataUri);
+}
+
+export type CanonicalSessionTreeOptions = {
+  includeSubagents?: boolean;
+  lossless?: boolean;
+};
+
+export type CanonicalSessionTreeAsset = {
+  data: Uint8Array;
+  mime: string;
+  ext: string;
+  name: string | null;
+};
+
+export type CanonicalSessionTree = {
+  projects: CanonicalProject[];
+  entries: DecodedSessionEntry[];
+  assets: Map<string, CanonicalSessionTreeAsset>;
+};
+
+export async function collectCanonicalSessionTree(
+  store: SessionStore,
+  sessionId: string,
+  options: CanonicalSessionTreeOptions = {},
+): Promise<CanonicalSessionTree> {
+  const includeSubagents = options.includeSubagents !== false;
+  const lossless = options.lossless === true;
+  const collected: CollectedSession[] = [];
+  await collectSessionTree(store, sessionId, includeSubagents, new Set(), collected);
+  if (collected.length === 0) {
+    throw new StoreError(`Session not found: ${sessionId}`, 404);
+  }
+
+  const collector = createAssetCollector();
+  const projectMap = new Map<string, CanonicalProject>();
+  const entries: DecodedSessionEntry[] = [];
+
+  for (const item of collected) {
+    const { store: itemStore, session } = item;
+    const vendor = session.vendor ?? itemStore.id;
+    if (session.projectId && !projectMap.has(session.projectId)) {
+      const project = await resolveProjectFromStore(itemStore, session);
+      if (project) projectMap.set(project.id, toCanonicalProject(project, lossless));
+    }
+    const rawEvents = itemStore.listEvents ? await itemStore.listEvents(session.id) : [];
+    const sortedEvents = [...rawEvents].sort((a, b) => a.ordinal - b.ordinal);
+    const rawMessages = await itemStore.getTranscript(session.id);
+    const sortedMessages = [...rawMessages].sort((a, b) => a.ordinal - b.ordinal);
+
+    const canonicalMessages: CanonicalMessage[] = [];
+    for (const message of sortedMessages) {
+      canonicalMessages.push(await toCanonicalMessage(itemStore, message, collector, lossless));
+    }
+
+    entries.push({
+      session: toCanonicalSession(session, vendor, lossless),
+      events: sortedEvents.map(toCanonicalEvent),
+      messages: canonicalMessages,
+    });
+  }
+
+  const assets = new Map<string, CanonicalSessionTreeAsset>();
+  for (const [sha256, asset] of collector.entries.entries()) {
+    assets.set(sha256, {
+      data: asset.data,
+      mime: asset.index.mime,
+      ext: extFromMime(asset.index.mime, asset.index.name),
+      name: asset.index.name ?? null,
+    });
+  }
+
+  const projects = Array.from(projectMap.values()).sort((a, b) =>
+    a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+  );
+
+  return { projects, entries, assets };
 }

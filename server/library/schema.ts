@@ -22,7 +22,10 @@ export const packs = sqliteTable("packs", {
   retentionUntil: text("retention_until"),
   cleanupJson: text("cleanup_json"),
   deletedAt: text("deleted_at"),
-});
+  importId: text("import_id"),
+}, (table) => [
+  index("packs_import_id_idx").on(table.importId),
+]);
 
 export const projects = sqliteTable(
   "projects",
@@ -82,12 +85,14 @@ export const sessions = sqliteTable(
     starred: integer("starred").notNull().default(0),
     pinned: integer("pinned").notNull().default(0),
     importedAt: text("imported_at"),
+    importId: text("import_id"),
   },
   (table) => [
     index("sessions_pack_id_idx").on(table.packId),
     index("sessions_project_id_idx").on(table.projectId),
     index("sessions_parent_id_idx").on(table.parentId),
     index("sessions_logical_id_idx").on(table.logicalId),
+    index("sessions_import_id_idx").on(table.importId),
   ],
 );
 
@@ -339,3 +344,32 @@ export const packRetention = sqliteTable("pack_retention", {
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
+
+export const imports = sqliteTable(
+  "imports",
+  {
+    id: text("id").primaryKey(),
+    sourceId: text("source_id"),
+    vendor: text("vendor").notNull(),
+    mode: text("mode").notNull(),
+    status: text("status").notNull(),
+    createdAt: text("created_at").notNull(),
+    startedAt: text("started_at"),
+    completedAt: text("completed_at"),
+    jobId: text("job_id"),
+    packId: text("pack_id"),
+    totalCount: integer("total_count").notNull().default(0),
+    importedCount: integer("imported_count").notNull().default(0),
+    failedCount: integer("failed_count").notNull().default(0),
+    skippedCount: integer("skipped_count").notNull().default(0),
+    attemptCount: integer("attempt_count").notNull().default(1),
+    optionsJson: text("options_json").notNull().default("{}"),
+    errorJson: text("error_json"),
+    resultJson: text("result_json"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    index("imports_status_idx").on(table.status),
+    index("imports_pack_id_idx").on(table.packId),
+  ],
+);

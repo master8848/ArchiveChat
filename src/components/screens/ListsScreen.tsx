@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueries } from '@tanstack/react-query';
 import {
   Bookmark,
   Circle,
@@ -13,8 +13,10 @@ import {
   Trash2,
 } from 'lucide-react';
 import { downloadBlob, exportLibraryArchive } from '../../api/client';
+import { evaluateSmartList } from '../../api/library';
+import { decodeChatId } from '../../state/vault';
 import type { Chat, SavedList, SmartList } from '../../types/vault';
-import { chatMatchesFilters, formatFilterQuerySummary } from '../../utils/format';
+import { formatFilterQuerySummary } from '../../utils/format';
 import { EmptyState, SegmentedControl } from '../ui/Primitives';
 import { errorMessage, Notice } from '../library/shared';
 
@@ -106,25 +108,49 @@ export function ListsScreen({
     [lists]
   );
 
-  const smartWithMatches = useMemo(
-    () =>
-      [...smartLists]
-        .sort((a, b) => Number(b.pinned) - Number(a.pinned))
-        .map((list) => {
-          const matching = nonTrashed.filter(
-            (c) =>
-              chatMatchesFilters(
-                c,
-                list.tokens,
-                list.freeText,
-                false,
-                list.tagMatchMode
-              ).matched
-          );
-          return { list, matching };
-        }),
-    [smartLists, nonTrashed]
-  );
+  const smartQueries = useQueries({
+    queries: smartLists.map((list) => ({
+      queryKey: [
+        'smart-list-eval',
+        list.smart_id,
+        list.tokens,
+        list.freeText,
+        list.tagMatchMode,
+      ],
+      queryFn: () => evaluateSmartList(list.smart_id),
+      staleTime: 15_000,
+      retry: 0,
+    })),
+  });
+
+  const smartWithMatches = useMemo(() => {
+    const bySession = new Map<string, Chat>();
+    for (const chat of nonTrashed) {
+      bySession.set(chat.source_session_id, chat);
+      bySession.set(decodeChatId(chat.chat_id).sessionId, chat);
+    }
+    const evalBySmartId = new Map<string, (typeof smartQueries)[number]>();
+    smartLists.forEach((list, index) => {
+      if (smartQueries[index]) evalBySmartId.set(list.smart_id, smartQueries[index]);
+    });
+    return [...smartLists]
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned))
+      .map((list) => {
+        const query = evalBySmartId.get(list.smart_id);
+        const matched = new Map<string, Chat>();
+        for (const hit of query?.data?.hits ?? []) {
+          const chat =
+            bySession.get(hit.sessionId) ??
+            (hit.logicalId ? bySession.get(hit.logicalId) : undefined);
+          if (chat) matched.set(chat.chat_id, chat);
+        }
+        return {
+          list,
+          matching: Array.from(matched.values()),
+          loading: query?.isLoading ?? false,
+        };
+      });
+  }, [smartLists, nonTrashed, smartQueries]);
 
   const submitCreate = () => {
     const trimmed = newName.trim();

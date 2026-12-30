@@ -2214,6 +2214,29 @@ async function handleListRoutes(
       }
       return null;
     }
+    const smartRunMatch = pathname.match(/^\/api\/smart-lists\/([^/]+)\/run$/);
+    if (smartRunMatch && method === "POST") {
+      if (!library.searchLibrary) return forbidden("Library search is not supported");
+      const id = decodeURIComponent(smartRunMatch[1]);
+      const smartLists = library.listSmartLists ? await library.listSmartLists() : [];
+      const smartList = smartLists.find((item) => item.id === id);
+      if (!smartList) return notFound("Smart list not found");
+      const body = (await readJson(req)) ?? {};
+      const pageRaw = Number(body.page ?? 1);
+      const limitRaw = Number(body.limit ?? 200);
+      const result = await library.searchLibrary({
+        q: smartList.freeText ?? "",
+        tokens: smartList.tokens,
+        tagMatchMode: smartList.tagMatchMode,
+        scope: "all",
+        page: Number.isFinite(pageRaw) && pageRaw > 0 ? Math.floor(pageRaw) : 1,
+        limit:
+          Number.isFinite(limitRaw) && limitRaw > 0
+            ? Math.min(200, Math.floor(limitRaw))
+            : 200,
+      });
+      return json({ ok: true, smartList, result });
+    }
     const smartMatch = pathname.match(/^\/api\/smart-lists\/([^/]+)$/);
     if (smartMatch) {
       const id = decodeURIComponent(smartMatch[1]);

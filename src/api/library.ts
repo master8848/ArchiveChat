@@ -190,3 +190,25 @@ export async function retryImport(
 export async function deleteImport(id: string): Promise<any> {
   return fetchJson(`/api/imports/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
+
+export async function evaluateSmartList(
+  id: string,
+  body: { page?: number; limit?: number } = {},
+): Promise<LibrarySearchResult> {
+  const payload = await fetchJson(
+    `/api/smart-lists/${encodeURIComponent(id)}/run`,
+    jsonBody('POST', body),
+  );
+  const result = payload?.result ?? payload ?? {};
+  const hits = Array.isArray(result.hits) ? result.hits : [];
+  const limit = Number(result.limit ?? body.limit ?? 200);
+  const page = Number(result.page ?? body.page ?? 1);
+  const total = Number(result.total ?? hits.length);
+  return {
+    hits,
+    total,
+    page,
+    limit,
+    hasMore: Boolean(result.hasMore ?? page * limit < total),
+  };
+}

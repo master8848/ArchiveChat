@@ -67,6 +67,7 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.109.0",
+    "@tanstack/react-router": "^1.172.1",
     "@tanstack/virtual-core": "3.22.3",
     "@zip.js/zip.js": "2.31.0",
     "class-variance-authority": "^0.7.1",

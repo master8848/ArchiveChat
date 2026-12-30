@@ -601,10 +601,7 @@ export function useVault() {
     return sourceFallbackFromConfig(config);
   }, [sourcesQuery.data, config]);
 
-  const [activeSourceId, setActiveSourceIdRaw] = useState<string | null>(() => {
-    if (typeof window === 'undefined') return null;
-    return new URLSearchParams(window.location.search).get('source');
-  });
+  const [activeSourceId, setActiveSourceIdRaw] = useState<string | null>(null);
   const [sourceResolved, setSourceResolved] = useState(false);
 
   const applySourceId = useCallback((id: string | null) => {

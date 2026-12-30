@@ -313,6 +313,12 @@ export function SidebarBrowser({
     );
   };
 
+  const librarySources = (sources ?? []).filter(
+    (source) =>
+      source.kind === 'library' || String(source.vendor ?? '').toLowerCase() === 'library',
+  );
+  const sourceOptions = librarySources.length > 0 ? librarySources : sources ?? [];
+
   const borderClass =
     railSide === 'left'
       ? 'border-r border-[var(--cv-border)]'
@@ -534,9 +540,9 @@ export function SidebarBrowser({
               </span>
             </div>
 
-            {sources && sources.length > 0 && onSwitchSource && (
+            {sourceOptions.length > 0 && onSwitchSource && (
               <div className="space-y-0.5 px-1 pb-2" data-testid="source-switcher">
-                {sources.map((source) => {
+                {sourceOptions.map((source) => {
                   const label = source.label ?? source.vendor ?? source.id;
                   const active = source.id === activeSourceId;
                   const kindLabel =

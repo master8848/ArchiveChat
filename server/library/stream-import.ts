@@ -84,6 +84,8 @@ export type StreamImportLibraryContract = {
     filename?: string;
     options?: JsonObject;
     jobId?: string;
+    origin?: string;
+    profile?: MbsksaccProfile;
   }): Promise<{ import: StreamImportRecord; packId: string }>;
   appendImportSession(
     importId: string,
@@ -106,6 +108,8 @@ export type StreamImportInput = {
   sourceId?: string;
   library?: LibraryStore;
   job?: JobContext;
+  origin?: string;
+  profile?: MbsksaccProfile;
   mode?: StreamImportMode;
   sessionIds?: string[];
   olderThan?: StreamImportDateFilter;
@@ -123,7 +127,6 @@ export type StreamImportInput = {
   dryRun?: boolean;
   preview?: boolean;
   filename?: string;
-  profile?: MbsksaccProfile;
   policyId?: string;
   policyName?: string;
   now?: number;
@@ -642,6 +645,7 @@ export class StreamImportService {
   private async appendTree(
     source: SessionStore,
     library: StreamImportLibraryContract,
+    fullLibrary: LibraryStore | undefined,
     importId: string,
     entry: MovePreflightEntry,
     options: {
@@ -670,7 +674,9 @@ export class StreamImportService {
       lossless: false,
     });
     let pack = wrapTreePack(tree);
-    if (options.rules) {
+    const sqliteCleanup =
+      Boolean(options.rules && fullLibrary?.applyLibraryCleanup);
+    if (options.rules && !sqliteCleanup) {
       const rulesForPack: CleanupRules = { ...options.rules, scope: undefined };
       const cleaned = applyCleanupToPack(pack, rulesForPack, {
         presetId: options.presetId,
@@ -681,6 +687,7 @@ export class StreamImportService {
       cleanup = cleaned.summary;
     }
     const projectById = new Map(pack.projects.map((project) => [project.id, project]));
+    let insertedRootId: string | null = null;
     for (const sessionEntry of pack.sessions.values()) {
       const sessionId = sessionEntry.session.id;
       try {
@@ -696,6 +703,8 @@ export class StreamImportService {
         });
         if (result.skipped) {
           skipped.push({ sessionId, reason: "already_imported" });
+        } else if (sessionId === entry.rootId) {
+          insertedRootId = result.sessionId;
         }
         counters.sessionRows += 1;
         counters.messages += result.messageCount ?? sessionEntry.messages.length;
@@ -708,6 +717,39 @@ export class StreamImportService {
           error: error instanceof Error ? error.message : String(error),
         });
         if (sessionId === entry.rootId) break;
+      }
+    }
+    if (options.rules && sqliteCleanup && insertedRootId && fullLibrary?.applyLibraryCleanup) {
+      try {
+        const rulesForLibrary: CleanupRules = { ...options.rules, scope: undefined };
+        const cleaned = await fullLibrary.applyLibraryCleanup({
+          sessionIds: [insertedRootId],
+          rules: rulesForLibrary,
+          ...(options.presetId ? { presetId: options.presetId } : {}),
+          ...(options.presetName ? { presetName: options.presetName } : {}),
+          ...(options.presetVersion !== undefined
+            ? { presetVersion: options.presetVersion }
+            : {}),
+          recordTransform: false,
+        });
+        cleanup = cleaned.summary;
+        counters.messages = Math.max(
+          0,
+          counters.messages - Number(cleaned.preview.removed.messages ?? 0),
+        );
+        counters.events = Math.max(
+          0,
+          counters.events - Number(cleaned.preview.removed.events ?? 0),
+        );
+        counters.assets = Math.max(
+          0,
+          counters.assets - Number(cleaned.preview.removed.assets ?? 0),
+        );
+      } catch (error) {
+        errors.push({
+          sessionId: entry.rootId,
+          error: `Cleanup failed: ${error instanceof Error ? error.message : String(error)}`,
+        });
       }
     }
     return { errors, skipped, ...counters, cleanup };
@@ -757,6 +799,7 @@ export class StreamImportService {
         const appended = await this.appendTree(
           params.sourceStore,
           params.streamLibrary,
+          params.library,
           params.importId,
           entry,
           {
@@ -1187,7 +1230,7 @@ export class StreamImportService {
     }
 
     const saved: SavedOptions = {
-      origin: "stream-import",
+      origin: input.origin ?? (input.policyId ? "collection-policy" : "stream-import"),
       sourceId: preflight.sourceId,
       vendor: preflight.vendor,
       mode,
@@ -1220,6 +1263,8 @@ export class StreamImportService {
       mode,
       filename,
       options: toJsonObject(saved),
+      ...(saved.origin ? { origin: saved.origin } : {}),
+      ...(input.profile ? { profile: input.profile } : {}),
       ...(input.job?.jobId ? { jobId: input.job.jobId } : {}),
     });
     const importId = started.import.id;

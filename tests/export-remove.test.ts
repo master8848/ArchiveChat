@@ -345,6 +345,9 @@ describe("library export route removal and vendor import", () => {
       expect(before.preflight.eligibleRoots).toEqual(["ses_2"]);
       expect(before.selection.beforeAt).toBe(ts + 850);
 
+      const both = await preview({ after: ts + 150, before: ts + 850 });
+      expect(both.preflight.eligibleRoots).toEqual(["ses_2"]);
+
       const created = await preview({ after: ts + 150, timeBasis: "created" });
       expect(created.preflight.eligibleRoots).toEqual(["ses_2"]);
 
@@ -359,6 +362,51 @@ describe("library export route removal and vendor import", () => {
 });
 
 describe("job retry", () => {
+  test("marks orphaned running jobs and imports stalled after restart", async () => {
+    const dir = makeTempDir("ocv-stalled-");
+    const path = join(dir, "v1.db");
+    const db = createV1Db(path);
+    db.close();
+    const store = new OpenCodeV1Store({ kind: "sqlite", path }, false);
+    const library = new DrizzleLibraryStore(join(dir, "lib.db"));
+    try {
+      const staleJob = await library.createJob!(
+        "import-vendor",
+        { sourceId: "opencode-v1" },
+        { total: 2, message: "Importing" },
+      );
+      await library.updateJob!(staleJob.id, {
+        status: "running",
+        startedAt: new Date().toISOString(),
+        progress: 1,
+      });
+      const old = new Date(Date.now() - 60_000).toISOString();
+      const staleImport = await library.createImport!({
+        vendor: "opencode-v1",
+        mode: "copy",
+        status: "running",
+        createdAt: old,
+        startedAt: old,
+        updatedAt: old,
+        jobId: staleJob.id,
+      });
+      const handler = createHandler({ store, library, fullMode: true });
+      const jobsRes = await handler(new Request("http://local/api/jobs"));
+      const jobsBody = (await jobsRes.json()) as Record<string, any>;
+      const job = jobsBody.jobs.find((item: any) => item.id === staleJob.id);
+      expect(job?.status).toBe("stalled");
+      expect(job?.completedAt).toBeTruthy();
+
+      const importsRes = await handler(new Request("http://local/api/imports"));
+      const importsBody = (await importsRes.json()) as Record<string, any>;
+      const record = importsBody.imports.find((item: any) => item.id === staleImport.id);
+      expect(record?.status).toBe("stalled");
+      expect(record?.completedAt).toBeTruthy();
+    } finally {
+      store.close?.();
+    }
+  });
+
   test("POST /api/jobs/:id/retry recreates and completes a failed move job", async () => {
     const dir = makeTempDir("ocv-retry-");
     const path = join(dir, "v1.db");

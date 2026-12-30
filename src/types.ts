@@ -135,6 +135,9 @@ export interface ArchiveStats {
   events?: number;
   projects?: number;
   bytes?: number;
+  diskBytes?: number;
+  dbSizeBytes?: number;
+  assetsBytes?: number;
 }
 
 export interface ArchivesResponse {
@@ -179,7 +182,14 @@ export interface CleanupPreset {
 export interface CleanupPreview {
   before?: { sessions?: number; messages?: number; bytes?: number; events?: number; assets?: number };
   after?: { sessions?: number; messages?: number; bytes?: number; events?: number; assets?: number };
-  removed?: { toolCalls?: number; reasoning?: number; assets?: number; events?: number; messages?: number };
+  removed?: {
+    toolCalls?: number;
+    reasoning?: number;
+    assets?: number;
+    events?: number;
+    messages?: number;
+    subagentMessages?: number;
+  };
   operations?: string[];
   [key: string]: unknown;
 }
@@ -203,7 +213,7 @@ export interface MovePreflight {
 export interface JobRecord {
   id: string;
   type: string;
-  status: "queued" | "running" | "completed" | "failed" | "canceled" | string;
+  status: "queued" | "running" | "completed" | "failed" | "canceled" | "stalled" | string;
   progress: number;
   total: number;
   message?: string;

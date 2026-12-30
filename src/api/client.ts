@@ -374,18 +374,37 @@ export async function deleteArchive(packId: string): Promise<any> {
   return fetchJson(`/api/archives/${encodeURIComponent(packId)}`, { method: "DELETE" });
 }
 
-function archiveForm(options: {
-  file?: File;
-  path?: string;
-  validationMode?: "tolerant" | "strict";
-  origin?: string;
-}): FormData {
-  const form = new FormData();
-  if (options.file) form.append("file", options.file, options.file.name);
-  if (options.path) form.append("path", options.path);
-  form.append("validationMode", options.validationMode ?? "tolerant");
-  if (options.origin) form.append("origin", options.origin);
-  return form;
+async function archiveRequest(
+  url: string,
+  options: {
+    file?: File;
+    path?: string;
+    validationMode?: "tolerant" | "strict";
+    origin?: string;
+  },
+): Promise<any> {
+  if (options.file) {
+    const params = new URLSearchParams({
+      validationMode: options.validationMode ?? "tolerant",
+    });
+    if (options.origin) params.set("origin", options.origin);
+    return fetchJson(`${url}?${params.toString()}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "x-filename": encodeURIComponent(options.file.name || "archive.mbsksacc"),
+      },
+      body: options.file,
+    });
+  }
+  return fetchJson(
+    url,
+    jsonBody("POST", {
+      path: options.path,
+      validationMode: options.validationMode ?? "tolerant",
+      ...(options.origin ? { origin: options.origin } : {}),
+    }),
+  );
 }
 
 export async function previewArchive(options: {
@@ -393,10 +412,7 @@ export async function previewArchive(options: {
   path?: string;
   validationMode?: "tolerant" | "strict";
 }): Promise<any> {
-  return fetchJson("/api/archives/preview", {
-    method: "POST",
-    body: archiveForm(options),
-  });
+  return archiveRequest("/api/archives/preview", options);
 }
 
 export async function importArchive(options: {
@@ -404,10 +420,7 @@ export async function importArchive(options: {
   path?: string;
   validationMode?: "tolerant" | "strict";
 }): Promise<any> {
-  return fetchJson("/api/archives/import", {
-    method: "POST",
-    body: archiveForm({ ...options, origin: "import" }),
-  });
+  return archiveRequest("/api/archives/import", { ...options, origin: "import" });
 }
 
 export async function getCleanupPresets(): Promise<CleanupPreset[]> {
@@ -433,53 +446,41 @@ export async function deleteCleanupPreset(id: string): Promise<void> {
 }
 
 export interface CleanupTarget {
-  sourceId?: string | null;
-  sessionId?: string;
+  packId?: string;
   sessionIds?: string[];
   projectIds?: string[];
-  packId?: string;
-  path?: string;
-  profile?: "readable" | "compact";
   presetId?: string;
   rules?: CleanupRules;
-  includeSubagents?: boolean;
 }
 
-export async function previewCleanup(body: CleanupTarget): Promise<CleanupPreview> {
+export interface CleanupSummary {
+  presetId?: string;
+  presetName?: string;
+  presetVersion?: number;
+  appliedAt?: string;
+  operations?: string[];
+  counts?: Record<string, number>;
+  beforeBytes?: number;
+  afterBytes?: number;
+  removedBytes?: number;
+  sourceSnapshotHash?: string;
+  [key: string]: unknown;
+}
+
+export interface CleanupResponse {
+  ok: boolean;
+  preview: CleanupPreview;
+  summary?: CleanupSummary;
+  transform?: { id?: string };
+  transformRecordId?: string;
+}
+
+export async function previewCleanup(body: CleanupTarget): Promise<CleanupResponse> {
   return fetchJson("/api/cleanup/preview", jsonBody("POST", body));
 }
 
-export async function applyCleanup(
-  body: CleanupTarget,
-  mode: "download" | "import",
-): Promise<{ blob?: Blob; filename?: string; payload?: any }> {
-  if (mode === "download") {
-    const response = await fetch("/api/cleanup/apply?download=1", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (!response.ok) {
-      const text = await response.text();
-      let reason = response.statusText || `HTTP ${response.status}`;
-      try {
-        const parsed = JSON.parse(text);
-        reason = parsed?.error || parsed?.message || reason;
-      } catch {
-        if (text) reason = text;
-      }
-      throw new Error(reason);
-    }
-    return {
-      blob: await response.blob(),
-      filename: filenameFromDisposition(response.headers.get("Content-Disposition"), "cleaned.mbsksacc"),
-    };
-  }
-  const payload = await fetchJson(
-    "/api/cleanup/apply",
-    jsonBody("POST", { ...body, import: true }),
-  );
-  return { payload };
+export async function applyCleanup(body: CleanupTarget): Promise<CleanupResponse> {
+  return fetchJson("/api/cleanup/apply", jsonBody("POST", body));
 }
 
 export async function movePreflight(body: Json): Promise<MovePreflight> {

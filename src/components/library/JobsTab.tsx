@@ -13,6 +13,8 @@ function statusColor(status: string): string {
       return 'text-[var(--cv-live)]';
     case 'failed':
       return 'text-[var(--cv-danger)]';
+    case 'stalled':
+      return 'text-[var(--cv-warn)]';
     case 'running':
     case 'queued':
       return 'text-[var(--cv-accent)]';
@@ -38,7 +40,7 @@ function JobRow({
   const pct = total > 0 ? Math.min(100, Math.round((progress / total) * 100)) : active ? 5 : 0;
   const canRetry =
     !active &&
-    (job.status === 'failed' || job.status === 'canceled') &&
+    (job.status === 'failed' || job.status === 'canceled' || job.status === 'stalled') &&
     ['move-evict', 'collection-policy', 'import-vendor'].includes(job.type);
   return (
     <div className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/30 p-4 space-y-2.5">
@@ -97,6 +99,8 @@ function JobRow({
             className={`h-full rounded-full ${
               job.status === 'failed'
                 ? 'bg-[var(--cv-danger)]'
+                : job.status === 'stalled'
+                  ? 'bg-[var(--cv-warn)]'
                 : job.status === 'completed'
                   ? 'bg-[var(--cv-live)]'
                   : 'bg-[var(--cv-accent)]'

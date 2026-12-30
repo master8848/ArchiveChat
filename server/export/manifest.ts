@@ -22,9 +22,9 @@ export const ZIP_MAGIC = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
 export const XZ_MAGIC = new Uint8Array([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
 
 export const DEFAULT_ARCHIVE_LIMITS: Required<ArchiveLimits> = {
-  maxEntries: 50_000,
-  maxEntryBytes: 64 * 1024 * 1024,
-  maxTotalBytes: 512 * 1024 * 1024,
+  maxEntries: 200_000,
+  maxEntryBytes: 2 * 1024 * 1024 * 1024,
+  maxTotalBytes: 16 * 1024 * 1024 * 1024,
 };
 
 export function resolveArchiveLimits(limits?: ArchiveLimits): Required<ArchiveLimits> {

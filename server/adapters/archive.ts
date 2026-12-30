@@ -1,8 +1,16 @@
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  openSync,
+  readSync,
+  readdirSync,
+  readFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 
 import { decodeJsonl } from "../codecs/json";
-import type { ArchiveLimits, ArchiveStore, ContainerCodec } from "../core/ports";
+import type { ArchiveLimits, ArchiveStore } from "../core/ports";
 import { ContainerRegistry, StoreError } from "../core/registry";
 import type {
   AdapterDefinition,
@@ -27,6 +35,10 @@ import type {
 import { extFromMime, parseTimestamp, pathBasename, sha256Hex } from "../core/util";
 import { resolveArchiveLimits, validateEntryPath, validateManifest } from "../export/manifest";
 import { parseSessionJsonl } from "../export/validation";
+import {
+  openStreamingArchive,
+  type StreamingArchive,
+} from "../export/streaming";
 import { TarXzContainerCodec } from "../export/tar-xz-codec";
 import { ZipContainerCodec } from "../export/zip-codec";
 
@@ -188,8 +200,14 @@ function extractMessageText(message: Message, scope: "all" | "user" | "assistant
 }
 
 function readHeader(filePath: string): Uint8Array {
-  const full = readFileSync(filePath);
-  return new Uint8Array(full.buffer, full.byteOffset, Math.min(full.byteLength, 16));
+  const fd = openSync(filePath, "r");
+  try {
+    const buffer = new Uint8Array(16);
+    const bytesRead = readSync(fd, buffer, 0, 16, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export class ArchiveSessionStore implements ArchiveStore {
@@ -202,10 +220,7 @@ export class ArchiveSessionStore implements ArchiveStore {
   private readonly archivePath: string;
   private readonly isDirectory: boolean;
   private readonly limits: Required<ArchiveLimits>;
-  private readonly containers: ContainerRegistry;
-  private rawBytes: Uint8Array | null = null;
-  private codec: ContainerCodec | null = null;
-  private unpackedCache: Map<string, Uint8Array> | null = null;
+  private streaming: StreamingArchive | null = null;
   private manifestCache: MbsksaccManifest | null = null;
   private projectsCache: Project[] | null = null;
   private projectMapCache: Map<string, Project> | null = null;
@@ -219,7 +234,6 @@ export class ArchiveSessionStore implements ArchiveStore {
     this.archivePath = resolve(source.path);
     this.label = `Archive (${pathBasename(this.archivePath)})`;
     this.limits = resolveArchiveLimits(options?.limits);
-    this.containers = options?.containers ?? defaultContainers();
     if (!existsSync(this.archivePath)) {
       throw new StoreError(`Archive not found: ${this.archivePath}`, 404);
     }
@@ -230,38 +244,19 @@ export class ArchiveSessionStore implements ArchiveStore {
     this.isDirectory = stat.isDirectory();
   }
 
-  private ensureArchiveLoaded(): { bytes: Uint8Array; codec: ContainerCodec } {
-    if (this.rawBytes && this.codec) {
-      return { bytes: this.rawBytes, codec: this.codec };
+  private async ensureStreaming(): Promise<StreamingArchive> {
+    if (!this.streaming) {
+      this.streaming = await openStreamingArchive(this.archivePath, { limits: this.limits });
     }
-    const buf = readFileSync(this.archivePath);
-    const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-    const codec = this.containers.detectByMagic(bytes.subarray(0, 16));
-    if (!codec) {
-      throw new StoreError(`Unsupported archive container format: ${this.archivePath}`, 400);
-    }
-    this.rawBytes = bytes;
-    this.codec = codec;
-    return { bytes, codec };
-  }
-
-  private async ensureUnpacked(): Promise<Map<string, Uint8Array>> {
-    if (this.unpackedCache) return this.unpackedCache;
-    const { bytes, codec } = this.ensureArchiveLoaded();
-    this.unpackedCache = await codec.unpack(bytes, this.limits);
-    return this.unpackedCache;
+    return this.streaming;
   }
 
   async listEntries(): Promise<string[]> {
     if (this.isDirectory) {
       return collectDirectoryEntries(this.archivePath, this.limits);
     }
-    const { bytes, codec } = this.ensureArchiveLoaded();
-    if (codec.listEntries) {
-      return await codec.listEntries(bytes, this.limits);
-    }
-    const map = await this.ensureUnpacked();
-    return Array.from(map.keys()).sort();
+    const archive = await this.ensureStreaming();
+    return await archive.listEntries();
   }
 
   async readEntry(entryPath: string): Promise<Uint8Array | null> {
@@ -282,16 +277,39 @@ export class ArchiveSessionStore implements ArchiveStore {
       const buf = readFileSync(fullPath);
       return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
     }
-    const { bytes, codec } = this.ensureArchiveLoaded();
-    if (codec.readEntry) {
-      return await codec.readEntry(bytes, safePath, this.limits);
+    const archive = await this.ensureStreaming();
+    let stream: AsyncIterable<Uint8Array>;
+    try {
+      stream = await archive.openEntry(safePath);
+    } catch (error) {
+      if (error instanceof StoreError && error.status === 404) return null;
+      throw error;
     }
-    const map = await this.ensureUnpacked();
-    return map.get(safePath) ?? null;
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for await (const chunk of stream) {
+      total += chunk.byteLength;
+      if (total > this.limits.maxEntryBytes) {
+        throw new StoreError(`Archive entry exceeds maxEntryBytes: ${safePath}`, 400);
+      }
+      chunks.push(chunk.slice());
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out;
   }
 
   async getManifest(): Promise<MbsksaccManifest> {
     if (this.manifestCache) return this.manifestCache;
+    if (!this.isDirectory) {
+      const archive = await this.ensureStreaming();
+      this.manifestCache = await archive.readManifest();
+      return this.manifestCache;
+    }
     const rawBytes = await this.readEntry("manifest.json");
     if (!rawBytes) {
       throw new StoreError("Archive is missing manifest.json", 400);
@@ -493,8 +511,9 @@ export class ArchiveSessionStore implements ArchiveStore {
   }
 
   close(): void {
-    this.rawBytes = null;
-    this.unpackedCache = null;
+    const archive = this.streaming;
+    this.streaming = null;
+    if (archive) void archive.close().catch(() => undefined);
     this.manifestCache = null;
     this.projectsCache = null;
     this.projectMapCache = null;

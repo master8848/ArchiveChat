@@ -634,6 +634,52 @@ describe("StreamImportService execute", () => {
     expect(result.import?.options.presetId).toBe("preset-test");
   });
 
+  test("skips thinking, tools and subagents when requested", async () => {
+    const now = Date.now();
+    const source = fakeSource({
+      sessions: [makeSession("s-one", now - HOUR)],
+      children: {},
+      transcripts: {
+        "s-one": [
+          makeMessage("s-one", "m1", 0, "assistant", [
+            { type: "reasoning", id: "r1", text: "private thoughts" },
+            {
+              type: "tool",
+              id: "t1",
+              callId: "call-1",
+              name: "bash",
+              status: "completed",
+              input: { command: "ls" },
+              output: "secret output",
+            },
+            { type: "text", id: "x1", text: "final answer" },
+          ]),
+        ],
+      },
+    });
+    const library = new FakeStreamLibrary();
+    const service = new StreamImportService();
+
+    const result = await service.execute({
+      sourceStore: source.store,
+      library: library.asLibrary(),
+      sessionIds: ["s-one"],
+      includeSubagents: false,
+      rules: { reasoning: "drop", toolCalls: "drop" },
+      now,
+    });
+
+    expect(result.status).toBe("completed");
+    const appended = library.appended.find((row) => row.input.session.id === "s-one");
+    const parts = appended?.input.messages.flatMap((message) => message.parts) ?? [];
+    expect(parts.some((part) => part.type === "reasoning")).toBe(false);
+    expect(parts.some((part) => part.type === "tool")).toBe(false);
+    expect(JSON.stringify(parts)).not.toContain("private thoughts");
+    expect(JSON.stringify(parts)).not.toContain("secret output");
+    expect(result.cleanup?.operations).toContain("drop_reasoning");
+    expect(result.cleanup?.operations).toContain("drop_tool_call");
+  });
+
   test("partial import continues after a per-chat failure", async () => {
     const now = Date.now();
     const source = buildFixture(now);

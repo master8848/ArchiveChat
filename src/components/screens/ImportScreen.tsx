@@ -40,7 +40,7 @@ const TABS: {
 }[] = [
   { id: 'import', label: 'Import', icon: Upload },
   { id: 'imports', label: 'Import history', icon: History },
-  { id: 'packs', label: 'Packs', icon: Package },
+  { id: 'packs', label: 'Batches', icon: Package },
   { id: 'cleanup', label: 'Cleanup', icon: Wand2 },
   { id: 'move', label: 'Move / Evict', icon: ArrowRightLeft },
   { id: 'policies', label: 'Policies', icon: ListChecks },
@@ -61,9 +61,6 @@ export function ImportScreen(_props: {
         <h2 className="font-display text-lg font-semibold text-[var(--cv-ink)]">
           Library &amp; Import
         </h2>
-        <p className="text-xs text-[var(--cv-ink-muted)]">
-          Import archives and vendor sessions into the library manually, then preview cleanup, run Move/Evict, and manage jobs, retention, and audits.
-        </p>
       </div>
 
       <div

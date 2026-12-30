@@ -1,5 +1,14 @@
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 
 import { and, asc, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
@@ -19,6 +28,8 @@ import type {
   LibraryImportCreateInput,
   LibraryImportDeleteResult,
   LibraryImportPatch,
+  LibraryCleanupRequest,
+  LibraryCleanupResult,
   LibraryImportRecord,
   LibraryPackRecord,
   LibraryPruneClass,
@@ -72,6 +83,7 @@ import {
   parseTimestamp,
   stringifyValue,
 } from "../core/util";
+import { runLibraryCleanup } from "./cleanup-service";
 import { deletePackFtsEntries, ensureFtsTables, escapeFtsQuery } from "./fts";
 import * as schema from "./schema";
 
@@ -364,7 +376,13 @@ function toolPartHasOutput(dataJson: string): boolean {
 }
 
 function isTerminalImportStatus(status: ImportStatus): boolean {
-  return status === "completed" || status === "partial" || status === "failed" || status === "canceled";
+  return (
+    status === "completed" ||
+    status === "partial" ||
+    status === "failed" ||
+    status === "canceled" ||
+    status === "stalled"
+  );
 }
 
 function rowToProject(row: ProjectRow): Project {
@@ -1184,6 +1202,24 @@ export class DrizzleLibraryStore implements LibraryStore {
     return { deleted: true, removedSessions };
   }
 
+  async setPackCleanup(
+    packId: string,
+    cleanup: CleanupTransformSummary,
+  ): Promise<boolean> {
+    const existing = this.db
+      .select({ id: schema.packs.id })
+      .from(schema.packs)
+      .where(eq(schema.packs.id, packId))
+      .get();
+    if (!existing) return false;
+    this.db
+      .update(schema.packs)
+      .set({ cleanupJson: serializeJson(cleanup) ?? null })
+      .where(eq(schema.packs.id, packId))
+      .run();
+    return true;
+  }
+
   async deleteSessions(sessionIds: string[]): Promise<{ removedSessions: number }> {
     const requested = Array.from(
       new Set(sessionIds.filter((id): id is string => typeof id === "string" && id.length > 0)),
@@ -1357,6 +1393,54 @@ export class DrizzleLibraryStore implements LibraryStore {
       createdAt: new Date().toISOString(),
     };
 
+    this.db.insert(schema.assets).values(row).onConflictDoNothing().run();
+    const stored = await this.getAsset(sha256);
+    if (!stored) {
+      throw new Error(`Failed to persist asset ${sha256}`);
+    }
+    return stored;
+  }
+
+  async putAssetFile(asset: {
+    sha256: string;
+    mime: string;
+    ext: string;
+    name?: string | null;
+    filePath: string;
+    size?: number;
+  }): Promise<StoredAsset> {
+    const sha256 = sanitizeSha256(asset.sha256);
+    const ext = sanitizeExt(asset.ext, asset.mime, asset.name);
+    const storagePath = resolveSafeAssetPath(this.assetsDir, sha256, ext);
+    mkdirSync(this.assetsDir, { recursive: true });
+    if (!existsSync(storagePath)) {
+      try {
+        renameSync(asset.filePath, storagePath);
+      } catch {
+        copyFileSync(asset.filePath, storagePath);
+        try {
+          unlinkSync(asset.filePath);
+        } catch {
+          /* temp cleanup best effort */
+        }
+      }
+    } else {
+      try {
+        unlinkSync(asset.filePath);
+      } catch {
+        /* temp cleanup best effort */
+      }
+    }
+    const size = asset.size ?? (existsSync(storagePath) ? statSync(storagePath).size : 0);
+    const row: typeof schema.assets.$inferInsert = {
+      sha256,
+      mime: asset.mime || "application/octet-stream",
+      size,
+      ext,
+      name: asset.name ?? null,
+      storagePath,
+      createdAt: new Date().toISOString(),
+    };
     this.db.insert(schema.assets).values(row).onConflictDoNothing().run();
     const stored = await this.getAsset(sha256);
     if (!stored) {
@@ -1573,6 +1657,7 @@ export class DrizzleLibraryStore implements LibraryStore {
     assets: number;
     dbPath: string;
     dbSizeBytes: number;
+    assetsBytes: number;
   }> {
     const countOf = (table: unknown): number => {
       const row = this.db
@@ -1582,9 +1667,16 @@ export class DrizzleLibraryStore implements LibraryStore {
       return Number(row?.count ?? 0);
     };
     const walPath = `${this.dbPath}-wal`;
+    const shmPath = `${this.dbPath}-shm`;
     const dbSizeBytes =
       (existsSync(this.dbPath) ? statSync(this.dbPath).size : 0) +
-      (existsSync(walPath) ? statSync(walPath).size : 0);
+      (existsSync(walPath) ? statSync(walPath).size : 0) +
+      (existsSync(shmPath) ? statSync(shmPath).size : 0);
+    const assetsRow = this.db
+      .select({ total: sql<number>`COALESCE(SUM(${schema.assets.size}), 0)` })
+      .from(schema.assets)
+      .get();
+    const assetsBytes = Number(assetsRow?.total ?? 0);
     return {
       packs: countOf(schema.packs),
       projects: countOf(schema.projects),
@@ -1594,6 +1686,7 @@ export class DrizzleLibraryStore implements LibraryStore {
       assets: countOf(schema.assets),
       dbPath: this.dbPath,
       dbSizeBytes,
+      assetsBytes,
     };
   }
 
@@ -2628,6 +2721,16 @@ export class DrizzleLibraryStore implements LibraryStore {
     filename?: string;
     options?: JsonObject;
     jobId?: string;
+    hash?: string;
+    profile?: MbsksaccProfile;
+    container?: MbsksaccContainer;
+    formatVersion?: number;
+    schemaVersion?: number;
+    scope?: string;
+    byteSize?: number;
+    origin?: string;
+    vendors?: string[];
+    sourceMeta?: JsonObject;
   }): Promise<{ import: LibraryImportRecord; packId: string }> {
     const vendor = input.vendor?.trim();
     if (!vendor) throw new Error("Import vendor is required");
@@ -2636,29 +2739,32 @@ export class DrizzleLibraryStore implements LibraryStore {
     const packId = newId("pack");
     const packRow: PackInsert = {
       id: packId,
-      hash: `import:${newId("hash")}`,
+      hash: input.hash?.trim() || `import:${newId("hash")}`,
       filename: input.filename?.trim() || `import-${importId}.mbsksacc`,
-      profile: "readable",
-      container: "zip",
-      formatVersion: 1,
-      schemaVersion: 1,
-      scope: "library",
-      vendorsJson: JSON.stringify([vendor]),
+      profile: input.profile ?? "readable",
+      container: input.container ?? "zip",
+      formatVersion: input.formatVersion ?? 1,
+      schemaVersion: input.schemaVersion ?? 1,
+      scope: input.scope ?? "library",
+      vendorsJson: JSON.stringify(
+        input.vendors?.length ? Array.from(new Set(input.vendors)) : [vendor],
+      ),
       projectCount: 0,
       sessionCount: 0,
       messageCount: 0,
       eventCount: 0,
       assetCount: 0,
-      byteSize: 0,
+      byteSize: input.byteSize ?? 0,
       importedAt: now,
       sourceMetaJson:
         serializeJson({
-          origin: "import",
+          origin: input.origin ?? "import",
           importId,
           ...(input.sourceId ? { sourceId: input.sourceId } : {}),
+          ...(input.sourceMeta ?? {}),
           mode: input.mode === "clear" ? "clear" : "copy",
         }) ?? "{}",
-      origin: "import",
+      origin: input.origin ?? "import",
       importId,
     };
     const importRow: typeof schema.imports.$inferInsert = {
@@ -3430,6 +3536,30 @@ export class DrizzleLibraryStore implements LibraryStore {
       metadata: metadataDeleted,
       tags: tagsDeleted,
     };
+  }
+
+  async previewLibraryCleanup(request: LibraryCleanupRequest): Promise<LibraryCleanupResult> {
+    const exec = runLibraryCleanup(this.sqlite, { assetsDir: this.assetsDir }, request, false);
+    return { ...exec.result, previewOnly: true };
+  }
+
+  async applyLibraryCleanup(request: LibraryCleanupRequest): Promise<LibraryCleanupResult> {
+    const exec = runLibraryCleanup(this.sqlite, { assetsDir: this.assetsDir }, request, true);
+    if (exec.changed) {
+      for (const packId of exec.affectedPackIds) this.refreshPackCounts(packId);
+      if (request.recordTransform !== false) {
+        const record = await this.recordCleanupTransform({
+          presetId: exec.result.summary.presetId,
+          presetVersion: exec.result.summary.presetVersion,
+          packId: request.packId ?? null,
+          sourceHash: exec.sourceHash,
+          summary: exec.result.summary,
+          scope: exec.scope,
+        });
+        return { ...exec.result, previewOnly: false, transformRecordId: record.id };
+      }
+    }
+    return { ...exec.result, previewOnly: false };
   }
 
   async pruneLibraryParts(request: LibraryPruneRequest): Promise<LibraryPruneResult> {

@@ -1,5 +1,8 @@
+import { open, type FileHandle } from "node:fs/promises";
+
 import {
   configure,
+  Reader,
   Uint8ArrayReader,
   Uint8ArrayWriter,
   ZipReader,
@@ -18,14 +21,14 @@ const FIXED_ZIP_DATE = new Date("2020-01-01T00:00:00.000Z");
 const S_IFMT = 0o170000;
 const S_IFLNK = 0o120000;
 
-function isSymlinkEntry(entry: Entry): boolean {
+export function isSymlinkEntry(entry: Entry): boolean {
   if (entry.symlink) return true;
   if (entry.unixMode !== undefined && (entry.unixMode & S_IFMT) === S_IFLNK) return true;
   const upperMode = (entry.externalFileAttributes >>> 16) & S_IFMT;
   return upperMode === S_IFLNK;
 }
 
-function assertSafeZipEntry(entry: Entry, limits: Required<ArchiveLimits>): string | null {
+export function assertSafeZipEntry(entry: Entry, limits: Required<ArchiveLimits>): string | null {
   if (entry.encrypted) {
     throw new StoreError(`Encrypted ZIP entry is not supported: ${entry.filename}`, 400);
   }
@@ -44,6 +47,67 @@ function assertSafeZipEntry(entry: Entry, limits: Required<ArchiveLimits>): stri
     );
   }
   return safePath;
+}
+
+export class FileZipReader extends Reader<undefined> {
+  size = 0;
+  private filePath: string;
+  private handle: FileHandle | null = null;
+  private queue: Promise<void> = Promise.resolve();
+  private closed = false;
+
+  constructor(filePath: string) {
+    super(undefined as never);
+    this.filePath = filePath;
+  }
+
+  async init(): Promise<void> {
+    if (this.handle) return;
+    this.handle = await open(this.filePath, "r");
+    const stat = await this.handle.stat();
+    this.size = stat.size;
+  }
+
+  readUint8Array(index: number, length: number): Promise<Uint8Array> {
+    const start = Math.max(0, Math.min(index, this.size));
+    const end = Math.max(start, Math.min(index + length, this.size));
+    const byteLength = end - start;
+    if (byteLength <= 0) return Promise.resolve(new Uint8Array(0));
+    const run = this.queue.then(async () => {
+      if (this.closed || !this.handle) {
+        throw new StoreError("ZIP file reader is closed", 400);
+      }
+      const out = new Uint8Array(byteLength);
+      let offset = 0;
+      while (offset < byteLength) {
+        const { bytesRead } = await this.handle.read(
+          out,
+          offset,
+          byteLength - offset,
+          start + offset,
+        );
+        if (bytesRead <= 0) break;
+        offset += bytesRead;
+      }
+      return offset === byteLength ? out : out.subarray(0, offset);
+    });
+    this.queue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    await this.queue;
+    if (this.handle) {
+      const handle = this.handle;
+      this.handle = null;
+      await handle.close().catch(() => undefined);
+    }
+  }
 }
 
 async function readEntryWithLimit(
@@ -97,8 +161,18 @@ export class ZipContainerCodec implements ContainerCodec {
     return true;
   }
 
-  async pack(entries: ArchivePackEntry[]): Promise<Uint8Array> {
-    const sorted = [...entries].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  async pack(
+    entries: ArchivePackEntry[],
+    options?: { manifestFirst?: boolean },
+  ): Promise<Uint8Array> {
+    const sorted = [...entries].sort((a, b) => {
+      if (options?.manifestFirst) {
+        const aManifest = a.path === "manifest.json";
+        const bManifest = b.path === "manifest.json";
+        if (aManifest !== bManifest) return aManifest ? -1 : 1;
+      }
+      return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+    });
     const writer = new Uint8ArrayWriter();
     const zipWriter = new ZipWriter(writer, { zip64: true });
     const seen = new Set<string>();

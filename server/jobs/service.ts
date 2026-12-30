@@ -34,6 +34,9 @@ export class JobManager {
   private readonly listeners = new Set<JobListener>();
   private readonly cancelRequests = new Set<string>();
   private readonly active = new Map<string, Promise<JobRecord | null>>();
+  private readonly owned = new Set<string>();
+  private readonly bootedAt = nowIso();
+  private reconcilePromise: Promise<void> | null = null;
 
   constructor(store?: LibraryStore) {
     this.store = store;
@@ -62,6 +65,7 @@ export class JobManager {
     if (this.store?.createJob) {
       const created = await this.store.createJob(type, payload, options);
       this.memory.set(created.id, created);
+      this.owned.add(created.id);
       return created;
     }
     const now = nowIso();
@@ -82,7 +86,74 @@ export class JobManager {
       canceledAt: null,
     };
     this.memory.set(job.id, job);
+    this.owned.add(job.id);
     return job;
+  }
+
+  reconcileStalled(): Promise<void> {
+    if (!this.reconcilePromise) {
+      this.reconcilePromise = this.doReconcileStalled().catch((error) => {
+        this.reconcilePromise = null;
+        console.error("Failed to reconcile stalled jobs:", error);
+      });
+    }
+    return this.reconcilePromise;
+  }
+
+  private async doReconcileStalled(): Promise<void> {
+    const jobs = this.store?.listJobs
+      ? await this.store.listJobs()
+      : Array.from(this.memory.values());
+    for (const job of jobs) {
+      if (job.status !== "queued" && job.status !== "running") continue;
+      if (this.active.has(job.id) || this.owned.has(job.id)) continue;
+      const updated = await this.persistUpdate(job.id, {
+        status: "stalled",
+        message: "Stalled",
+        error: job.error ?? "Process stopped before the job finished",
+        completedAt: nowIso(),
+      });
+      if (updated) this.emit(updated);
+    }
+    await this.reconcileStalledImports();
+  }
+
+  private async reconcileStalledImports(): Promise<void> {
+    if (!this.store?.listImports || !this.store?.updateImport) return;
+    const imports = await this.store.listImports();
+    for (const record of imports) {
+      if (record.status !== "running") continue;
+      if (record.jobId && (this.active.has(record.jobId) || this.owned.has(record.jobId))) {
+        continue;
+      }
+      if ((record.updatedAt ?? record.createdAt) >= this.bootedAt) continue;
+      await this.store.updateImport(record.id, {
+        status: "stalled",
+        completedAt: nowIso(),
+        errorJson: { message: "Process stopped before the import finished" },
+      });
+    }
+  }
+
+  private async settleImportsForJob(
+    jobId: string,
+    status: "failed" | "canceled",
+    error?: string,
+  ): Promise<void> {
+    if (!this.store?.listImports || !this.store?.updateImport) return;
+    try {
+      const imports = await this.store.listImports();
+      for (const record of imports) {
+        if (record.status !== "running" || record.jobId !== jobId) continue;
+        await this.store.updateImport(record.id, {
+          status,
+          completedAt: nowIso(),
+          ...(status === "failed" && error ? { errorJson: { message: error } } : {}),
+        });
+      }
+    } catch {
+      /* import reconciliation is best-effort */
+    }
   }
 
   private async persistUpdate(
@@ -124,6 +195,7 @@ export class JobManager {
   }
 
   async get(id: string): Promise<JobRecord | null> {
+    await this.reconcileStalled();
     if (this.store?.getJob) {
       const job = await this.store.getJob(id);
       if (job) this.memory.set(id, job);
@@ -133,6 +205,7 @@ export class JobManager {
   }
 
   async list(): Promise<JobRecord[]> {
+    await this.reconcileStalled();
     if (this.store?.listJobs) {
       const jobs = await this.store.listJobs();
       for (const job of jobs) this.memory.set(job.id, job);
@@ -192,6 +265,7 @@ export class JobManager {
         completedAt: nowIso(),
       });
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
       if (error instanceof Error && error.name === "JobCanceledError") {
         job = await this.persistUpdate(id, {
           status: "canceled",
@@ -199,13 +273,15 @@ export class JobManager {
           canceledAt: nowIso(),
           completedAt: nowIso(),
         });
+        await this.settleImportsForJob(id, "canceled");
       } else {
         job = await this.persistUpdate(id, {
           status: "failed",
           message: "Failed",
-          error: error instanceof Error ? error.message : String(error),
+          error: message,
           completedAt: nowIso(),
         });
+        await this.settleImportsForJob(id, "failed", message);
       }
     }
     if (job) this.emit(job);
@@ -215,7 +291,14 @@ export class JobManager {
   async cancel(id: string): Promise<JobRecord | null> {
     const existing = await this.get(id);
     if (!existing) return null;
-    if (existing.status === "completed" || existing.status === "failed") return existing;
+    if (
+      existing.status === "completed" ||
+      existing.status === "failed" ||
+      existing.status === "canceled" ||
+      existing.status === "stalled"
+    ) {
+      return existing;
+    }
     this.cancelRequests.add(id);
     if (existing.status === "queued") {
       const updated = await this.persistUpdate(id, {

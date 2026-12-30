@@ -50,8 +50,18 @@ function drainReadable(stream: TarStreamInternals, chunks: Uint8Array[]): void {
   }
 }
 
-export function buildTar(entries: ArchivePackEntry[]): Uint8Array {
-  const sorted = [...entries].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+export function buildTar(
+  entries: ArchivePackEntry[],
+  options?: { manifestFirst?: boolean },
+): Uint8Array {
+  const sorted = [...entries].sort((a, b) => {
+    if (options?.manifestFirst) {
+      const aManifest = a.path === "manifest.json";
+      const bManifest = b.path === "manifest.json";
+      if (aManifest !== bManifest) return aManifest ? -1 : 1;
+    }
+    return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+  });
   const seen = new Set<string>();
   const chunks: Uint8Array[] = [];
   const packer = pack();
@@ -90,7 +100,7 @@ export function buildTar(entries: ArchivePackEntry[]): Uint8Array {
   return concatChunks(chunks);
 }
 
-function assertAllowedTarType(type: Header["type"] | null, path: string): "file" | "dir" {
+export function assertAllowedTarType(type: Header["type"] | null, path: string): "file" | "dir" {
   if (type === "file") return "file";
   if (type === "directory") return "dir";
   if (type === "symlink") {
@@ -168,7 +178,7 @@ export function parseTar(tar: Uint8Array, limits?: ArchiveLimits): Map<string, U
 }
 
 let cachedXzPath: string | null | undefined;
-function findXzBinary(): string | null {
+export function findXzBinary(): string | null {
   if (cachedXzPath !== undefined) return cachedXzPath;
   cachedXzPath = Bun.which("xz");
   return cachedXzPath;
@@ -301,8 +311,11 @@ export class TarXzContainerCodec implements ContainerCodec {
     return true;
   }
 
-  async pack(entries: ArchivePackEntry[]): Promise<Uint8Array> {
-    const tar = buildTar(entries);
+  async pack(
+    entries: ArchivePackEntry[],
+    options?: { manifestFirst?: boolean },
+  ): Promise<Uint8Array> {
+    const tar = buildTar(entries, options);
     return await compressXz(tar);
   }
 

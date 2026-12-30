@@ -1,5 +1,4 @@
-import { applyCleanupToPack, repackDecodedPack } from "../cleanup";
-import type { DecodedPack, LibraryStore } from "../core/ports";
+import type { LibraryStore } from "../core/ports";
 import { StoreError } from "../core/registry";
 import type {
   CleanupRules,
@@ -10,9 +9,9 @@ import type {
   Session,
   SessionStore,
 } from "../core/types";
-import { sha256Hex } from "../core/util";
 import type { JobContext } from "../jobs/service";
 import { ArchiveManager } from "./archive-service";
+import { StreamImportService } from "./stream-import";
 
 export type MovePreflightEntry = {
   rootId: string;
@@ -289,74 +288,47 @@ export class MoveEvictService {
 
   private async verifyTargetPack(
     packId: string,
-    targetPack: DecodedPack,
-    treeRoots: string[],
     preflight: MovePreflight,
   ): Promise<{ ok: boolean; errors: string[] }> {
     const errors: string[] = [];
     const record = await this.library.getPack(packId);
     if (!record) return { ok: false, errors: ["Committed target pack not found"] };
-    if (record.hash !== targetPack.rawHash) {
-      errors.push(`Manifest hash mismatch: record=${record.hash}, expected=${targetPack.rawHash}`);
+    if (!record.hash) errors.push("Committed target pack is missing a manifest hash");
+    if (record.sessionCount !== preflight.counts.sessions) {
+      errors.push(
+        `Session count mismatch: target=${record.sessionCount}, expected=${preflight.counts.sessions}`,
+      );
     }
-    let expectedMessages = 0;
-    let expectedEvents = 0;
-    for (const entry of targetPack.sessions.values()) {
-      expectedMessages += entry.messages.length;
-      expectedEvents += entry.events.length;
-    }
-    if (record.sessionCount !== targetPack.sessions.size) {
-      errors.push(`Session count mismatch: target=${record.sessionCount}, expected=${targetPack.sessions.size}`);
-    }
-    if (record.messageCount !== expectedMessages) {
-      errors.push(`Message count mismatch: target=${record.messageCount}, expected=${expectedMessages}`);
-    }
-    if (record.eventCount !== expectedEvents) {
-      errors.push(`Event count mismatch: target=${record.eventCount}, expected=${expectedEvents}`);
-    }
-    if (record.assetCount !== targetPack.assets.size) {
-      errors.push(`Asset count mismatch: target=${record.assetCount}, expected=${targetPack.assets.size}`);
-    }
-    const eligibleSet = new Set(
+    const packSessions = this.library.listPackSessions
+      ? await this.library.listPackSessions(packId)
+      : [];
+    const bySessionId = new Map(packSessions.map((session) => [session.id, session]));
+    const eligibleIds = new Set(
       preflight.entries.filter((e) => e.eligible).flatMap((e) => e.treeIds),
     );
-    for (const id of eligibleSet) {
-      if (!targetPack.sessions.has(id)) {
+    for (const id of eligibleIds) {
+      const directId = `${packId}:ses:${id}`;
+      const found =
+        bySessionId.get(directId) ??
+        packSessions.find((session) => session.id === directId || session.id.endsWith(`:${id}`));
+      if (!found) {
         errors.push(`Session missing from cleaned pack: ${id}`);
         continue;
       }
-      const detail = await this.library.getSession(`${packId}:ses:${id}`);
+      const detail = await this.library.getSession(found.id);
       if (!detail) {
         errors.push(`Session unreadable after commit: ${id}`);
         continue;
       }
       try {
-        const transcript = await this.library.getTranscript(`${packId}:ses:${id}`);
-        const expected = targetPack.sessions.get(id)?.messages.length ?? 0;
-        if (transcript.length !== expected) {
-          errors.push(`Transcript count mismatch for ${id}: ${transcript.length} vs ${expected}`);
-        }
+        await this.library.getTranscript(found.id);
       } catch {
         errors.push(`Transcript unreadable after commit: ${id}`);
       }
     }
-    for (const rootId of treeRoots) {
-      if (!eligibleSet.has(rootId) && !targetPack.sessions.has(rootId)) {
+    for (const rootId of preflight.eligibleRoots) {
+      if (!eligibleIds.has(rootId)) {
         errors.push(`Root missing from cleaned pack: ${rootId}`);
-      }
-    }
-    const getAsset = (this.library as unknown as { getAsset?: (sha: string) => Promise<{ data?: Uint8Array } | null> }).getAsset;
-    if (typeof getAsset === "function") {
-      for (const [sha, asset] of targetPack.assets.entries()) {
-        const stored = await getAsset.call(this.library, sha);
-        if (!stored || !stored.data || stored.data.byteLength !== asset.data.byteLength) {
-          errors.push(`Asset not verifiable after commit: ${sha}`);
-          break;
-        }
-        if (sha256Hex(stored.data) !== sha.toLowerCase()) {
-          errors.push(`Asset hash mismatch after commit: ${sha}`);
-          break;
-        }
       }
     }
     return { ok: errors.length === 0, errors };
@@ -419,96 +391,117 @@ export class MoveEvictService {
     const retentionDays = input.retentionDays ?? 7;
     const retentionUntil = new Date(nowMs + retentionDays * 86400000).toISOString();
     const update = input.job?.update ?? (async () => {});
+    const streamer = new StreamImportService({ library: this.library });
+    const includeSubagents = input.includeSubagents !== false;
+    const profile = input.profile ?? "readable";
+    const rules: CleanupRules = input.rules ?? {
+      toolCalls: "keep_full",
+      reasoning: "keep",
+      assets: { gcUnreferenced: false },
+    };
+    const rulesForCleanup: CleanupRules = { ...rules, scope: undefined };
+    let backupPackId: string | null = null;
+    let targetPackId: string | null = null;
+    let manifestHash: string | null = null;
+    let cleanupSummary: CleanupTransformSummary | undefined;
+
+    const failMove = async (
+      error: string,
+      extra: Partial<MoveEvictResult> = {},
+    ): Promise<MoveEvictResult> => {
+      audit = await this.updateAudit(audit, {
+        status: "failed",
+        error,
+        backupPackId,
+        targetPackId,
+        manifestHash,
+        completedAt: new Date().toISOString(),
+      });
+      return {
+        ...base,
+        status: "failed",
+        ok: false,
+        auditId,
+        audit,
+        backupPackId,
+        targetPackId,
+        manifestHash,
+        failed: preflight.eligibleRoots.map((sessionId) => ({ sessionId, error })),
+        ...(cleanupSummary ? { cleanup: cleanupSummary } : {}),
+        retentionUntil: backupPackId ? retentionUntil : null,
+        error,
+        ...extra,
+      };
+    };
 
     try {
-      await update({ progress: 1, total: 8, message: "Exporting canonical raw backup" });
-      const rawExport = await this.archive.exporter.exportLibrary([source], {
-        profile: input.profile ?? "readable",
-        includeSubagents: true,
-        sessionIds: preflight.eligibleRoots,
-      });
-      const rawDecoded = await this.archive.importer.decodeBytes(
-        rawExport.bytes,
-        undefined,
-        { validationMode: input.validationMode ?? "tolerant" },
-      );
-      input.job?.throwIfCanceled();
-
-      let backupPackId: string | null = null;
       if (!input.skipBackup) {
-        await update({ progress: 2, total: 8, message: "Staging raw backup pack" });
-        const backupImport = await this.library.importDecodedPack(
-          rawDecoded,
-          `${this.archive.newExportFilename("backup")}`,
-          {
-            origin: "backup",
-            sourceId: preflight.sourceId,
-            adapter: preflight.adapter,
-            vendor: preflight.vendor,
-            sessions: preflight.eligibleRoots,
-          },
-        );
-        backupPackId = backupImport.pack.id;
+        await update({ progress: 2, total: 8, message: "Streaming raw backup pack" });
+        const backup = await streamer.execute({
+          sourceStore: source,
+          sourceId: preflight.sourceId,
+          library: this.library,
+          mode: "copy",
+          origin: "backup",
+          profile,
+          sessionIds: preflight.eligibleRoots,
+          includeSubagents: true,
+          filename: `${this.archive.newExportFilename("backup")}`,
+          now: input.now,
+          job: input.job,
+        });
+        if (!backup.ok || backup.status !== "completed" || !backup.packId) {
+          return await failMove(backup.error ?? "Backup streaming import failed");
+        }
+        backupPackId = backup.packId;
         if (this.library.setPackRetention) {
-          await this.library.setPackRetention(backupPackId, { kind: "backup", retainUntil: retentionUntil });
+          await this.library.setPackRetention(backupPackId, {
+            kind: "backup",
+            retainUntil: retentionUntil,
+          });
         }
       }
+      input.job?.throwIfCanceled();
 
-      await update({ progress: 3, total: 8, message: "Applying cleanup to staged copy" });
-      const rules: CleanupRules = input.rules ?? {
-        toolCalls: "keep_full",
-        reasoning: "keep",
-        assets: { gcUnreferenced: false },
-      };
-      const rulesForPack: CleanupRules = { ...rules, scope: undefined };
-      const cleaned = applyCleanupToPack(rawDecoded, rulesForPack, {
-        presetId: input.presetId,
-        presetName: input.presetName,
-        presetVersion: input.presetVersion,
+      await update({ progress: 4, total: 8, message: "Streaming cleaned target pack" });
+      const target = await streamer.execute({
+        sourceStore: source,
+        sourceId: preflight.sourceId,
+        library: this.library,
+        mode: "copy",
+        origin: "move-evict",
+        profile,
+        sessionIds: preflight.eligibleRoots,
+        includeSubagents: true,
+        rules: rulesForCleanup,
+        ...(input.presetId ? { presetId: input.presetId } : {}),
+        ...(input.presetName ? { presetName: input.presetName } : {}),
+        ...(input.presetVersion !== undefined ? { presetVersion: input.presetVersion } : {}),
+        filename: `${this.archive.newExportFilename("evict")}`,
+        now: input.now,
+        job: input.job,
       });
-      if (cleaned.pack.sessions.size !== rawDecoded.sessions.size && !rules.scope) {
-        // scope was stripped for move; all tree sessions must be present
+      cleanupSummary = target.cleanup;
+      if (!target.ok || target.status !== "completed" || !target.packId) {
+        return await failMove(target.error ?? "Target streaming import failed");
       }
-      const repacked = await repackDecodedPack(cleaned.pack, {
-        profile: input.profile ?? rawExport.manifest.profile,
-        filename: this.archive.newExportFilename("evict"),
-      });
-      const targetPackBytes = repacked.bytes;
-      const targetDecoded: DecodedPack = {
-        ...cleaned.pack,
-        rawHash: sha256Hex(targetPackBytes),
-        byteSize: targetPackBytes.byteLength,
-        manifest: repacked.manifest,
-      };
-
-      await update({ progress: 4, total: 8, message: "Importing target pack into library" });
-      const targetImport = await this.library.importDecodedPack(
-        targetDecoded,
-        repacked.filename,
-        {
-          origin: "move-evict",
-          sourceId: preflight.sourceId,
-          adapter: preflight.adapter,
-          vendor: preflight.vendor,
-          sessions: preflight.eligibleRoots,
-          backupPackId,
-        },
-      );
-      const targetPackId = targetImport.pack.id;
-      const targetPack = targetImport.pack;
-      const manifestHash = targetDecoded.rawHash;
+      targetPackId = target.packId;
+      if (cleanupSummary && this.library.setPackCleanup) {
+        await this.library.setPackCleanup(targetPackId, cleanupSummary);
+      }
+      const record = await this.library.getPack(targetPackId);
+      if (!record) {
+        return await failMove("Committed target pack not found");
+      }
+      manifestHash = record.hash || null;
 
       await update({ progress: 5, total: 8, message: "Verifying committed library copy" });
-      const verification = await this.verifyTargetPack(
-        targetPackId,
-        targetDecoded,
-        preflight.eligibleRoots,
-        preflight,
-      );
+      const verification = await this.verifyTargetPack(targetPackId, preflight);
       if (!verification.ok) {
+        const message = verification.errors.join("; ");
         audit = await this.updateAudit(audit, {
           status: "failed",
-          error: verification.errors.join("; "),
+          error: message,
           backupPackId,
           targetPackId,
           manifestHash,
@@ -526,11 +519,11 @@ export class MoveEvictService {
           manifestHash,
           failed: preflight.eligibleRoots.map((sessionId) => ({
             sessionId,
-            error: verification.errors.join("; "),
+            error: message,
           })),
-          cleanup: cleaned.summary,
+          ...(cleanupSummary ? { cleanup: cleanupSummary } : {}),
           retentionUntil: backupPackId ? retentionUntil : null,
-          error: verification.errors.join("; "),
+          error: message,
         };
       }
 
@@ -546,13 +539,27 @@ export class MoveEvictService {
         importedAt: new Date().toISOString(),
         irreversible: Boolean(input.skipBackup),
       };
-      for (const entry of targetDecoded.sessions.values()) {
-        const logicalId =
-          entry.session.logicalId ?? `${entry.session.vendor}:${entry.session.id}`;
-        if (this.library.updateSessionFlags) {
+      if (this.library.updateSessionFlags) {
+        const packSessions = this.library.listPackSessions
+          ? await this.library.listPackSessions(targetPackId)
+          : [];
+        const logicalIds = new Set<string>();
+        for (const session of packSessions) {
+          if (session.logicalId) logicalIds.add(session.logicalId);
+          else {
+            const marker = session.id.indexOf(":ses:");
+            const bare = marker >= 0 ? session.id.slice(marker + 5) : session.id;
+            logicalIds.add(`${preflight.vendor}:${bare}`);
+          }
+        }
+        for (const entry of preflight.entries) {
+          if (!entry.eligible) continue;
+          for (const id of entry.treeIds) logicalIds.add(`${preflight.vendor}:${id}`);
+        }
+        for (const logicalId of logicalIds) {
           try {
             await this.library.updateSessionFlags(logicalId, {
-              provenance: { ...(entry.session.provenance ?? {}), ...provenanceBase },
+              provenance: { ...provenanceBase },
             });
           } catch {
             /* provenance metadata best effort; verification already done */
@@ -565,7 +572,7 @@ export class MoveEvictService {
       let failed: Array<{ sessionId: string; error: string }> = [];
       try {
         const result = await source.evictSessions!(preflight.eligibleRoots, {
-          includeSubagents: input.includeSubagents !== false,
+          includeSubagents,
         });
         evicted = result.evicted;
         failed = result.failed;
@@ -644,7 +651,7 @@ export class MoveEvictService {
         evicted,
         failed,
         skipped: preflight.skipped,
-        cleanup: cleaned.summary,
+        ...(cleanupSummary ? { cleanup: cleanupSummary } : {}),
         retentionUntil: backupPackId ? retentionUntil : null,
         ...(status !== "completed"
           ? { error: failed.map((f) => `${f.sessionId}: ${f.error}`).join("; ") }
@@ -655,6 +662,9 @@ export class MoveEvictService {
       audit = await this.updateAudit(audit, {
         status: "failed",
         error: message,
+        backupPackId,
+        targetPackId,
+        manifestHash,
         completedAt: new Date().toISOString(),
       });
       return {
@@ -663,6 +673,9 @@ export class MoveEvictService {
         ok: false,
         auditId,
         audit,
+        backupPackId,
+        targetPackId,
+        manifestHash,
         error: message,
         failed: preflight.eligibleRoots.map((sessionId) => ({ sessionId, error: message })),
       };

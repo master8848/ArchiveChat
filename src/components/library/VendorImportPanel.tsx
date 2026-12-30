@@ -4,18 +4,17 @@ import { useDropzone } from 'react-dropzone';
 import {
   AlertTriangle,
   ArrowLeft,
-  Bot,
-  Box,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronsUpDown,
   Code2,
   Database,
   FolderOpen,
   Sparkles,
-  Terminal,
   Upload,
 } from 'lucide-react';
-import { getCleanupPresets, getConfig, revealSourceFolder } from '../../api/client';
+import { getConfig, revealSourceFolder } from '../../api/client';
 import { previewVendorImport, startVendorImport } from '../../api/library';
 import type {
   ImportMode,
@@ -23,21 +22,35 @@ import type {
   ImportSelectionBody,
   ImportTimeBasis,
 } from '../../types/library';
-import type { SourceRegistration } from '../../types';
+import type { CleanupRules, SourceRegistration } from '../../types';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Input } from '@/components/ui/input';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/components/ui/command';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { DateTimePicker } from '@/components/ui/date-time-picker';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import { Switch } from '@/components/ui/switch';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import {
   errorMessage,
   JsonBlock,
-  NONE_VALUE,
   Notice,
   SectionCard,
 } from './shared';
@@ -52,6 +65,14 @@ type PreflightEntry = {
   reason?: string;
 };
 
+type SkipOption = 'thinking' | 'tools' | 'subagents';
+
+const SKIP_OPTIONS: Array<{ value: SkipOption; label: string; description: string }> = [
+  { value: 'thinking', label: 'Thinking', description: 'Drop reasoning blocks' },
+  { value: 'tools', label: 'Tools', description: 'Drop tool calls and outputs' },
+  { value: 'subagents', label: 'Subagents', description: 'Skip subagent transcripts' },
+];
+
 function sourceVendor(source: SourceRegistration): string {
   return String(source.vendor || source.kind || '').toLowerCase();
 }
@@ -60,25 +81,59 @@ function sourceLabel(source: SourceRegistration): string {
   return source.label || source.vendor || source.id;
 }
 
-function SourceIcon({ vendor }: { vendor: string }) {
-  const cls = 'h-5 w-5 shrink-0';
+function SourceIcon({ vendor, className = 'h-5 w-5' }: { vendor: string; className?: string }) {
+  const cls = `${className} shrink-0`;
   if (vendor.includes('opencode')) {
-    return <Terminal className={`${cls} text-sky-500 dark:text-sky-300`} />;
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+        fill="currentColor"
+        className={`${cls} text-[var(--cv-ink)]`}
+      >
+        <path d="M22 24H2V0h20zM17 4.8H7v14.4h10z" />
+      </svg>
+    );
+  }
+  if (vendor.includes('pi')) {
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+        fill="currentColor"
+        className={`${cls} text-[var(--cv-ink)]`}
+      >
+        <path d="M0 0v24h6v-6h6v-6H6V6h6v6h6V0Zm18 12v12h6V12Z" />
+      </svg>
+    );
+  }
+  if (vendor.includes('antigravity')) {
+    return (
+      <img
+        src="/vendor-icons/antigravity.png"
+        alt=""
+        aria-hidden="true"
+        className={`${cls} object-contain`}
+      />
+    );
+  }
+  if (vendor.includes('jcode') || vendor.includes('j-code')) {
+    return (
+      <span className={`${cls} flex items-center justify-center overflow-hidden rounded-[5px] bg-white p-[2px]`}>
+        <img
+          src="/vendor-icons/jcode.png"
+          alt=""
+          aria-hidden="true"
+          className="h-full w-full object-contain"
+        />
+      </span>
+    );
   }
   if (vendor.includes('codex')) {
     return <Code2 className={`${cls} text-emerald-500 dark:text-emerald-300`} />;
   }
   if (vendor.includes('claude')) {
     return <Sparkles className={`${cls} text-orange-500 dark:text-orange-300`} />;
-  }
-  if (vendor.includes('pi')) {
-    return <Bot className={`${cls} text-violet-500 dark:text-violet-300`} />;
-  }
-  if (vendor.includes('antigravity')) {
-    return <Database className={`${cls} text-amber-500 dark:text-amber-300`} />;
-  }
-  if (vendor.includes('jcode') || vendor.includes('j-code')) {
-    return <Box className={`${cls} text-rose-500 dark:text-rose-300`} />;
   }
   return <Database className={`${cls} text-[var(--cv-ink-muted)]`} />;
 }
@@ -91,12 +146,6 @@ const ARCHIVE_ACCEPT = {
   'application/json': ['.json'],
 };
 const ARCHIVE_ACCEPT_ATTR = '.mbsksacc,.zip,.tar,.xz,.json';
-
-function parseDateTimeInput(value: string): number | null {
-  if (!value) return null;
-  const ms = new Date(value).getTime();
-  return Number.isFinite(ms) ? ms : null;
-}
 
 function entryTimestamp(entry: PreflightEntry, basis: ImportTimeBasis): number | null {
   const value = basis === 'created' ? entry.createdAt : entry.updatedAt;
@@ -157,17 +206,15 @@ export function VendorImportPanel({
 }) {
   const queryClient = useQueryClient();
   const configQuery = useQuery({ queryKey: ['config'], queryFn: getConfig });
-  const presetsQuery = useQuery({ queryKey: ['cleanup-presets'], queryFn: getCleanupPresets });
-  const presets = (presetsQuery.data ?? []).filter((preset) => !preset.builtin);
 
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [afterInput, setAfterInput] = useState('');
-  const [beforeInput, setBeforeInput] = useState('');
+  const [afterValue, setAfterValue] = useState<number | null>(null);
+  const [beforeValue, setBeforeValue] = useState<number | null>(null);
   const [timeBasis, setTimeBasis] = useState<ImportTimeBasis>('updated');
   const [clearSource, setClearSource] = useState(false);
-  const [presetId, setPresetId] = useState('');
-  const [includeSubagents, setIncludeSubagents] = useState(true);
+  const [skipOptions, setSkipOptions] = useState<SkipOption[]>([]);
+  const [skipOpen, setSkipOpen] = useState(false);
   const [asyncMode, setAsyncMode] = useState(true);
   const [preview, setPreview] = useState<any | null>(null);
   const [result, setResult] = useState<any | null>(null);
@@ -187,9 +234,24 @@ export function VendorImportPanel({
   const evictCapable = selectedSource?.capabilities?.evict === true;
   const evictAlpha = evictCapable && selectedSource?.capabilities?.evictAlpha === true;
   const mode: ImportMode = clearSource && evictCapable ? 'clear' : 'copy';
+  const includeSubagents = !skipOptions.includes('subagents');
+  const selectedSkipLabels = SKIP_OPTIONS.filter((option) =>
+    skipOptions.includes(option.value),
+  ).map((option) => option.label);
+  const basisLabel = timeBasis === 'created' ? 'Created' : 'Modified';
+  const rangeLabel = (() => {
+    if (afterValue === null && beforeValue === null) return 'Any time';
+    const formatDate = (value: number | null) =>
+      value !== null ? new Date(value).toLocaleDateString() : null;
+    const afterLabel = formatDate(afterValue);
+    const beforeLabel = formatDate(beforeValue);
+    if (afterLabel && beforeLabel) return `${afterLabel} – ${beforeLabel}`;
+    if (afterLabel) return `After ${afterLabel}`;
+    return `Before ${beforeLabel}`;
+  })();
 
-  const afterMs = parseDateTimeInput(afterInput);
-  const beforeMs = parseDateTimeInput(beforeInput);
+  const afterMs = afterValue;
+  const beforeMs = beforeValue;
   const allEntries: PreflightEntry[] = Array.isArray(preview?.preflight?.entries)
     ? preview.preflight.entries
     : [];
@@ -202,27 +264,20 @@ export function VendorImportPanel({
   ).length;
 
   const applyRange = (next: {
-    afterInput?: string;
-    beforeInput?: string;
+    afterValue?: number | null;
+    beforeValue?: number | null;
     timeBasis?: ImportTimeBasis;
   }) => {
-    const nextAfterInput = next.afterInput !== undefined ? next.afterInput : afterInput;
-    const nextBeforeInput = next.beforeInput !== undefined ? next.beforeInput : beforeInput;
+    const nextAfter = next.afterValue !== undefined ? next.afterValue : afterValue;
+    const nextBefore = next.beforeValue !== undefined ? next.beforeValue : beforeValue;
     const nextBasis = next.timeBasis !== undefined ? next.timeBasis : timeBasis;
-    if (next.afterInput !== undefined) setAfterInput(next.afterInput);
-    if (next.beforeInput !== undefined) setBeforeInput(next.beforeInput);
+    if (next.afterValue !== undefined) setAfterValue(next.afterValue);
+    if (next.beforeValue !== undefined) setBeforeValue(next.beforeValue);
     if (next.timeBasis !== undefined) setTimeBasis(next.timeBasis);
     setResult(null);
     setError(null);
     if (preview) {
-      setCheckedIds(
-        eligibleIdsFor(
-          allEntries,
-          nextBasis,
-          parseDateTimeInput(nextAfterInput),
-          parseDateTimeInput(nextBeforeInput),
-        ),
-      );
+      setCheckedIds(eligibleIdsFor(allEntries, nextBasis, nextAfter, nextBefore));
     }
   };
 
@@ -238,8 +293,11 @@ export function VendorImportPanel({
     const body: ImportSelectionBody = {};
     if (selectedId) body.sourceId = selectedId;
     body.mode = mode;
-    if (presetId) body.presetId = presetId;
     body.includeSubagents = includeSubagents;
+    const rules: CleanupRules = {};
+    if (skipOptions.includes('thinking')) rules.reasoning = 'drop';
+    if (skipOptions.includes('tools')) rules.toolCalls = 'drop';
+    if (Object.keys(rules).length > 0) body.rules = rules;
     body.timeBasis = timeBasis;
     if (afterMs !== null) body.after = afterMs;
     if (beforeMs !== null) body.before = beforeMs;
@@ -290,10 +348,26 @@ export function VendorImportPanel({
 
   const pickSource = (source: SourceRegistration) => {
     setSelectedId(source.id);
-    setAfterInput('');
-    setBeforeInput('');
+    setAfterValue(null);
+    setBeforeValue(null);
     setTimeBasis('updated');
     setClearSource(false);
+    setSkipOptions([]);
+    setSkipOpen(false);
+    setPreview(null);
+    setResult(null);
+    setError(null);
+    setCheckedIds([]);
+  };
+
+  const resetSelection = () => {
+    setSelectedId(null);
+    setAfterValue(null);
+    setBeforeValue(null);
+    setTimeBasis('updated');
+    setClearSource(false);
+    setSkipOptions([]);
+    setSkipOpen(false);
     setPreview(null);
     setResult(null);
     setError(null);
@@ -337,14 +411,10 @@ export function VendorImportPanel({
 
   return (
     <div className="space-y-5">
-      <div className="space-y-1.5">
+      <div className="space-y-1">
         <h2 className="font-display text-xl font-semibold text-[var(--cv-ink)]">
           Import chats
         </h2>
-        <p className="text-sm text-[var(--cv-ink-muted)]">
-          Nothing is imported automatically. Pick a source to choose chats by date or
-          individually, or drop an archive file.
-        </p>
       </div>
 
       {configQuery.isLoading && <Notice kind="info">Loading sources…</Notice>}
@@ -396,9 +466,9 @@ export function VendorImportPanel({
                     Early Access
                   </span>
                 ) : available ? (
-                  <span className="shrink-0 text-xs text-[var(--cv-ink-subtle)]">Added</span>
+                  <span className="shrink-0 text-xs text-[var(--cv-ink-muted)]">Added</span>
                 ) : (
-                  <span className="shrink-0 text-xs text-[var(--cv-ink-subtle)]">
+                  <span className="shrink-0 text-xs text-[var(--cv-ink-muted)]">
                     Not detected
                   </span>
                 )}
@@ -408,244 +478,328 @@ export function VendorImportPanel({
         </div>
       )}
 
-      {selectedSource ? (
-        <SectionCard
-          title={`Import from ${sourceLabel(selectedSource)}`}
-          description="Optionally narrow by date, load the chat list, and pick individual chats. Nothing is imported until you click Import."
-          actions={
-            selectedSource.path ? (
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="max-w-[280px] truncate font-mono text-[10px] text-[var(--cv-ink-subtle)]">
-                  {selectedSource.path}
-                </span>
-                <Button
-                  variant="outline"
-                  size="xs"
-                  onClick={() => {
-                    void openSourceFolder();
-                  }}
-                >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  <span>Open folder</span>
-                </Button>
-              </div>
-            ) : undefined
-          }
+      <SectionCard
+        title="Import archive"
+        description="Drop a .mbsksacc archive here, or click to browse."
+      >
+        <div
+          {...getRootProps()}
+          data-testid="import-dropzone"
+          className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-[var(--cv-border-strong)] bg-[var(--cv-surface)] px-8 py-8 text-center transition-colors hover:border-[var(--cv-accent)] hover:bg-[var(--cv-accent-container)]/15 ${
+            isDragActive ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-container)]/15' : ''
+          }`}
         >
-          <div className="space-y-2">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto] lg:items-end">
-              <label className="space-y-1 text-xs">
-                <span className="block font-medium text-[var(--cv-ink-muted)]">After</span>
-                <Input
-                  type="datetime-local"
-                  value={afterInput}
-                  onChange={(event) => applyRange({ afterInput: event.target.value })}
-                  aria-label="Imported chats after"
-                  className="h-8 w-full text-xs"
-                />
-              </label>
-              <label className="space-y-1 text-xs">
-                <span className="block font-medium text-[var(--cv-ink-muted)]">Before</span>
-                <Input
-                  type="datetime-local"
-                  value={beforeInput}
-                  onChange={(event) => applyRange({ beforeInput: event.target.value })}
-                  aria-label="Imported chats before"
-                  className="h-8 w-full text-xs"
-                />
-              </label>
-              <div className="space-y-1 text-xs">
-                <span className="block font-medium text-[var(--cv-ink-muted)]">Date basis</span>
-                <div className="inline-flex rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/40 p-1">
-                  {(
-                    [
-                      { id: 'updated', label: 'Modified date' },
-                      { id: 'created', label: 'Created date' },
-                    ] as const
-                  ).map((item) => (
-                    <Button
-                      key={item.id}
-                      variant={timeBasis === item.id ? 'default' : 'ghost'}
-                      size="xs"
-                      onClick={() => applyRange({ timeBasis: item.id })}
-                    >
-                      {item.label}
-                    </Button>
-                  ))}
+          <input {...getInputProps({ accept: ARCHIVE_ACCEPT_ATTR, className: 'hidden' })} />
+          <div className="mb-2.5 flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--cv-surface-tonal)] text-[var(--cv-ink-muted)]">
+            <Upload className="h-5 w-5" />
+          </div>
+          <div className="text-sm font-medium text-[var(--cv-ink)]">
+            Drop .mbsksacc archive here, or click to browse
+          </div>
+        </div>
+      </SectionCard>
+
+      <Dialog
+        open={selectedSource !== null}
+        onOpenChange={(open) => {
+          if (!open) resetSelection();
+        }}
+      >
+        <DialogContent className="max-h-[90vh] min-h-[280px] gap-0 overflow-y-auto p-5 sm:max-w-2xl">
+          {selectedSource && (
+            <div className="space-y-4">
+              <DialogHeader className="flex-row items-start justify-between gap-3 space-y-0 pr-8">
+                <div className="flex min-w-0 items-start gap-2.5">
+                  <span className="mt-0.5 shrink-0">
+                    <SourceIcon vendor={sourceVendor(selectedSource)} />
+                  </span>
+                  <div className="min-w-0 space-y-0.5">
+                    <DialogTitle className="truncate font-display text-base font-semibold leading-tight text-[var(--cv-ink)]">
+                      {sourceLabel(selectedSource)}
+                    </DialogTitle>
+                    <DialogDescription className="sr-only">
+                      Import chats from {sourceLabel(selectedSource)}
+                    </DialogDescription>
+                    {selectedSource.path && (
+                        <div className="truncate font-mono text-[10px] text-[var(--cv-ink-muted)]">
+                        {selectedSource.path}
+                      </div>
+                    )}
+                  </div>
                 </div>
+                {selectedSource.path && (
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    title="Open folder"
+                    aria-label="Open folder"
+                    className="rounded-lg"
+                    onClick={() => {
+                      void openSourceFolder();
+                    }}
+                  >
+                    <FolderOpen className="h-4 w-4" />
+                  </Button>
+                )}
+              </DialogHeader>
+
+          <details className="group rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/30">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3.5 py-2.5 text-xs [&::-webkit-details-marker]:hidden">
+              <span className="min-w-0 truncate font-semibold text-[var(--cv-ink)]">
+                Date range
+              </span>
+              <span className="flex min-w-0 items-center gap-2 text-[11px] text-[var(--cv-ink-muted)]">
+                <span className="truncate">
+                  {basisLabel} · {rangeLabel}
+                </span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 transition-transform group-open:rotate-180" />
+              </span>
+            </summary>
+            <div className="space-y-3 border-t border-[var(--cv-border)] px-3.5 py-3">
+              <div className="space-y-1.5 text-xs">
+                <span className="block text-[11px] font-semibold uppercase tracking-wide text-[var(--cv-ink)] opacity-80">
+                  Basis
+                </span>
+                <ToggleGroup
+                  type="single"
+                  value={timeBasis}
+                  onValueChange={(value) => {
+                    if (value === 'updated' || value === 'created') {
+                      applyRange({ timeBasis: value });
+                    }
+                  }}
+                  variant="outline"
+                  size="sm"
+                  spacing={1}
+                  className="flex w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/40 p-1 shadow-none"
+                >
+                  <ToggleGroupItem
+                    value="updated"
+                    title="Compare using last modified date"
+                    className="h-7 flex-1 rounded-md border-0 px-2.5 text-xs shadow-none hover:bg-transparent data-[state=on]:bg-[var(--cv-accent)] data-[state=on]:text-white"
+                  >
+                    Modified
+                  </ToggleGroupItem>
+                  <ToggleGroupItem
+                    value="created"
+                    title="Compare using created date"
+                    className="h-7 flex-1 rounded-md border-0 px-2.5 text-xs shadow-none hover:bg-transparent data-[state=on]:bg-[var(--cv-accent)] data-[state=on]:text-white"
+                  >
+                    Created
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              </div>
+              <div className="space-y-1.5 text-xs">
+                <span className="block text-[11px] font-semibold uppercase tracking-wide text-[var(--cv-ink)] opacity-80">
+                  After
+                </span>
+                <DateTimePicker
+                  value={afterValue}
+                  onChange={(value) => applyRange({ afterValue: value })}
+                  placeholder="Pick after date"
+                  defaultTime="00:00"
+                  ariaLabel="After minimum date"
+                />
+              </div>
+              <div className="space-y-1.5 text-xs">
+                <span className="block text-[11px] font-semibold uppercase tracking-wide text-[var(--cv-ink)] opacity-80">
+                  Before
+                </span>
+                <DateTimePicker
+                  value={beforeValue}
+                  onChange={(value) => applyRange({ beforeValue: value })}
+                  placeholder="Pick before date"
+                  defaultTime="23:59"
+                  ariaLabel="Before maximum date"
+                />
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--cv-ink-muted)]">
-              <span>
-                Leave both dates empty to include every chat. Each chat is compared using its
-                last modified or created date.
-              </span>
-              {hasDateRange && (
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  className="h-5 px-1.5 text-[11px] text-[var(--cv-ink-muted)]"
-                  onClick={() => applyRange({ afterInput: '', beforeInput: '' })}
+          </details>
+
+          <div className="space-y-2">
+            <Popover open={skipOpen} onOpenChange={setSkipOpen}>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  aria-expanded={skipOpen}
+                  aria-label="What to not import"
+                  title="Choose what to leave out when importing"
+                  className="flex w-full items-center justify-start gap-3 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] px-3.5 py-2.5 text-left text-xs font-medium text-[var(--cv-ink)] transition-colors hover:border-[var(--cv-border-strong)] hover:bg-[var(--cv-surface-tonal)]"
                 >
-                  Clear dates
-                </Button>
-              )}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1 text-xs">
-              <span className="block font-medium text-[var(--cv-ink-muted)]">Cleanup preset</span>
-              <Select
-                value={presetId || NONE_VALUE}
-                onValueChange={(value) => setPresetId(value === NONE_VALUE ? '' : value)}
-              >
-                <SelectTrigger aria-label="Cleanup preset" className="h-8 w-full text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NONE_VALUE}>No preset (keep everything)</SelectItem>
-                  {presets.map((preset) => (
-                    <SelectItem key={preset.id} value={preset.id}>
-                      {preset.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex flex-col justify-end gap-1.5 text-xs">
-              <label className="flex items-center gap-2 text-[var(--cv-ink)]">
-                <Checkbox
-                  checked={includeSubagents}
-                  onCheckedChange={(checked) => setIncludeSubagents(checked === true)}
-                  className="h-3.5 w-3.5"
-                />
-                <span>Include subagent transcripts</span>
-              </label>
-              <label className="flex items-center gap-2 text-[var(--cv-ink)]">
-                <Checkbox
-                  checked={asyncMode}
-                  onCheckedChange={(checked) => setAsyncMode(checked === true)}
-                  className="h-3.5 w-3.5"
-                />
-                <span>Run as a background job</span>
-              </label>
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
+                  <span
+                    aria-hidden="true"
+                    className={`inline-flex h-[1.15rem] w-8 shrink-0 items-center rounded-full border border-transparent transition-colors ${
+                      skipOptions.length > 0
+                        ? 'bg-[var(--cv-accent)]'
+                        : 'bg-[var(--cv-border-strong)]'
+                    }`}
+                  >
+                    <span
+                      className={`block size-4 rounded-full bg-white transition-transform ${
+                        skipOptions.length > 0
+                          ? 'translate-x-[calc(100%-2px)]'
+                          : 'translate-x-0'
+                      }`}
+                    />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">
+                    {selectedSkipLabels.length > 0
+                      ? `Skip: ${selectedSkipLabels.join(', ')}`
+                      : 'Nothing skipped'}
+                  </span>
+                  <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="start" className="w-60 p-0">
+                <Command>
+                  <CommandInput placeholder="Skip what?" className="h-9 text-xs" />
+                  <CommandList>
+                    <CommandEmpty>No options</CommandEmpty>
+                    <CommandGroup>
+                      {SKIP_OPTIONS.map((option) => {
+                        const selected = skipOptions.includes(option.value);
+                        return (
+                          <CommandItem
+                            key={option.value}
+                            value={`${option.label} ${option.description}`}
+                            onSelect={() =>
+                              setSkipOptions((prev) =>
+                                selected
+                                  ? prev.filter((value) => value !== option.value)
+                                  : [...prev, option.value],
+                              )
+                            }
+                            className="gap-2 text-xs"
+                          >
+                            <Checkbox
+                              checked={selected}
+                              tabIndex={-1}
+                              className="pointer-events-none h-3.5 w-3.5"
+                            />
+                            <span className="flex-1">{option.label}</span>
+                            {selected && <Check className="h-3.5 w-3.5 opacity-70" />}
+                          </CommandItem>
+                        );
+                      })}
+                    </CommandGroup>
+                  </CommandList>
+                </Command>
+              </PopoverContent>
+            </Popover>
             <label
-              className={`flex items-start gap-2 rounded-lg border px-3 py-2.5 text-xs ${
+              title="Run as a background job"
+              className="flex w-full cursor-pointer items-center justify-start gap-3 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] px-3.5 py-2.5 text-left transition-colors hover:border-[var(--cv-border-strong)] hover:bg-[var(--cv-surface-tonal)]"
+            >
+              <Switch checked={asyncMode} onCheckedChange={setAsyncMode} />
+              <span className="text-xs font-medium text-[var(--cv-ink)]">Background job</span>
+            </label>
+            <label
+              title={
                 !evictCapable
-                  ? 'border-[var(--cv-border)] opacity-60'
+                  ? 'Copy only: this source does not support safe removal of chats.'
                   : evictAlpha
-                    ? 'cursor-pointer border-[var(--cv-warn)]/50 bg-[var(--cv-warn)]/5'
-                    : 'cursor-pointer border-[var(--cv-border)]'
+                    ? 'Experimental alpha removal: permanently deletes imported chats from the source after import. Irreversible, no backup.'
+                    : 'Permanently removes imported chats from the source after import. Irreversible, no backup.'
+              }
+              className={`flex w-full items-center justify-start gap-3 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] px-3.5 py-2.5 text-left transition-colors ${
+                evictCapable
+                  ? 'cursor-pointer hover:border-[var(--cv-border-strong)] hover:bg-[var(--cv-surface-tonal)]'
+                  : 'cursor-not-allowed opacity-75'
               }`}
             >
-              <Checkbox
+              <Switch
                 checked={clearSource && evictCapable}
                 disabled={!evictCapable}
-                onCheckedChange={(checked) => setClearSource(checked === true)}
-                className="mt-0.5 h-3.5 w-3.5"
+                onCheckedChange={setClearSource}
               />
-              <span className="space-y-0.5">
-                <span className="flex flex-wrap items-center gap-1.5 font-medium text-[var(--cv-ink)]">
-                  <span>Import + remove from source</span>
-                  {evictAlpha && (
-                    <span className="inline-flex items-center gap-1 rounded bg-[var(--cv-warn)]/15 px-1.5 py-0.5 font-mono text-[10px] text-[var(--cv-warn)]">
-                      <AlertTriangle className="h-3 w-3" />
-                      alpha
-                    </span>
-                  )}
-                </span>
-                <span className="block text-[11px] text-[var(--cv-ink-muted)]">
-                  {!evictCapable
-                    ? 'Copy only: this source does not support safe removal of chats.'
-                    : evictAlpha
-                      ? 'Off = Copy only. On = experimental alpha removal: deletes imported chats, summaries, search entries, conversation files, and related agent folders. May delete related data or confuse a running agent. Close the agent first. Irreversible, no backup.'
-                      : 'Off = Copy only (vendor source untouched). On = permanently removes imported chats from source after import. Irreversible, no backup.'}
-                </span>
+              <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-[var(--cv-ink)]">
+                {evictAlpha && <AlertTriangle className="h-3 w-3 shrink-0" />}
+                <span>Remove from source</span>
               </span>
             </label>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={previewMutation.isPending}
-              onClick={() => previewMutation.mutate()}
-              data-testid="vendor-preview-btn"
-            >
-              {previewMutation.isPending
-                ? 'Loading chats…'
-                : preview
-                  ? 'Refresh chats'
-                  : 'Load chats'}
-            </Button>
-            <Button
-              variant="default"
-              size="sm"
-              disabled={
-                runMutation.isPending || (preview !== null && checkedIds.length === 0)
-              }
-              onClick={() => {
-                const body = buildBody(false);
-                if (preview !== null && checkedIds.length === 0) return;
-                if (mode === 'clear') {
-                  const ok = window.confirm(
-                    `Import + remove from source?\n\nThis permanently removes the imported chats from the vendor source after import. It is irreversible and no backup is kept.${
-                      evictAlpha
-                        ? '\n\nALPHA: Removal for this agent is experimental. It may delete related data and could confuse a running agent. Close the agent before continuing.'
-                        : ''
-                    }`
-                  );
-                  if (!ok) return;
-                  body.confirmIrreversible = true;
-                } else if (!preview) {
-                  const ok = window.confirm(
-                    'Import chats matching the current selection into the library? Load chats first to review or pick individual chats.'
-                  );
-                  if (!ok) return;
+          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--cv-border)] pt-4">
+            {(preview || hasDateRange) && (
+              <span className="mr-auto flex items-center gap-2 text-[11px] text-[var(--cv-ink-muted)]">
+                {preview
+                  ? checkedIds.length > 0
+                    ? `${checkedIds.length} selected`
+                    : 'Select at least one chat'
+                  : null}
+                {hasDateRange && (
+                  <button
+                    type="button"
+                    className="underline underline-offset-2 hover:text-[var(--cv-ink)]"
+                    onClick={() => applyRange({ afterValue: null, beforeValue: null })}
+                  >
+                    Clear dates
+                  </button>
+                )}
+              </span>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={previewMutation.isPending}
+                onClick={() => previewMutation.mutate()}
+                data-testid="vendor-preview-btn"
+              >
+                {previewMutation.isPending
+                  ? 'Loading chats…'
+                  : preview
+                    ? 'Refresh chats'
+                    : 'Load chats'}
+              </Button>
+              <Button
+                variant="default"
+                size="sm"
+                disabled={
+                  runMutation.isPending || (preview !== null && checkedIds.length === 0)
                 }
-                body.async = asyncMode;
-                runMutation.mutate(body);
-              }}
-              data-testid="vendor-import-btn"
-            >
-              {runMutation.isPending
-                ? 'Importing…'
-                : mode === 'clear'
-                  ? 'Import + remove from source'
-                  : 'Import into library'}
-            </Button>
+                onClick={() => {
+                  const body = buildBody(false);
+                  if (preview !== null && checkedIds.length === 0) return;
+                  if (mode === 'clear') {
+                    const ok = window.confirm(
+                      `Import + remove from source?\n\nThis permanently removes the imported chats from the vendor source after import. It is irreversible and no backup is kept.${
+                        evictAlpha
+                          ? '\n\nALPHA: Removal for this agent is experimental. It may delete related data and could confuse a running agent. Close the agent before continuing.'
+                          : ''
+                      }`
+                    );
+                    if (!ok) return;
+                    body.confirmIrreversible = true;
+                  } else if (!preview) {
+                    const ok = window.confirm(
+                      'Import chats matching the current selection into the library? Load chats first to review or pick individual chats.'
+                    );
+                    if (!ok) return;
+                  }
+                  body.async = asyncMode;
+                  runMutation.mutate(body);
+                }}
+                data-testid="vendor-import-btn"
+              >
+                {runMutation.isPending
+                  ? 'Importing…'
+                  : mode === 'clear'
+                    ? 'Import + remove from source'
+                    : 'Import into library'}
+              </Button>
+            </div>
           </div>
 
           {runMutation.isPending && <Notice kind="info">Starting vendor import…</Notice>}
 
           {preview && (
             <div className="space-y-3 border-t border-[var(--cv-border)] pt-4">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--cv-ink)]">
-                <span className="rounded-md bg-[var(--cv-surface-tonal)] px-2 py-1 font-mono">
-                  mode: {mode === 'clear' ? 'Import + remove from source' : 'Copy only'}
-                </span>
-                <span className="rounded-md bg-[var(--cv-surface-tonal)] px-2 py-1 font-mono">
-                  dates: {timeBasis === 'created' ? 'created' : 'modified'}
-                </span>
-                <span className="rounded-md bg-[var(--cv-surface-tonal)] px-2 py-1 font-mono">
-                  selected: {checkedIds.length}
-                </span>
-                <span className="rounded-md bg-[var(--cv-surface-tonal)] px-2 py-1 font-mono">
-                  eligible: {eligibleCount}
-                </span>
-              </div>
-
               {allEntries.length ? (
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-medium text-[var(--cv-ink)]">
-                      Chats ({checkedIds.length} selected)
+                      Chats ({checkedIds.length} selected · {eligibleCount} eligible)
                       {hasDateRange && displayEntries.length !== allEntries.length ? (
                         <span className="ml-1 font-normal text-[var(--cv-ink-muted)]">
                           · {displayEntries.length} match date range
@@ -786,29 +940,10 @@ export function VendorImportPanel({
               <JsonBlock value={result} label="Import result" />
             </div>
           )}
-        </SectionCard>
-      ) : (
-        <SectionCard
-          title="Import archive"
-          description="Drop a .mbsksacc archive here, or click to browse."
-        >
-          <div
-            {...getRootProps()}
-            data-testid="import-dropzone"
-            className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-[var(--cv-border-strong)] bg-[var(--cv-surface)] px-8 py-8 text-center transition-colors hover:border-[var(--cv-accent)] hover:bg-[var(--cv-accent-container)]/15 ${
-              isDragActive ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-container)]/15' : ''
-            }`}
-          >
-            <input {...getInputProps({ accept: ARCHIVE_ACCEPT_ATTR, className: 'hidden' })} />
-            <div className="mb-2.5 flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--cv-surface-tonal)] text-[var(--cv-ink-muted)]">
-              <Upload className="h-5 w-5" />
             </div>
-            <div className="text-sm font-medium text-[var(--cv-ink)]">
-              Drop .mbsksacc archive here, or click to browse
-            </div>
-          </div>
-        </SectionCard>
-      )}
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

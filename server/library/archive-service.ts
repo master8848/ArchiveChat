@@ -1,5 +1,15 @@
-import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 import { applyCleanupToPack, repackDecodedPack } from "../cleanup";
 import type { CanonicalExporter } from "../core/export";
@@ -18,6 +28,8 @@ import type {
 import { newId } from "../core/util";
 import { createImporter } from "../export/importer";
 import { MBSKSACC_EXT } from "../export/manifest";
+import { hashFileStreaming, openStreamingArchive } from "../export/streaming";
+import { importStreamingArchivePath } from "./archive-stream-import";
 
 export type ImportPreview = {
   filename: string;
@@ -134,6 +146,32 @@ export class ArchiveManager {
     }
     const stat = statSync(resolved);
     const options: DecodeOptions = { validationMode: mode };
+    if (stat.isFile()) {
+      const rawHash = await hashFileStreaming(resolved);
+      const existing = await this.store.findPackByHash(rawHash);
+      const archive = await openStreamingArchive(resolved, { limits: this.limits });
+      try {
+        const manifest = await archive.readManifest();
+        return {
+          filename: resolved.split(/[\\/]/).pop() ?? "archive.mbsksacc",
+          rawHash,
+          byteSize: stat.size,
+          manifest,
+          counts: {
+            projects: manifest.counts.projects ?? 0,
+            sessions: manifest.counts.sessions ?? 0,
+            messages: manifest.counts.messages ?? 0,
+            events: manifest.counts.events ?? 0,
+            assets: manifest.counts.assets ?? 0,
+          },
+          warnings: [],
+          deduplicated: Boolean(existing),
+          existingPackId: existing?.id ?? null,
+        };
+      } finally {
+        await archive.close().catch(() => undefined);
+      }
+    }
     const decoded = stat.isDirectory()
       ? await this.importer.decodeDirectory(resolved, this.limits, options)
       : await this.importer.decodeBytes(readFileSync(resolved), this.limits, options);
@@ -184,6 +222,32 @@ export class ArchiveManager {
     options: { validationMode?: "tolerant" | "strict"; origin?: string; profile?: MbsksaccProfile } = {},
   ): Promise<ImportResult> {
     const mode = options.validationMode ?? "tolerant";
+    if (
+      this.store.beginImport &&
+      this.store.appendImportSession &&
+      this.store.finalizeImport
+    ) {
+      const tempDir = mkdtempSync(join(tmpdir(), "ocv-archive-upload-"));
+      const tempPath = join(tempDir, filename.replace(/[\\/]/g, "_") || "archive.mbsksacc");
+      try {
+        writeFileSync(tempPath, bytes);
+        return await importStreamingArchivePath(this.store, tempPath, filename, {
+          validationMode: mode,
+          origin: options.origin ?? "import",
+        });
+      } finally {
+        try {
+          unlinkSync(tempPath);
+        } catch {
+          /* ignore */
+        }
+        try {
+          rmSync(tempDir, { recursive: true, force: true });
+        } catch {
+          /* ignore */
+        }
+      }
+    }
     const decoded = await this.importer.decodeBytes(bytes, this.limits, { validationMode: mode });
     const savedBytes = bytes.byteLength;
     return this.persistDecoded(
@@ -211,10 +275,21 @@ export class ArchiveManager {
     }
     const mode = options.validationMode ?? "tolerant";
     const stat = statSync(resolved);
+    const filename = resolved.split(/[\\/]/).pop() ?? "archive.mbsksacc";
+    if (
+      stat.isFile() &&
+      this.store.beginImport &&
+      this.store.appendImportSession &&
+      this.store.finalizeImport
+    ) {
+      return await importStreamingArchivePath(this.store, resolved, filename, {
+        validationMode: mode,
+        origin: options.origin ?? "import",
+      });
+    }
     const decoded = stat.isDirectory()
       ? await this.importer.decodeDirectory(resolved, this.limits, { validationMode: mode })
       : await this.importer.decodeBytes(readFileSync(resolved), this.limits, { validationMode: mode });
-    const filename = resolved.split(/[\\/]/).pop() ?? "archive.mbsksacc";
     return this.persistDecoded(
       decoded,
       filename,
@@ -334,6 +409,15 @@ export class ArchiveManager {
       sessionIds,
       includeSubagents: options.includeSubagents !== false,
     });
+    if (!options.rules) {
+      return {
+        bytes: exported.bytes,
+        filename: options.filename ?? exported.filename,
+        manifest: exported.manifest,
+        warnings: [],
+        rawHash: "",
+      };
+    }
     const decoded = await this.decodeExportBytes(exported.bytes, mode);
     const tagMap = options.tagMap ?? (await this.collectTagMap());
     return this.applyCleanupAndRepack(decoded, options, tagMap);
@@ -350,6 +434,15 @@ export class ArchiveManager {
       sessionIds: options.sessionIds,
       projectIds: options.projectIds,
     });
+    if (!options.rules) {
+      return {
+        bytes: exported.bytes,
+        filename: options.filename ?? exported.filename,
+        manifest: exported.manifest,
+        warnings: [],
+        rawHash: "",
+      };
+    }
     const decoded = await this.decodeExportBytes(exported.bytes, mode);
     const tagMap = options.tagMap ?? (await this.collectTagMap());
     return this.applyCleanupAndRepack(decoded, options, tagMap);

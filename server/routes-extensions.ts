@@ -1,7 +1,15 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import {
+  closeSync,
+  existsSync,
+  mkdtempSync,
+  openSync,
+  rmSync,
+  statSync,
+  writeSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 
-import { applyCleanupToPack } from "./cleanup";
 import type { LibraryStore, SessionStore } from "./core/ports";
 import { StoreError } from "./core/registry";
 import type {
@@ -10,6 +18,7 @@ import type {
   CleanupTransformSummary,
   CollectionPolicyRecord,
   JobRecord,
+  LibraryCleanupRequest,
   LibraryPruneClass,
   LibraryPruneRequest,
   LibraryPruneScope,
@@ -31,6 +40,7 @@ import {
   type StreamImportInput,
 } from "./library/stream-import";
 import { buildStandaloneHtml } from "./standalone";
+import { exportStoreStreaming, streamExportedFile } from "./export/streaming-export";
 import { validateListName, validateRetentionDays } from "../shared/validation";
 
 export type ExtensionContext = {
@@ -94,10 +104,35 @@ async function readArchiveRequest(
 ): Promise<{
   bytes?: Uint8Array;
   path?: string;
+  cleanupDir?: string;
   filename: string;
   mode: "tolerant" | "strict";
   origin?: string;
 }> {
+  const stageTempFile = async (filename: string, source: Request | Blob): Promise<{ dir: string; path: string }> => {
+    const dir = mkdtempSync(join(tmpdir(), "ocv-upload-"));
+    const safeName = (filename || "archive.mbsksacc").replace(/[\\/]/g, "_").slice(0, 200);
+    const tempPath = join(dir, safeName || "archive.mbsksacc");
+    const fd = openSync(tempPath, "w");
+    try {
+      const body = source instanceof Request ? source.body : source.stream();
+      if (body) {
+        const reader = body.getReader();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength) writeSync(fd, value);
+          }
+        } finally {
+          reader.releaseLock();
+        }
+      }
+    } finally {
+      closeSync(fd);
+    }
+    return { dir, path: tempPath };
+  };
   const contentType = req.headers.get("content-type") ?? "";
   const mode = parseValidationMode(url.searchParams.get("validationMode"));
   if (contentType.includes("multipart/form-data")) {
@@ -108,8 +143,10 @@ async function readArchiveRequest(
     const resolvedMode = parseValidationMode(formMode ?? mode);
     if (fileValue && typeof fileValue !== "string") {
       const file = fileValue as File;
+      const staged = await stageTempFile(file.name || "archive.mbsksacc", file);
       return {
-        bytes: new Uint8Array(await file.arrayBuffer()),
+        path: staged.path,
+        cleanupDir: staged.dir,
         filename: file.name || "archive.mbsksacc",
         mode: resolvedMode,
         origin: typeof form.get("origin") === "string" ? String(form.get("origin")) : "import",
@@ -146,13 +183,28 @@ async function readArchiveRequest(
     }
     throw new StoreError("JSON archive request requires path or base64", 400);
   }
-  const bytes = new Uint8Array(await req.arrayBuffer());
-  if (!bytes.byteLength) throw new StoreError("Empty archive upload", 400);
-  const filename =
-    req.headers.get("x-filename") ??
-    url.searchParams.get("filename") ??
-    "archive.mbsksacc";
-  return { bytes, filename, mode, origin: "import" };
+  const rawHeaderName = req.headers.get("x-filename") ?? url.searchParams.get("filename");
+  let filename = "archive.mbsksacc";
+  if (rawHeaderName) {
+    try {
+      filename = decodeURIComponent(rawHeaderName);
+    } catch {
+      filename = rawHeaderName;
+    }
+  }
+  if (!req.body) throw new StoreError("Empty archive upload", 400);
+  const staged = await stageTempFile(filename, req);
+  if (!statSync(staged.path).size) {
+    rmSync(staged.dir, { recursive: true, force: true });
+    throw new StoreError("Empty archive upload", 400);
+  }
+  return {
+    path: staged.path,
+    cleanupDir: staged.dir,
+    filename,
+    mode,
+    origin: url.searchParams.get("origin") ?? "import",
+  };
 }
 
 function normalizeCleanupRules(raw: unknown): CleanupRules {
@@ -651,6 +703,19 @@ async function handleArchiveRoutes(
     const library = ctx.library;
     if (!library) return json({ packs: [], stats: { packs: 0, sessions: 0, assets: 0 } });
     const packs = await library.listPacks();
+    let diskBytes: number | undefined;
+    let dbSizeBytes: number | undefined;
+    let assetsBytes: number | undefined;
+    if (library.getStats) {
+      try {
+        const stats = await library.getStats();
+        dbSizeBytes = stats.dbSizeBytes;
+        assetsBytes = stats.assetsBytes;
+        diskBytes = stats.dbSizeBytes + Number(stats.assetsBytes ?? 0);
+      } catch {
+        /* disk stats are best effort */
+      }
+    }
     const totals = packs.reduce(
       (acc, pack) => {
         acc.sessions += pack.sessionCount;
@@ -665,29 +730,48 @@ async function handleArchiveRoutes(
     );
     return json({
       packs,
-      stats: { packs: packs.length, ...totals },
+      stats: {
+        packs: packs.length,
+        ...totals,
+        ...(diskBytes !== undefined ? { diskBytes } : {}),
+        ...(dbSizeBytes !== undefined ? { dbSizeBytes } : {}),
+        ...(assetsBytes !== undefined ? { assetsBytes } : {}),
+      },
     });
   }
   if (pathname === "/api/archives/preview" && req.method === "POST") {
     if (!ctx.archive) return forbidden("Library archive service is not available");
     const input = await readArchiveRequest(req, url);
-    const preview = input.bytes
-      ? await ctx.archive.previewBytes(input.bytes, input.filename, input.mode)
-      : await ctx.archive.previewPath(input.path!, input.mode);
-    return json({ ok: true, preview, ...preview });
+    try {
+      const preview = input.bytes
+        ? await ctx.archive.previewBytes(input.bytes, input.filename, input.mode)
+        : await ctx.archive.previewPath(input.path!, input.mode);
+      return json({ ok: true, preview, ...preview });
+    } finally {
+      if (input.cleanupDir) {
+        rmSync(input.cleanupDir, { recursive: true, force: true });
+      }
+    }
   }
   if (pathname === "/api/archives/import" && req.method === "POST") {
     if (!ctx.archive) return forbidden("Library archive service is not available");
     const input = await readArchiveRequest(req, url);
-    const result = input.bytes
-      ? await ctx.archive.importBytes(input.bytes, input.filename, {
-          validationMode: input.mode,
-          origin: input.origin,
-        })
-      : await ctx.archive.importPath(input.path!, {
-          validationMode: input.mode,
-          origin: input.origin,
-        });
+    let result;
+    try {
+      result = input.bytes
+        ? await ctx.archive.importBytes(input.bytes, input.filename, {
+            validationMode: input.mode,
+            origin: input.origin,
+          })
+        : await ctx.archive.importPath(input.path!, {
+            validationMode: input.mode,
+            origin: input.origin,
+          });
+    } finally {
+      if (input.cleanupDir) {
+        rmSync(input.cleanupDir, { recursive: true, force: true });
+      }
+    }
     try {
       if (ctx.library?.createImport) {
         const record = result as unknown as {
@@ -892,104 +976,69 @@ async function handleCleanupRoutes(
     return json({ transforms: await ctx.library.listCleanupTransforms() });
   }
   if ((pathname === "/api/cleanup/preview" || pathname === "/api/cleanup/apply") && req.method === "POST") {
-    if (!ctx.archive) return forbidden("Library archive service is not available");
+    if (!ctx.library) return forbidden("Library is not available");
+    if (!ctx.library.previewLibraryCleanup || !ctx.library.applyLibraryCleanup) {
+      return forbidden("Library cleanup is not supported by the active library");
+    }
     const body = (await readJson(req)) ?? {};
+    const unsupported: Array<[string, string]> = [
+      ["sourceId", "Vendor source cleanup is no longer supported; import the source into the Library first."],
+      ["path", "Cleanup of archive paths is not supported; import the archive into the Library first."],
+      ["download", "Cleanup download mode is not supported; cleanup now runs in place on Library sessions."],
+      ["import", "Cleanup import mode is not supported; cleanup now runs in place on Library sessions."],
+      ["profile", "Cleanup profile is not supported; cleanup now runs in place on Library sessions."],
+    ];
+    for (const [field, message] of unsupported) {
+      const value = body[field];
+      if (value !== undefined && value !== null && value !== "") {
+        return badRequest(message);
+      }
+    }
     const resolved = await resolveRules(body, ctx.library);
-    const profile =
-      body.profile === "compact" || body.profile === "readable"
-        ? (body.profile as MbsksaccProfile)
-        : "readable";
-    const sourceParam = typeof body.sourceId === "string" ? body.sourceId : url.searchParams.get("source");
-    let bytes: Uint8Array;
-    if (typeof body.path === "string" && body.path.trim()) {
-      const resolvedPath = resolve(body.path.trim());
-      if (!existsSync(resolvedPath)) return notFound("Archive file not found");
-      if (statSync(resolvedPath).isDirectory()) {
-        const decoded = await ctx.archive.importer.decodeDirectory(resolvedPath, undefined, {
-          validationMode: parseValidationMode(body.validationMode),
-        });
-        const repacked = await import("./cleanup").then((m) =>
-          m.repackDecodedPack(decoded, { profile }),
-        );
-        bytes = repacked.bytes;
-      } else {
-        bytes = new Uint8Array(readFileSync(resolvedPath));
-      }
-    } else {
-      const { store } = sourceParam
-        ? ctx.sourceHub.resolveRequestSource(new URL(`http://local/?source=${encodeURIComponent(sourceParam)}`))
-        : ctx.sourceHub.resolveRequestSource(url);
-      const sessionIdsRaw = Array.isArray(body.sessionIds)
-        ? body.sessionIds.filter((v): v is string => typeof v === "string")
-        : typeof body.sessionId === "string"
-          ? [body.sessionId]
-          : undefined;
-      const projectIds = Array.isArray(body.projectIds)
-        ? body.projectIds.filter((v): v is string => typeof v === "string")
-        : undefined;
-      let targetStore: SessionStore = store;
-      let sessionIds = sessionIdsRaw;
-      if (typeof body.packId === "string" && ctx.library) {
-        const pack = await ctx.library.getPack(body.packId);
-        if (!pack) return notFound("Pack not found");
-        targetStore = ctx.library as unknown as SessionStore;
-        const all = ctx.library.listPackSessions
-          ? await ctx.library.listPackSessions(pack.id)
-          : (await ctx.library.listSessions?.()) ?? [];
-        sessionIds = all.map((s) => s.id);
-      }
-      const exported = await ctx.archive.exportStore(targetStore, {
-        profile,
-        sessionIds,
-        projectIds,
-        includeSubagents: body.includeSubagents !== false,
-        validationMode: parseValidationMode(body.validationMode),
-        rules: undefined,
-        presetId: resolved.presetId,
-        presetName: resolved.presetName,
-        presetVersion: resolved.presetVersion,
-      });
-      bytes = exported.bytes;
+    if (typeof body.includeSubagents === "boolean") {
+      resolved.rules = {
+        ...resolved.rules,
+        scope: { ...(resolved.rules.scope ?? {}), includeSubagents: body.includeSubagents },
+      };
     }
+    const packId = typeof body.packId === "string" && body.packId.trim() ? body.packId.trim() : undefined;
+    if (packId) {
+      const pack = await ctx.library.getPack(packId);
+      if (!pack) return notFound("Pack not found");
+    }
+    const sessionIds = Array.isArray(body.sessionIds)
+      ? body.sessionIds.filter((value): value is string => typeof value === "string" && value.length > 0)
+      : undefined;
+    const projectIds = Array.isArray(body.projectIds)
+      ? body.projectIds.filter((value): value is string => typeof value === "string" && value.length > 0)
+      : undefined;
+    const now = typeof body.now === "number" && Number.isFinite(body.now) ? body.now : undefined;
+    const request: LibraryCleanupRequest = {
+      ...(packId ? { packId } : {}),
+      ...(sessionIds && sessionIds.length ? { sessionIds } : {}),
+      ...(projectIds && projectIds.length ? { projectIds } : {}),
+      rules: resolved.rules,
+      ...(resolved.presetId ? { presetId: resolved.presetId } : {}),
+      ...(resolved.presetName ? { presetName: resolved.presetName } : {}),
+      ...(resolved.presetVersion ? { presetVersion: resolved.presetVersion } : {}),
+      ...(now !== undefined ? { now } : {}),
+    };
     if (pathname === "/api/cleanup/preview") {
-      const preview = await ctx.archive.previewCleanupPackBytes(bytes, resolved.rules, {
-        profile,
-        presetId: resolved.presetId,
-        presetName: resolved.presetName,
-        presetVersion: resolved.presetVersion,
-      });
-      return json({ ok: true, ...preview });
+      const result = await ctx.library.previewLibraryCleanup({ ...request, preview: true });
+      return json({ ok: true, preview: result.preview, summary: result.summary });
     }
-    const cleaned = await ctx.archive.cleanupPackBytes(bytes, resolved.rules, {
-      profile,
-      presetId: resolved.presetId,
-      presetName: resolved.presetName,
-      presetVersion: resolved.presetVersion,
-      validationMode: parseValidationMode(body.validationMode),
+    const result = await ctx.library.applyLibraryCleanup({
+      ...request,
+      preview: false,
+      recordTransform: body.recordTransform !== false,
     });
-    if (body.download === true || url.searchParams.get("download") === "1") {
-      return bytesResponse(cleaned.bytes, ctx.mbsksaccMime, cleaned.filename);
-    }
-    if (body.import === true && ctx.library) {
-      const imported = await ctx.archive.importBytes(cleaned.bytes, cleaned.filename, {
-        validationMode: parseValidationMode(body.validationMode),
-        origin: "cleanup",
-      });
-      return json({
-        ok: true,
-        cleaned: { summary: cleaned.summary, preview: cleaned.preview, manifest: cleaned.manifest },
-        imported,
-      });
-    }
     return json({
       ok: true,
-      summary: cleaned.summary,
-      preview: cleaned.preview,
-      manifest: cleaned.manifest,
-      filename: cleaned.filename,
-      byteSize: cleaned.bytes.byteLength,
-      rawHash: cleaned.rawHash,
-      warnings: cleaned.warnings,
+      preview: result.preview,
+      summary: result.summary,
+      ...(result.transformRecordId
+        ? { transform: { id: result.transformRecordId }, transformRecordId: result.transformRecordId }
+        : {}),
     });
   }
   return null;
@@ -1541,6 +1590,17 @@ async function handleMoveAndExportRoutes(
   if (pathname === "/api/export" && req.method === "POST") {
     if (!ctx.archive) return forbidden("Library archive service is not available");
     const body = (await readJson(req)) ?? {};
+    if (
+      body.rules !== undefined ||
+      body.cleanup !== undefined ||
+      body.presetId !== undefined ||
+      body.presetName !== undefined ||
+      body.preset !== undefined
+    ) {
+      return badRequest(
+        "Cleanup rules are not applied during export. Clean Library sessions in place first, then export.",
+      );
+    }
     const sourceId =
       typeof body.sourceId === "string"
         ? body.sourceId
@@ -1548,7 +1608,6 @@ async function handleMoveAndExportRoutes(
     const { store } = sourceId
       ? { store: ctx.sourceHub.getStore(sourceId) }
       : ctx.sourceHub.resolveRequestSource(url);
-    const resolved = await resolveRules(body, ctx.library);
     const profile =
       body.profile === "compact" || body.profile === "readable"
         ? (body.profile as MbsksaccProfile)
@@ -1580,24 +1639,35 @@ async function handleMoveAndExportRoutes(
       return badRequest("deleteFromLibrary requires sessionId or sessionIds");
     }
     const format = typeof body.format === "string" ? body.format.toLowerCase() : "mbsksacc";
+    if (format === "mbsksacc") {
+      const streamed = await exportStoreStreaming(store, {
+        profile,
+        sessionIds,
+        projectIds,
+        includeSubagents: body.includeSubagents !== false,
+        filenameStem: typeof body.filename === "string" ? body.filename : undefined,
+      });
+      if (removableLibrary && sessionIds) {
+        await removableLibrary.deleteSessions!(sessionIds);
+      }
+      const safeFilename =
+        streamed.filename.replace(/[^\w.\-]+/g, "_").slice(0, 160) || "export.mbsksacc";
+      return new Response(streamExportedFile(streamed), {
+        headers: {
+          "Content-Type": ctx.mbsksaccMime,
+          "Content-Disposition": `attachment; filename="${safeFilename}"`,
+          "Cache-Control": "no-store",
+        },
+      });
+    }
     const exported = await ctx.archive.exportStore(store, {
       profile,
       sessionIds,
       projectIds,
-      rules: body.rules || body.presetId || body.presetName || body.preset ? resolved.rules : undefined,
-      presetId: resolved.presetId,
-      presetName: resolved.presetName,
-      presetVersion: resolved.presetVersion,
       includeSubagents: body.includeSubagents !== false,
       validationMode: parseValidationMode(body.validationMode),
       filename: typeof body.filename === "string" ? body.filename : undefined,
     });
-    if (format === "mbsksacc") {
-      if (removableLibrary && sessionIds) {
-        await removableLibrary.deleteSessions!(sessionIds);
-      }
-      return bytesResponse(exported.bytes, ctx.mbsksaccMime, exported.filename);
-    }
     const decoded = await ctx.archive.importer.decodeBytes(exported.bytes, undefined, {
       validationMode: "tolerant",
     });

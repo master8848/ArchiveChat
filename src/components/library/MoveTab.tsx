@@ -45,7 +45,6 @@ export function MoveTab() {
 
   const [sourceId, setSourceId] = useState('');
   const [presetId, setPresetId] = useState('');
-  const [profile, setProfile] = useState<'readable' | 'compact'>('readable');
   const [ageDays, setAgeDays] = useState('7');
   const [retentionDays, setRetentionDays] = useState('7');
   const [skipBackup, setSkipBackup] = useState(false);
@@ -70,7 +69,6 @@ export function MoveTab() {
       if (Number.isFinite(age) && age > 0) scope.olderThanDays = age;
       body.rules = { ...base, scope };
     }
-    body.profile = profile;
     const retention = Number(retentionDays);
     if (Number.isFinite(retention) && retention > 0) body.retentionDays = retention;
     if (skipBackup) {
@@ -201,24 +199,7 @@ export function MoveTab() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="space-y-1 text-xs">
-            <span className="block font-medium text-[var(--cv-ink-muted)]">Profile</span>
-            <Select
-              value={profile}
-              onValueChange={(value) =>
-                setProfile(value === 'compact' ? 'compact' : 'readable')
-              }
-            >
-              <SelectTrigger aria-label="Move profile" className="h-8 w-full text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="readable">Readable</SelectItem>
-                <SelectItem value="compact">Compact</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-xs">
             <span className="block font-medium text-[var(--cv-ink-muted)]">
               Backup retention (days)

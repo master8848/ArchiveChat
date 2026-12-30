@@ -495,6 +495,50 @@ export type CleanupTransformSummary = {
   sourceSnapshotHash: string;
 };
 
+export type LibraryCleanupRequest = {
+  packId?: string;
+  sessionIds?: string[];
+  projectIds?: string[];
+  rules: CleanupRules;
+  presetId?: string;
+  presetName?: string;
+  presetVersion?: number;
+  preview?: boolean;
+  recordTransform?: boolean;
+  now?: number;
+};
+
+export type LibraryCleanupStats = {
+  sessions: number;
+  messages: number;
+  events: number;
+  assets: number;
+  bytes: number;
+};
+
+export type LibraryCleanupRemoved = {
+  toolCalls: number;
+  reasoning: number;
+  messages: number;
+  events: number;
+  assets: number;
+  subagentMessages: number;
+};
+
+export type LibraryCleanupPreview = {
+  before: LibraryCleanupStats;
+  after: LibraryCleanupStats;
+  removed: LibraryCleanupRemoved;
+  operations: string[];
+};
+
+export type LibraryCleanupResult = {
+  preview: LibraryCleanupPreview;
+  summary: CleanupTransformSummary;
+  previewOnly: boolean;
+  transformRecordId?: string;
+};
+
 export type MbsksaccManifest = {
   format: "mbsksacc";
   formatVersion: 1;
@@ -556,7 +600,7 @@ export type LibraryPackRecord = {
   importId?: string | null;
 };
 
-export type ImportStatus = "running" | "completed" | "partial" | "failed" | "canceled";
+export type ImportStatus = "running" | "completed" | "partial" | "failed" | "canceled" | "stalled";
 
 export type LibraryImportRecord = {
   id: string;
@@ -858,7 +902,7 @@ export type EvictionAuditRecord = {
   completedAt: string | null;
 };
 
-export type JobStatus = "queued" | "running" | "completed" | "failed" | "canceled";
+export type JobStatus = "queued" | "running" | "completed" | "failed" | "canceled" | "stalled";
 
 export type JobRecord = {
   id: string;

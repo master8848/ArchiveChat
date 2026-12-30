@@ -448,12 +448,17 @@ describe("archive management", () => {
   test("failure before deletion leaves vendor source untouched", async () => {
     const { dir, store } = v1Store();
     const library = new DrizzleLibraryStore(join(dir, "lib.db"));
-    const originalImport = library.importDecodedPack.bind(library);
-    let calls = 0;
-    library.importDecodedPack = async (...args) => {
-      calls += 1;
-      if (calls > 1) throw new Error("simulated target import failure");
-      return originalImport(...args);
+    const targetImports = new Set<string>();
+    const originalBegin = library.beginImport!.bind(library);
+    library.beginImport = async (input) => {
+      const started = await originalBegin(input);
+      if (input.origin === "move-evict") targetImports.add(started.import.id);
+      return started;
+    };
+    const originalAppend = library.appendImportSession!.bind(library);
+    library.appendImportSession = async (importId, input) => {
+      if (targetImports.has(importId)) throw new Error("simulated target import failure");
+      return originalAppend(importId, input);
     };
     const archive = new ArchiveManager({ store: library });
     const service = new MoveEvictService({ library, archive });
@@ -465,8 +470,12 @@ describe("archive management", () => {
     expect(result.status).toBe("failed");
     expect(result.evicted).toEqual([]);
     expect(result.failed.length).toBeGreaterThan(0);
+    expect(result.backupPackId).toBeTruthy();
+    expect(result.targetPackId).toBeNull();
     expect(await store.getSession("ses_1")).not.toBeNull();
     expect(await store.getSession("ses_sub")).not.toBeNull();
+    const audit = (await library.listEvictionAudits!())[0];
+    expect(audit.status).toBe("failed");
   });
 
   test("Pi adapter safely evicts root and subagent files", async () => {
@@ -771,7 +780,6 @@ describe("archive management", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           packId: imported.pack.id,
-          import: true,
           rules: {
             toolCalls: "drop_output",
             reasoning: "drop",
@@ -782,9 +790,11 @@ describe("archive management", () => {
     );
     expect(apply.status).toBe(200);
     const body = (await apply.json()) as Record<string, any>;
-    expect(body.imported.pack.sessionCount).toBe(2);
-    const cleanedPackId = body.imported.pack.id;
-    const sessions = await library.listPackSessions!(cleanedPackId);
+    expect(body.ok).toBe(true);
+    expect(body.preview.removed.reasoning).toBeGreaterThan(0);
+    const updatedPack = await library.getPack(imported.pack.id);
+    expect(updatedPack?.sessionCount).toBe(2);
+    const sessions = await library.listPackSessions!(imported.pack.id);
     expect(sessions.length).toBe(2);
     expect(sessions.every((s) => s.logicalId === "opencode-v1:ses_1" || s.logicalId === "opencode-v1:ses_sub")).toBe(true);
     const root = sessions.find((s) => s.id.endsWith(":ses_1"))!;

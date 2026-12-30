@@ -10,6 +10,11 @@ import type {
   LibraryImportDeleteResult,
   LibraryImportPatch,
   LibraryImportRecord,
+  LibraryCleanupPreview,
+  LibraryCleanupRemoved,
+  LibraryCleanupRequest,
+  LibraryCleanupResult,
+  LibraryCleanupStats,
   LibraryPackRecord,
   LibraryPruneRequest,
   LibraryPruneResult,
@@ -44,6 +49,11 @@ export type {
   LibraryImportDeleteResult,
   LibraryImportPatch,
   LibraryImportRecord,
+  LibraryCleanupPreview,
+  LibraryCleanupRemoved,
+  LibraryCleanupRequest,
+  LibraryCleanupResult,
+  LibraryCleanupStats,
   LibraryPackRecord,
   LibraryPruneClass,
   LibraryPruneRequest,
@@ -142,6 +152,10 @@ export interface LibraryStore extends SessionStore {
     sourceMeta?: JsonObject,
   ): Promise<{ pack: LibraryPackRecord; deduplicated: boolean }>;
   deletePack(packId: string): Promise<{ deleted: boolean; removedSessions: number }>;
+  setPackCleanup?(
+    packId: string,
+    cleanup: import("./types").CleanupTransformSummary,
+  ): Promise<boolean>;
   deleteSessions?(sessionIds: string[]): Promise<{ removedSessions: number }>;
   putAsset(asset: {
     sha256: string;
@@ -149,6 +163,14 @@ export interface LibraryStore extends SessionStore {
     ext: string;
     name?: string | null;
     data: Uint8Array;
+  }): Promise<StoredAsset>;
+  putAssetFile?(asset: {
+    sha256: string;
+    mime: string;
+    ext: string;
+    name?: string | null;
+    filePath: string;
+    size?: number;
   }): Promise<StoredAsset>;
   getAsset(sha256: string): Promise<StoredAsset | null>;
   getStats(): Promise<{
@@ -160,6 +182,7 @@ export interface LibraryStore extends SessionStore {
     assets: number;
     dbPath: string;
     dbSizeBytes: number;
+    assetsBytes?: number;
   }>;
   getSetting(key: string): Promise<string | null>;
   setSetting(key: string, value: string): Promise<void>;
@@ -300,6 +323,16 @@ export interface LibraryStore extends SessionStore {
     filename?: string;
     options?: JsonObject;
     jobId?: string;
+    hash?: string;
+    profile?: MbsksaccProfile;
+    container?: MbsksaccContainer;
+    formatVersion?: number;
+    schemaVersion?: number;
+    scope?: string;
+    byteSize?: number;
+    origin?: string;
+    vendors?: string[];
+    sourceMeta?: JsonObject;
   }): Promise<{ import: LibraryImportRecord; packId: string }>;
   appendImportSession?(
     importId: string,
@@ -340,6 +373,8 @@ export interface LibraryStore extends SessionStore {
   deleteLibraryMessage?(sessionId: string, messageId: string): Promise<SessionMutationResult>;
   deleteLibrarySession?(sessionId: string): Promise<SessionMutationResult>;
   pruneLibraryParts?(request: LibraryPruneRequest): Promise<LibraryPruneResult>;
+  previewLibraryCleanup?(request: LibraryCleanupRequest): Promise<LibraryCleanupResult>;
+  applyLibraryCleanup?(request: LibraryCleanupRequest): Promise<LibraryCleanupResult>;
   searchLibrary?(request: LibrarySearchRequest): Promise<LibrarySearchResult>;
 }
 

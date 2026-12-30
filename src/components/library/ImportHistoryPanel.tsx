@@ -17,6 +17,8 @@ function statusStyle(status: ImportStatus): string {
       return 'bg-[var(--cv-warn)]/10 text-[var(--cv-warn)]';
     case 'failed':
       return 'bg-[var(--cv-danger-bg)] text-[var(--cv-danger)]';
+    case 'stalled':
+      return 'bg-[var(--cv-warn-bg)] text-[var(--cv-warn)]';
     case 'canceled':
       return 'bg-[var(--cv-surface-tonal)] text-[var(--cv-ink-muted)]';
     case 'running':
@@ -105,6 +107,7 @@ export function ImportHistoryPanel() {
           const canRetry =
             item.status === 'failed' ||
             item.status === 'partial' ||
+            item.status === 'stalled' ||
             (item.status === 'canceled' && item.failedCount > 0);
           return (
             <div

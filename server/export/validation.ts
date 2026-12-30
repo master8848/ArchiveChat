@@ -38,7 +38,7 @@ export function decodeUtf8Loose(bytes: Uint8Array): string {
   return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
 }
 
-function issue(
+export function issue(
   severity: ValidationIssue["severity"],
   code: string,
   message: string,
@@ -98,7 +98,7 @@ export function parseJsonlText(
   return { records, issues, quarantined };
 }
 
-function quarantinePlaceholderMessage(
+export function quarantinePlaceholderMessage(
   entryPath: string,
   line: number,
   raw: string,
@@ -172,7 +172,7 @@ export function normalizeCanonicalPart(
   return record as CanonicalPart;
 }
 
-function normalizeCanonicalMessage(
+export function normalizeCanonicalMessage(
   raw: JsonObject,
   entryPath: string,
   line: number,
@@ -295,7 +295,7 @@ function trackLine(
   }
 }
 
-function parseSessionHeader(
+export function parseSessionHeader(
   rec: JsonObject,
   entryPath: string,
   mode: ImportValidationMode,

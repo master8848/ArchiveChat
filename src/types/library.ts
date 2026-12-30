@@ -1,4 +1,6 @@
-export type ImportStatus = 'running' | 'completed' | 'partial' | 'failed' | 'canceled';
+import type { CleanupRules } from '../types';
+
+export type ImportStatus = 'running' | 'completed' | 'partial' | 'failed' | 'canceled' | 'stalled';
 
 export type ImportMode = 'copy' | 'clear';
 
@@ -56,6 +58,7 @@ export type ImportSelectionBody = {
   before?: number;
   timeBasis?: ImportTimeBasis;
   presetId?: string;
+  rules?: CleanupRules;
   includeSubagents?: boolean;
   confirmIrreversible?: boolean;
   dryRun?: boolean;

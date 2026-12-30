@@ -1,5 +1,4 @@
-import { applyCleanupToPack, repackDecodedPack } from "../cleanup";
-import type { DecodedPack, LibraryStore } from "../core/ports";
+import type { LibraryStore } from "../core/ports";
 import { StoreError } from "../core/registry";
 import type {
   CleanupRules,
@@ -9,9 +8,9 @@ import type {
   Session,
   SessionStore,
 } from "../core/types";
-import { sha256Hex } from "../core/util";
 import type { JobContext } from "../jobs/service";
 import { ArchiveManager } from "./archive-service";
+import { StreamImportService } from "./stream-import";
 import type { MovePreflight, MovePreflightEntry } from "./move-service";
 
 export type CopyCollectionInput = {
@@ -293,143 +292,58 @@ export class CopyCollectionService {
     if (preflight.eligibleRoots.length === 0) {
       return { ...base, status: "skipped", ok: true };
     }
-    const update = input.job?.update ?? (async () => {});
     try {
-      await update({ progress: 1, total: 8, message: "Exporting selected sessions" });
-      const rawExport = await this.archive.exporter.exportLibrary([input.sourceStore], {
-        profile: input.profile ?? "readable",
-        includeSubagents: true,
+      const service = new StreamImportService({ library: this.library });
+      const streamed = await service.execute({
+        sourceStore: input.sourceStore,
+        sourceId: preflight.sourceId,
+        library: this.library,
+        mode: "copy",
+        origin: "collection-policy",
+        ...(input.profile ? { profile: input.profile } : {}),
         sessionIds: preflight.eligibleRoots,
+        ...(input.rules ? { rules: input.rules } : {}),
+        ...(input.presetId ? { presetId: input.presetId } : {}),
+        ...(input.presetName ? { presetName: input.presetName } : {}),
+        ...(input.presetVersion !== undefined ? { presetVersion: input.presetVersion } : {}),
+        includeSubagents: input.includeSubagents !== false,
+        ...(input.policyId ? { policyId: input.policyId } : {}),
+        ...(input.policyName ? { policyName: input.policyName } : {}),
+        ...(input.now !== undefined ? { now: input.now } : {}),
+        ...(input.job ? { job: input.job } : {}),
       });
-      const rawDecoded = await this.archive.importer.decodeBytes(rawExport.bytes, undefined, {
-        validationMode: input.validationMode ?? "tolerant",
-      });
-      input.job?.throwIfCanceled();
-
-      await update({ progress: 2, total: 8, message: "Applying cleanup to copy" });
-      const rules: CleanupRules = input.rules ?? {
-        toolCalls: "keep_full",
-        reasoning: "keep",
-        assets: { gcUnreferenced: false },
-      };
-      const rulesForPack: CleanupRules = { ...rules, scope: undefined };
-      const cleaned = applyCleanupToPack(rawDecoded, rulesForPack, {
-        presetId: input.presetId,
-        presetName: input.presetName,
-        presetVersion: input.presetVersion,
-      });
-
-      await update({ progress: 3, total: 8, message: "Packaging library copy" });
-      const repacked = await repackDecodedPack(cleaned.pack, {
-        profile: input.profile ?? rawExport.manifest.profile,
-        filename: this.archive.newExportFilename("collect"),
-      });
-      const targetDecoded: DecodedPack = {
-        ...cleaned.pack,
-        rawHash: sha256Hex(repacked.bytes),
-        byteSize: repacked.bytes.byteLength,
-        manifest: repacked.manifest,
-      };
-      input.job?.throwIfCanceled();
-
-      await update({ progress: 4, total: 8, message: "Importing copy into library" });
-      const importResult = await this.library.importDecodedPack(
-        targetDecoded,
-        repacked.filename,
-        {
-          origin: "collection-policy",
-          sourceId: preflight.sourceId,
-          adapter: preflight.adapter,
-          vendor: preflight.vendor,
-          mode: "copy",
-          sessions: preflight.eligibleRoots,
-          ...(input.policyId ? { policyId: input.policyId } : {}),
-          ...(input.policyName ? { policyName: input.policyName } : {}),
-          ...(input.presetId ? { presetId: input.presetId } : {}),
-        },
+      const packId = streamed.packId;
+      const pack = packId ? await this.library.getPack(packId) : null;
+      if (pack && streamed.cleanup && this.library.setPackCleanup) {
+        await this.library.setPackCleanup(pack.id, streamed.cleanup);
+      }
+      const failed = streamed.failed.filter(
+        (item) => !preflight.skipped.some((skip) => skip.sessionId === item.sessionId),
       );
-      const packId = importResult.pack.id;
-
-      await update({ progress: 5, total: 8, message: "Verifying imported copy" });
-      const record = await this.library.getPack(packId);
-      const verifyErrors: string[] = [];
-      if (!record) verifyErrors.push("Imported pack not found");
-      else if (record.sessionCount !== targetDecoded.sessions.size) {
-        verifyErrors.push(
-          `Session count mismatch: imported=${record.sessionCount}, expected=${targetDecoded.sessions.size}`,
-        );
-      }
-      if (record) {
-        for (const sessionId of targetDecoded.sessions.keys()) {
-          const detail = await this.library.getSession(`${packId}:ses:${sessionId}`);
-          if (!detail) {
-            verifyErrors.push(`Session missing after import: ${sessionId}`);
-            break;
-          }
-        }
-      }
-      if (verifyErrors.length) {
-        return {
-          ...base,
-          status: "failed",
-          ok: false,
-          packId,
-          manifestHash: targetDecoded.rawHash,
-          cleanup: cleaned.summary,
-          error: verifyErrors.join("; "),
-          failed: preflight.eligibleRoots.map((sessionId) => ({
-            sessionId,
-            error: verifyErrors.join("; "),
-          })),
-        };
-      }
-
-      await update({ progress: 6, total: 8, message: "Committing copy provenance" });
-      const importedAt = new Date().toISOString();
-      for (const entry of targetDecoded.sessions.values()) {
-        const logicalId = entry.session.logicalId ?? `${entry.session.vendor}:${entry.session.id}`;
-        if (!this.library.updateSessionFlags) break;
-        try {
-          await this.library.updateSessionFlags(logicalId, {
-            provenance: {
-              ...(entry.session.provenance ?? {}),
-              origin: "collection-policy",
-              mode: "copy",
-              sourceId: preflight.sourceId,
-              adapter: preflight.adapter,
-              vendor: preflight.vendor,
-              packId,
-              importedAt,
-              ...(input.policyId ? { policyId: input.policyId } : {}),
-              ...(input.policyName ? { policyName: input.policyName } : {}),
-              ...(input.presetId ? { presetId: input.presetId } : {}),
-            },
-          });
-        } catch {
-          /* provenance metadata best effort; pack verification already passed */
-        }
-      }
-
-      await update({ progress: 7, total: 8, message: "Finalizing copy" });
-      const imported = {
-        packId,
-        filename: repacked.filename,
-        profile: record!.profile,
-        deduplicated: importResult.deduplicated,
-        sessionCount: record!.sessionCount,
-        messageCount: record!.messageCount,
-        eventCount: record!.eventCount,
-        assetCount: record!.assetCount,
-      };
+      const ok = streamed.ok && failed.length === 0 && streamed.imported.length > 0;
       return {
         ...base,
-        status: "completed",
-        ok: true,
+        status: ok ? "completed" : "failed",
+        ok,
         packId,
-        manifestHash: targetDecoded.rawHash,
-        imported,
-        copied: preflight.eligibleRoots,
-        cleanup: cleaned.summary,
+        manifestHash: pack?.hash ?? null,
+        imported: pack
+          ? {
+              packId: pack.id,
+              filename: pack.filename,
+              profile: pack.profile,
+              deduplicated: false,
+              sessionCount: pack.sessionCount,
+              messageCount: pack.messageCount,
+              eventCount: pack.eventCount,
+              assetCount: pack.assetCount,
+            }
+          : null,
+        copied: streamed.imported,
+        failed,
+        skipped: streamed.skipped,
+        ...(streamed.cleanup ? { cleanup: streamed.cleanup } : {}),
+        ...(ok ? {} : { error: streamed.error ?? "Collection copy did not complete" }),
       };
     } catch (error) {
       if (error instanceof Error && error.name === "JobCanceledError") throw error;

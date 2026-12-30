@@ -5,7 +5,7 @@ import { createExporter } from "./core/export";
 import type { LibraryStore } from "./core/ports";
 import { StoreError } from "./core/registry";
 import { messageToApi, projectToApi, sessionToApi, withSubagentRefs } from "./core/serialize";
-import type { CleanupRules, SessionStore } from "./core/types";
+import type { SessionStore } from "./core/types";
 import {
   badRequest,
   corsHeaders,
@@ -23,6 +23,7 @@ import { ArchiveManager } from "./library/archive-service";
 import { MoveEvictService } from "./library/move-service";
 import { SourceHub } from "./library/source-hub";
 import { handleExtendedRequest } from "./routes-extensions";
+import { exportSessionStreaming, streamExportedFile } from "./export/streaming-export";
 
 export type AppOptions = {
   store: SessionStore;
@@ -99,6 +100,7 @@ export function createHandler(options: AppOptions): (req: Request) => Promise<Re
   const archive =
     options.archive ?? (library ? new ArchiveManager({ store: library }) : undefined);
   const jobs = options.jobs ?? new JobManager(library);
+  void jobs.reconcileStalled();
   const moveService =
     options.moveService ??
     (library && archive ? new MoveEvictService({ library, archive }) : undefined);
@@ -325,45 +327,28 @@ export function createHandler(options: AppOptions): (req: Request) => Promise<Re
           url.searchParams.get("presetId") ??
           url.searchParams.get("preset") ??
           url.searchParams.get("presetName");
-        if (format === "mbsksacc" || (presetKey && archive)) {
+        if (presetKey) {
+          return badRequest(
+            "Cleanup presets are applied in the Library; clean the session in place before exporting.",
+          );
+        }
+        if (format === "mbsksacc") {
           if (!archive) return forbidden("Library archive service is not available");
-          let rules: CleanupRules | undefined;
-          let presetId = presetKey ?? undefined;
-          let presetName: string | undefined;
-          let presetVersion = 1;
-          if (presetKey && library?.listCleanupPresets) {
-            const presets = await library.listCleanupPresets();
-            const found =
-              presets.find((p) => p.id === presetKey) ||
-              presets.find((p) => p.name.toLowerCase() === presetKey.toLowerCase());
-            if (!found) return notFound("Cleanup preset not found");
-            rules = found.rules;
-            presetId = found.id;
-            presetName = found.name;
-            presetVersion = found.version;
-          } else if (presetKey) {
-            rules = {};
-          }
           const profile = url.searchParams.get("profile") === "compact" ? "compact" : "readable";
-          const exported = await archive.exportSessions(activeStore, [sessionId], {
+          const exported = await exportSessionStreaming(activeStore, sessionId, {
             profile,
-            rules,
-            presetId,
-            presetName,
-            presetVersion,
             includeSubagents: url.searchParams.get("includeSubagents") !== "false",
           });
-          if (format === "mbsksacc") {
-            if (removableLibrary) await removableLibrary.deleteSessions!([sessionId]);
-            return new Response(exported.bytes as unknown as BodyInit, {
-              headers: {
-                ...corsHeaders,
-                "Content-Type": "application/vnd.mbsksacc",
-                "Content-Disposition": `attachment; filename="${exported.filename}"`,
-              },
-            });
-          }
-          if (presetKey) return notFound("Cleanup preset export is only available as .mbsksacc");
+          if (removableLibrary) await removableLibrary.deleteSessions!([sessionId]);
+          const safeFilename =
+            exported.filename.replace(/[^\w.\-]+/g, "_").slice(0, 160) || "session.mbsksacc";
+          return new Response(streamExportedFile(exported), {
+            headers: {
+              ...corsHeaders,
+              "Content-Type": "application/vnd.mbsksacc",
+              "Content-Disposition": `attachment; filename="${safeFilename}"`,
+            },
+          });
         }
         const doc = await exporterFor(activeStore).buildDocument(sessionId);
         if (!doc) return notFound("Session not found");

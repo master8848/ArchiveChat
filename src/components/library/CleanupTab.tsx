@@ -1,12 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, Eye, Trash2, Wand2 } from 'lucide-react';
+import { Eye, Trash2, Wand2 } from 'lucide-react';
 import {
   applyCleanup,
   deleteCleanupPreset,
-  downloadBlob,
+  getArchives,
   getCleanupPresets,
-  getConfig,
   previewCleanup,
   saveCleanupPreset,
   type CleanupTarget,
@@ -33,6 +32,8 @@ import {
   toCleanupRules,
 } from './shared';
 
+const ALL_LIBRARY = '__all__';
+
 const COUNT_LABELS: Record<string, string> = {
   sessions: 'Sessions',
   messages: 'Messages',
@@ -41,6 +42,7 @@ const COUNT_LABELS: Record<string, string> = {
   assets: 'Assets',
   toolCalls: 'Tool calls',
   reasoning: 'Reasoning',
+  subagentMessages: 'Subagent messages',
 };
 
 function PreviewSummary({ preview }: { preview: CleanupPreview }) {
@@ -113,17 +115,13 @@ function PreviewSummary({ preview }: { preview: CleanupPreview }) {
 
 export function CleanupTab() {
   const queryClient = useQueryClient();
-  const configQuery = useQuery({ queryKey: ['config'], queryFn: getConfig });
   const presetsQuery = useQuery({ queryKey: ['cleanup-presets'], queryFn: getCleanupPresets });
+  const archivesQuery = useQuery({ queryKey: ['archives'], queryFn: getArchives });
   const presets = useMemo(() => presetsQuery.data ?? [], [presetsQuery.data]);
-  const sources = useMemo(
-    () => (configQuery.data?.sources ?? []).filter((source) => source.available !== false),
-    [configQuery.data]
-  );
+  const packs = useMemo(() => archivesQuery.data?.packs ?? [], [archivesQuery.data]);
 
-  const [sourceId, setSourceId] = useState('');
+  const [packId, setPackId] = useState(ALL_LIBRARY);
   const [presetId, setPresetId] = useState('');
-  const [profile, setProfile] = useState<'readable' | 'compact'>('readable');
   const [ageDays, setAgeDays] = useState('7');
   const [rules, setRules] = useState<RuleState>({ ...DEFAULT_RULE_STATE });
   const [presetName, setPresetName] = useState('');
@@ -133,6 +131,7 @@ export function CleanupTab() {
 
   const target = (): CleanupTarget => {
     const body: CleanupTarget = {};
+    if (packId && packId !== ALL_LIBRARY) body.packId = packId;
     if (presetId) {
       body.presetId = presetId;
     } else {
@@ -142,8 +141,6 @@ export function CleanupTab() {
       if (Number.isFinite(age) && age > 0) scope.olderThanDays = age;
       body.rules = { ...base, scope };
     }
-    if (sourceId) body.sourceId = sourceId;
-    body.profile = profile;
     return body;
   };
 
@@ -154,32 +151,20 @@ export function CleanupTab() {
       setMessage(null);
       setPreview(null);
     },
-    onSuccess: (payload) => setPreview(payload),
+    onSuccess: (payload) => setPreview(payload.preview),
     onError: (err) => setError(errorMessage(err)),
   });
 
   const applyMutation = useMutation({
-    mutationFn: (mode: 'download' | 'import') => applyCleanup(target(), mode),
+    mutationFn: () => applyCleanup(target()),
     onMutate: () => {
       setError(null);
       setMessage(null);
     },
-    onSuccess: async (result, mode) => {
-      if (mode === 'download') {
-        if (result.blob) {
-          downloadBlob(
-            result.blob,
-            result.filename || 'cleaned.mbsksacc',
-            result.blob.type || 'application/vnd.mbsksacc'
-          );
-        }
-        setMessage('Downloaded cleaned archive.');
-      } else {
-        const cleanedPreview = result.payload?.cleaned?.preview;
-        if (cleanedPreview) setPreview(cleanedPreview);
-        setMessage('Imported cleaned copy into the library.');
-        await queryClient.invalidateQueries();
-      }
+    onSuccess: async (result) => {
+      setPreview(result.preview);
+      setMessage('Applied cleanup in place to Library sessions.');
+      await queryClient.invalidateQueries();
     },
     onError: (err) => setError(errorMessage(err)),
   });
@@ -218,23 +203,20 @@ export function CleanupTab() {
     <div className="space-y-4">
       <SectionCard
         title="Cleanup preview & apply"
-        description="Preview a cleanup transform on a source or library pack, then download or import the cleaned copy."
+        description="Preview and apply a cleanup transform in place on Library sessions. Original vendor sources are not modified and no new pack is created."
       >
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1 text-xs">
-            <span className="block font-medium text-[var(--cv-ink-muted)]">Source</span>
-            <Select
-              value={sourceId || NONE_VALUE}
-              onValueChange={(value) => setSourceId(value === NONE_VALUE ? '' : value)}
-            >
-              <SelectTrigger aria-label="Cleanup source" className="h-8 w-full text-xs">
+            <span className="block font-medium text-[var(--cv-ink-muted)]">Library batch</span>
+            <Select value={packId} onValueChange={setPackId}>
+              <SelectTrigger aria-label="Library batch" className="h-8 w-full text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={NONE_VALUE}>Default source</SelectItem>
-                {sources.map((source) => (
-                  <SelectItem key={source.id} value={source.id}>
-                    {source.label || source.vendor || source.id}
+                <SelectItem value={ALL_LIBRARY}>All Library sessions</SelectItem>
+                {packs.map((pack) => (
+                  <SelectItem key={pack.id} value={pack.id}>
+                    {pack.filename ?? pack.id}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -257,23 +239,6 @@ export function CleanupTab() {
                     {preset.builtin ? ' (built-in)' : ''}
                   </SelectItem>
                 ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1 text-xs">
-            <span className="block font-medium text-[var(--cv-ink-muted)]">Profile</span>
-            <Select
-              value={profile}
-              onValueChange={(value) =>
-                setProfile(value === 'compact' ? 'compact' : 'readable')
-              }
-            >
-              <SelectTrigger aria-label="Cleanup profile" className="h-8 w-full text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="readable">Readable</SelectItem>
-                <SelectItem value="compact">Compact</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -343,29 +308,20 @@ export function CleanupTab() {
             <span>{previewMutation.isPending ? 'Previewing…' : 'Preview cleanup'}</span>
           </Button>
           <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() => applyMutation.mutate('download')}
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>Clean &amp; download</span>
-          </Button>
-          <Button
             variant="default"
             size="sm"
             disabled={busy}
             onClick={() => {
               const ok = window.confirm(
-                'Apply cleanup and import the cleaned copy into the library?\n\nOriginal vendor sources are not modified.'
+                'Apply cleanup in place to Library sessions?\n\nThis modifies Library rows directly. Original vendor sources are never modified and no new pack is created.'
               );
               if (!ok) return;
-              applyMutation.mutate('import');
+              applyMutation.mutate();
             }}
             data-testid="cleanup-apply-btn"
           >
             <Wand2 className="h-3.5 w-3.5" />
-            <span>Clean &amp; import to library</span>
+            <span>Apply cleanup in place</span>
           </Button>
         </div>
 
@@ -401,6 +357,7 @@ export function CleanupTab() {
         </div>
         {presetsQuery.isLoading && <Notice kind="info">Loading presets…</Notice>}
         {presetsQuery.error && <Notice>{errorMessage(presetsQuery.error)}</Notice>}
+        {archivesQuery.error && <Notice>{errorMessage(archivesQuery.error)}</Notice>}
       </SectionCard>
     </div>
   );

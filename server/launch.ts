@@ -1,39 +1,34 @@
 import { randomInt } from "node:crypto";
-import { existsSync } from "node:fs";
 
-import {
-  defaultOpenCodeDb,
-  normalizeVendorName,
-  openStore,
-  parseSourceString,
-} from "./adapters/index";
+import { normalizeVendorName } from "./adapters/index";
 import { startServer } from "./app";
+import { StoreError } from "./core/registry";
+import { createStartupSources } from "./startup";
 
-const write = process.env.OCV_WRITE === "1";
-const vendor = normalizeVendorName(process.env.OCV_VENDOR);
-const source = parseSourceString(process.env.OCV_SOURCE, vendor) ??
-  parseSourceString(undefined, vendor) ?? {
-    kind: "sqlite" as const,
-    path: process.env.OCV_DB_PATH || defaultOpenCodeDb(),
-  };
-
-if (source.kind === "sqlite" && !existsSync(source.path) && !vendor) {
-  console.error(`OpenCode database not found at: ${source.path}`);
-  process.exit(1);
+if (["1", "true"].includes(String(process.env.OCV_WRITE ?? "").toLowerCase())) {
+  console.warn("Ignoring OCV_WRITE: live vendor sources are always read-only.");
 }
 
-let store;
+let startup;
 try {
-  store = await openStore({
-    vendor,
-    source,
-    write,
+  startup = await createStartupSources({
+    vendor: normalizeVendorName(process.env.OCV_VENDOR),
+    sourceString: process.env.OCV_SOURCE,
     adaptersDir: process.env.OCV_ADAPTERS_DIR,
+    defaultOverrides: process.env.OCV_DB_PATH
+      ? { opencodeDb: process.env.OCV_DB_PATH }
+      : undefined,
   });
 } catch (error) {
-  console.error(error instanceof Error ? error.message : String(error));
+  console.error(error instanceof StoreError || error instanceof Error ? error.message : String(error));
   process.exit(1);
 }
 
 const port = Number(process.env.OCV_PORT) || randomInt(3000, 4500);
-startServer({ store, write, port });
+startServer({
+  store: startup.primaryStore,
+  port,
+  library: startup.library,
+  sourceHub: startup.hub,
+  fullMode: true,
+});

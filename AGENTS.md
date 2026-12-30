@@ -2,86 +2,135 @@
 
 ## Project Overview
 
-Multi-vendor Session Viewer — a local web GUI for browsing, searching, editing (where supported), and exporting AI coding sessions from OpenCode v1/v2 SQLite databases, Antigravity CLI storage, and Pi coding-agent JSONL trees. It renders a three-panel interface (projects, sessions, and messages with tool calls) and uses a lightweight ports-and-adapters architecture for adding future vendors.
+Multi-vendor Session Viewer - a local web GUI for browsing, searching, archiving, and exporting AI coding sessions from OpenCode v1/v2 SQLite databases, Antigravity CLI storage, and Pi coding-agent JSONL trees. Live vendor sources are always opened read-only; an app-owned SQLite Library stores imported `.mbsksacc` archives, metadata, cleanup presets, collection policies, jobs, audits, and verified Move/Evict packs. It renders a three-panel interface (projects, sessions, and messages with tool calls) and uses a ports-and-adapters architecture for adding future vendors.
 
 ## Stack
 
-- **Runtime**: [Bun](https://bun.sh) (required — uses `bun:sqlite`)
-- **Server**: `server/` — `app.ts` (HTTP + REST API), `core/` (canonical types, ports, registry, export, serializers), `adapters/` (vendor adapters), `launch.ts` (direct entry)
-- **Frontend**: `public/` — `index.html`, `script.js`, `styles.css` (vanilla JS, no build step)
-- **CLI**: `bin/cli.ts` — composition root / entry point for `bunx opencode-viewer-extender`
+- **Runtime**: [Bun](https://bun.sh) (required - uses `bun:sqlite`)
+- **Server**: `server/` - `app.ts` (manual `Bun.serve` router + REST API), `routes-extensions.ts` (archive/library/cleanup/move/jobs/SSE/retention/collection-policy routes), `startup.ts` (default source discovery + Library + SourceHub), `core/` (canonical types, ports, registry, export, serializers), `adapters/` (vendor adapters), `export/` (`.mbsksacc` manifest/codecs/importer/validation), `cleanup/`, `library/` (Drizzle schema/migrations + services), `jobs/`, `standalone/`
+- **Library storage**: SQLite via Drizzle ORM + checked-in migrations under `server/library/migrations/`; default path `~/.local/share/legacy-chats/library.sqlite` (`XDG_DATA_HOME` respected, `OCV_LIBRARY_PATH` / `--library-dir` override)
+- **Frontend**: `src/` - SolidJS + TypeScript SPA built with Vite into `public/` (`public/index.html`, `public/assets/`); Solid standalone archive viewer in `src/standalone/` built by `vite.standalone.config.ts` and inlined server-side for `/standalone.html`; shared static assets in `public/` (`plugin-api.js`, `styles.css`, `plugins/`)
+- **Validation schema**: `elysia` v2 (`2.0.0-rc.13`) is contained to `server/export/manifest.ts` for `t` schema definitions and JSON Schema export; `validateManifest` performs explicit fail-soft runtime checks and throws `StoreError(400)`. The HTTP router remains manual.
+- **CLI**: `bin/cli.ts` - composition root / entry point for `bunx opencode-viewer-extender`
 
 ## Key Files
 
-| Path                                    | Purpose                                                                              |
-| --------------------------------------- | ------------------------------------------------------------------------------------ |
-| `bin/cli.ts`                            | Composition root: CLI/env flags, store/exporter resolution, auto-open browser        |
-| `server/launch.ts`                      | Direct server entry: resolves env and starts app                                     |
-| `server/app.ts`                         | HTTP routing, static serving, capability-gated API; receives injected store/exporter |
-| `server/core/types.ts`                  | Canonical model (`Project`, `Session`, `Message`, `Part`) + port types               |
-| `server/core/registry.ts`               | Adapter registry, detection, external adapter loading                                |
-| `server/core/export.ts`                 | Unified canonical JSON doc + Markdown/HTML renderers                                 |
-| `server/core/serialize.ts`              | API compatibility aliases + subagent transcript refs                                 |
-| `server/core/util.ts`                   | Shared helpers, HTTP helpers, pagination, static serving                             |
-| `server/adapters/opencode-v1.ts`        | OpenCode v1 SQLite adapter (reads, writes, events, vacuum/checkpoint)                |
-| `server/adapters/opencode-v2.ts`        | OpenCode v2 SQLite read-only adapter                                                 |
-| `server/adapters/antigravity.ts`        | Antigravity summaries DB + lazy per-conversation DB adapter                          |
-| `server/adapters/codecs/antigravity.ts` | Versioned fail-soft protobuf `PayloadCodec`                                          |
-| `server/adapters/pi.ts`                 | Pi JSONL session-tree/index adapter                                                  |
-| `server/adapters/index.ts`              | Built-in registry + source/vendor resolution helpers                                 |
-| `server/database.ts`                    | Compatibility re-export shim for shared utilities (no DB side effects)               |
-| `tests/`                                | `bun:test` fixtures/tests for adapters, export, app injection                        |
-| `public/index.html`                     | Page shell (loads `plugin-api.js`, `script.js`, `styles.css`)                        |
-| `public/script.js`                      | SPA logic (state, rendering, selection, export, capability-aware edit UI)            |
-| `public/plugin-api.js`                  | Plugin registry (`window.OCV`) + ZIP helper                                          |
-| `public/styles.css`                     | Design system styles (CSS variables)                                                 |
-| `public/plugins/*.js`                   | Drop-in plugins (discovered at startup)                                              |
+| Path                                         | Purpose                                                                                         |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `bin/cli.ts`                                 | Composition root: CLI/env flags, startup sources, Library, auto-open browser                     |
+| `server/launch.ts`                           | Direct server entry: resolves env, warns on ignored `OCV_WRITE`, starts app                      |
+| `server/startup.ts`                          | Discovers OpenCode/Pi/Antigravity defaults, opens Library, builds SourceHub                      |
+| `server/app.ts`                              | Manual `Bun.serve`/`createHandler` router, static serving, read-only enforcement (writes 403)    |
+| `server/routes-extensions.ts`                | Archive/import/library/cleanup/move/jobs/SSE/retention/collection-policy/tag routes              |
+| `server/core/types.ts`                       | Canonical model (`Project`, `Session`, `Message`, `Part`) + port/domain types                     |
+| `server/core/ports.ts`                       | `SessionStore`, `LibraryStore`, `Importer`, `ArchiveStore` ports                                 |
+| `server/core/registry.ts`                    | Adapter registry, detection, external adapter loading, `StoreError`                              |
+| `server/core/export.ts`                      | Unified canonical JSON doc + Markdown/HTML renderers                                              |
+| `server/core/serialize.ts`                   | API compatibility aliases + subagent transcript refs                                              |
+| `server/core/util.ts`                        | Shared helpers, HTTP helpers, pagination, static serving, safe paths                              |
+| `server/adapters/opencode-v1.ts`             | OpenCode v1 SQLite read adapter (+ safe eviction, event purge, WAL checkpoint on evict)           |
+| `server/adapters/opencode-v2.ts`             | OpenCode v2 SQLite read-only adapter                                                              |
+| `server/adapters/antigravity.ts`             | Antigravity summaries DB + lazy per-conversation DB adapter                                       |
+| `server/adapters/codecs/antigravity.ts`      | Versioned fail-soft protobuf `PayloadCodec`                                                       |
+| `server/adapters/pi.ts`                      | Pi JSONL session-tree/index adapter (+ safe file eviction)                                        |
+| `server/adapters/archive.ts`                 | Read-only archive/`.mbsksacc` adapter                                                             |
+| `server/adapters/index.ts`                   | Built-in registry, default source discovery, source/vendor resolution helpers                    |
+| `server/export/manifest.ts`                  | `.mbsksacc` manifest schema (Elysia `t`), `buildManifest`, `validateManifest`, path validation     |
+| `server/export/`                             | ZIP/tar.xz codecs, importer, validation, canonical export helpers                                 |
+| `server/cleanup/index.ts`                    | Versioned cleanup engine (tool calls, reasoning, subagents, asset GC, scope)                      |
+| `server/library/schema.ts`                   | Drizzle Library schema (packs, sessions, messages, parts, assets, tags, presets, policies, jobs)  |
+| `server/library/migrations/`                 | Checked-in Drizzle SQL migrations                                                                 |
+| `server/library/index.ts`                    | Library default path resolution + `openLibrary`                                                    |
+| `server/library/store.ts`                    | `DrizzleLibraryStore` implementing `LibraryStore`                                                 |
+| `server/library/archive-service.ts`          | Archive import/preview/cleanup/export and pack management                                         |
+| `server/library/collection-service.ts`       | Copy-mode collection preflight and import (`CopyCollectionService`)                               |
+| `server/library/move-service.ts`             | Move/Evict preflight, backup, cleanup, import, verification, eviction, audit                      |
+| `server/library/source-hub.ts`               | Active source resolution, source registration, library fallback                                   |
+| `server/jobs/service.ts`                     | Persistent job manager + SSE progress                                                             |
+| `server/standalone/`                         | Inlines Vite-built standalone JS/CSS into self-contained `/standalone.html`                       |
+| `server/database.ts`                         | Compatibility re-export shim for shared utilities (no DB side effects)                            |
+| `src/`                                       | SolidJS + TypeScript frontend source (`main.tsx`, `api/`, `state/`, `components/`, `transcript/`, `standalone/`) |
+| `vite.config.ts`, `vite.standalone.config.ts`, `tsconfig.frontend.json` | Main and standalone Vite builds (root `src`, output `public/`) and frontend TS config |
+| `drizzle.config.ts`                          | Drizzle Kit config for Library migrations                                                         |
+| `public/index.html`, `public/assets/`        | Built frontend output (from Vite)                                                                 |
+| `public/plugin-api.js`                       | Plugin registry (`window.OCV`) + ZIP helper                                                       |
+| `public/transcript-renderer.js`              | Legacy UMD transcript renderer mirror (Solid app and standalone use `src/transcript/renderer.ts`)  |
+| `public/standalone/index.html`               | Built standalone viewer shell (Vite output, inlined by `/standalone.html`)                        |
+| `public/styles.css`                          | Design system styles (light + dark tokens)                                                        |
+| `public/plugins/*.js`                        | Drop-in plugins (discovered at startup)                                                           |
+| `tests/`                                     | `bun:test` fixtures/tests for adapters, export/manifest, library, policies, app injection         |
 
 ## Architecture
 
 ```text
-bin/cli.ts                    → Composition root (flags/env → store → exporter → app)
+bin/cli.ts                    → Composition root (flags/env → startup sources → app)
 server/launch.ts              → Direct env-based server entry
-server/app.ts                 → Bun.serve/router with injected store/exporter
+server/startup.ts             → Default source discovery, Library, SourceHub
+server/app.ts                 → Manual Bun.serve/createHandler router with injected services
+server/routes-extensions.ts   → Archive/library/cleanup/move/jobs/SSE/retention/collection-policy routes
 server/core/                  → Canonical model, ports, registry, export, serializers
-server/adapters/*.ts          → Vendor adapters + codecs (OpenCode v1/v2, Antigravity, Pi)
-public/index.html             → Page shell, loads styles.css + script.js
-public/script.js              → Single-page app logic (vanilla JS, no framework)
-public/plugin-api.js          → Plugin API + ZIP utilities
-public/plugins/*.js           → User/drop-in plugins
-public/styles.css             → Styles
+server/adapters/*.ts          → Vendor adapters + codecs (OpenCode v1/v2, Antigravity, Pi, archive)
+server/export/                → .mbsksacc manifest (Elysia t schema), codecs, importer, validation
+server/cleanup/               → Cleanup rules engine
+server/library/               → Drizzle schema/migrations, LibraryStore, archive/source/move/collection services
+server/jobs/                  → Persistent job manager + SSE
+server/standalone/            → Inlines Vite-built standalone assets into `/standalone.html`
+src/                          → SolidJS + TypeScript UI source (Vite)
+src/standalone/               → Solid offline archive viewer (separate Vite build)
+public/                       → Built UI output + shared static assets/plugins
 ```
 
-Routes in `server/app.ts` must only call injected `SessionStore`/exporter methods — never open SQLite or import vendor-specific code directly. New vendors are added by implementing `SessionStore`/`AdapterDefinition` in `server/adapters/` (or via `OCV_ADAPTERS_DIR`) without touching routes/frontend/core.
+Routes in `server/app.ts` and `server/routes-extensions.ts` must only call injected `SessionStore`/`LibraryStore`/services - never open SQLite or import vendor-specific code directly. New vendors are added by implementing `SessionStore`/`AdapterDefinition` in `server/adapters/` (or via `OCV_ADAPTERS_DIR`) without touching routes/frontend/core.
+
+**Elysia decision:** keep the manual `createHandler`/`Bun.serve` router and contain Elysia to `t` schemas in `server/export/manifest.ts`. The manual router is already tested and handles streaming/SSE, raw asset bytes, capability gating, and custom route handlers; adding Elysia as a second HTTP framework would not add value. Elysia `t` defines `ManifestSchema` and `getManifestJsonSchema()`; `validateManifest` does explicit fail-soft runtime checks and produces safe `StoreError(400)` failures.
 
 ## Database Behavior
 
-- **Read-only by default.** Sources are opened read-only unless `--write` (`OCV_WRITE=1`) is set and the selected adapter supports writes.
-- **Vendor capabilities.** `GET /api/config` returns `{ write, vendor, label, capabilities }`. OpenCode v1 is the only writable adapter today; OpenCode v2, Pi, and Antigravity are read-only (`write/delete/events/vacuum/checkpoint: false`). Routes and frontend gate actions on these capabilities.
-- **Write mode (OpenCode v1).** With `--write`, the adapter opens read-write and enables foreign keys so deletions cascade. Write requests return `403` when edit mode is off or unsupported.
-- **WAL + checkpoints.** The v1 adapter uses SQLite WAL. After bulk deletes/reclaims it runs `PRAGMA wal_checkpoint(TRUNCATE)` and sets `PRAGMA journal_size_limit` to avoid unbounded WAL growth.
-- **Event log hygiene (v1 only).** OpenCode's append-only `event`/`event_sequence` tables are not FK-linked to `session`. Deleting sessions/projects also purges event rows; `POST /api/purge-events` and Reclaim remove orphaned aggregates so a subsequent VACUUM can shrink the DB file. This logic lives in `server/adapters/opencode-v1.ts`.
-- **OpenCode auto selection.** When both v1 and v2 tables exist, `--vendor opencode` / auto-detection prefers v2. Use `--vendor opencode-v1` or `--schema v1` to force v1, or `--vendor opencode-v2` to force v2.
-- **Safe updates.** All v1 updates only touch whitelisted columns and auto-bump `time_updated`. IDs use typed prefixes (`proj_`, `ses_`, `msg_`, `prt_`) when server-generated.
-- **Canonical export.** All vendors export the same versioned document (`schemaVersion: 1`, `vendor`, `source`, `exportedAt`, `project`, `session`, `messages`, `subagents`, `attachments`, `branches`, `vendorMeta`). Markdown and HTML render from that document. Bulk export uses the same canonical JSON/HTML.
+- **Live vendor sources are always read-only.** Adapters open vendor stores in read-only mode (`write: false`). `--write`/`OCV_WRITE=1` are accepted for backward compatibility but ignored with a warning in `bin/cli.ts`/`server/launch.ts`. Every non-GET vendor write/maintenance route returns `403` pointing to archive Move/Evict.
+- **Vendor capabilities.** `GET /api/config` reports `write: false` and `capabilities.write/delete/vacuum/checkpoint: false`. `evict: true` is set only for OpenCode v1 and Pi, which implement safe `evictSessions`; OpenCode v2 and Antigravity are read-only with `evict: false`. The frontend gates actions on capabilities.
+- **App Library.** A separate SQLite database managed through Drizzle ORM (`server/library/schema.ts` + checked-in migrations). Default path is `~/.local/share/legacy-chats/library.sqlite` (`XDG_DATA_HOME` respected, `OCV_LIBRARY_PATH` or `--library-dir` override), with an `assets/` directory beside it. Tables cover packs, projects, sessions, events, messages, parts, assets, settings, tags, session metadata, cleanup presets/transforms, collection policies, jobs, eviction audits, and pack retention.
+- **Library mutations.** Imports, tags/metadata, trash/restore/purge, cleanup, collection policies, jobs, retention cleanup, and pack deletion operate only on the Library. Library sessions use stable logical IDs so pack-scoped IDs never break metadata. Imported archives and live vendor data are never mutated except by explicit Move/Evict on supporting adapters.
+- **Safe Move/Evict.** OpenCode v1 and Pi implement `capabilities.evict` + `evictSessions`. Move/Evict runs preflight (skips active/in-progress session trees; age uses `updatedAt`), stages and verifies a cleaned Library copy, retains a raw backup pack by default, then evicts selected sessions from the vendor, writes an eviction audit, and honors retention. Projects are never deleted. Copy-only imports work for all sources and never delete vendor data.
+- **WAL + event hygiene (v1).** Read paths open SQLite read-only. The explicit `evictSessions` path briefly opens the v1 database read-write with foreign keys, deletes selected sessions/messages/parts plus related `event`/`event_sequence` rows, and runs `PRAGMA wal_checkpoint(TRUNCATE)`. `POST /api/purge-events` and vacuum/checkpoint routes are not available on live sources (403).
+- **OpenCode auto selection.** When both v1 and v2 tables exist, `--vendor opencode` / auto-detection prefers v2. Use `--vendor opencode-v1` or `--schema v1` to force v1, or `--vendor opencode-v2` to force v2. Default source discovery checks `~/.local/share/opencode/opencode.db`, `~/.pi/agent/sessions`, and `~/.gemini/antigravity-cli`; missing defaults are reported unavailable without failing startup.
+- **Canonical export.** All vendors export the same versioned document (`schemaVersion: 1`, `vendor`, `source`, `exportedAt`, `project`, `session`, `messages`, `subagents`, `attachments`, `branches`, `vendorMeta`). Markdown and HTML render from that document. `.mbsksacc` packs use the Elysia-declared manifest schema (`format: "mbsksacc"`, `formatVersion: 1`, `schemaVersion: 1`) with tolerant/strict validation. Bulk export uses the same canonical JSON/HTML.
 
 ## API Surface
 
 ### Reads
 
-- `GET /api/projects` — All projects
-- `GET /api/projects/:id/sessions?page=&limit=&q=&scope=` — Paginated/searchable project sessions
-- `GET /api/sessions/search?q=&scope=&page=&limit=` — Global session search
-- `GET /api/sessions/:id` — Session detail (session + messages + parts)
-- `GET /api/sessions/:id/subagents` — Subagent sessions
-- `GET /api/sessions/:id/export?format=md|json|html` — Export single session (canonical doc)
-- `GET /api/parts/:id/image` — Base64 image extraction (capability-gated)
-- `GET /api/events` — Event-log stats (v1; returns `available:false` when unsupported)
-- `GET /api/plugins` — Discovered plugins
-- `GET /api/config` — `{ write, vendor, label, capabilities }`
-- `GET /api/db` — DB size, free/reclaimable pages (SQLite writable vendors only)
+- `GET /api/projects` - All projects
+- `GET /api/projects/:id/sessions?page=&limit=&q=&scope=` - Paginated/searchable project sessions
+- `GET /api/sessions/search?q=&scope=&page=&limit=` - Global session search
+- `GET /api/sessions/:id` - Session detail (session + messages + parts)
+- `GET /api/sessions/:id/subagents` - Subagent sessions
+- `GET /api/sessions/:id/export?format=md|json|html|mbsksacc` - Export single session (canonical doc; `.mbsksacc` supports presets and Library `deleteFromLibrary=1`)
+- `GET /api/parts/:id/image` - Base64 image extraction (capability-gated)
+- `GET /api/events` - Event-log stats (v1; returns `available:false` when unsupported)
+- `GET /api/plugins` - Discovered plugins
+- `GET /api/config` - `{ write, vendor, label, capabilities, version, sourceId, theme, sources, library }`
+- `GET /api/db` - DB size, free pages for SQLite-backed stores that expose it
+- `GET /api/sources`, `POST /api/sources/open` - source selection / open archive or vendor source
+- `GET /api/archives`, `POST /api/archives/preview`, `POST /api/archives/import`, `GET/DELETE /api/archives/:id` - Library packs / `.mbsksacc` import from file
+- `POST /api/import/vendor/preview` - non-mutating vendor import preview (`{ ok, mode, preflight, resolved }`)
+- `POST /api/import/vendor` - vendor import (defaults to sessions older than 7 days by last activity; `mode: "copy"` default for all sources, `mode: "clear"` for safe-eviction adapters; `async: true` returns `202` with a job)
+- `GET /api/assets/:sha256` - content-addressed asset bytes (`nosniff`, sandbox CSP)
+- `GET/PATCH /api/sessions/:id/metadata`, `GET/POST/PATCH/PUT /api/sessions/:id/tags`, `POST /api/sessions/:id/trash|restore|purge` - Library metadata lifecycle
+- `GET/POST /api/tags`, `DELETE /api/tags/:id`
+- `GET/POST /api/cleanup/presets`, `GET/PATCH/DELETE /api/cleanup/presets/:id`, `GET /api/cleanup/transforms`, `POST /api/cleanup/preview|apply`
+- `POST /api/move/preflight`, `POST /api/move|/api/move/execute|/api/evict` - verified Move/Evict (`async: true` creates a job)
+- `GET/POST /api/jobs`, `GET/DELETE /api/jobs/:id`, `POST /api/jobs/:id/retry` (recreates/starts a new job for failed/canceled `move-evict`, `collection-policy`, or `import-vendor` jobs; `202 { ok, job }`, `400` for active/unsupported jobs), SSE `GET /api/jobs/events` and `GET /api/jobs/:id/events`
+- `GET/POST /api/collection-policies`, `GET/PATCH/PUT/DELETE /api/collection-policies/:id`, `POST /api/collection-policies/:id/preview`, `POST /api/collection-policies/:id/run` - saved import/Move/Evict policies; default copy mode, optional clear/evict mode, default 7-day age scope
+- `GET /api/audits` (alias `/api/eviction-audits`)
+- `GET/POST /api/retention`, `POST /api/retention/cleanup`
+- `POST /api/export` - `{ format: "mbsksacc"|"json"|"md"|"html", profile?, presetId?, sessionIds?, projectIds?, includeSubagents?, deleteFromLibrary? }` (Library-only removal after successful export; vendor returns 403)
+- `GET /standalone.html` - offline single-file archive viewer
 
-### Writes (require `--write`)
+All read endpoints accept `?source=<sourceId>` to scope to a selected vendor source, opened archive, or Library.
+
+### Writes / read-only behavior
+
+Legacy vendor write and maintenance routes are retained but always return `403`:
 
 - **Projects**: `POST/PATCH/PUT/DELETE /api/projects` and `/api/projects/:id`
 - **Sessions**: `POST/PATCH/PUT/DELETE /api/sessions` and `/api/sessions/:id`
@@ -89,12 +138,15 @@ Routes in `server/app.ts` must only call injected `SessionStore`/exporter method
 - **Parts**: `POST /api/messages/:id/parts`, `PATCH/PUT/DELETE /api/parts/:id`
 - **Maintenance**: `POST /api/vacuum`, `POST /api/checkpoint`, `POST /api/bulk-delete`, `POST /api/purge-events`
 
+Mutable routes are the archive/library/Move/Evict endpoints listed above. They require a Library and capability checks; only Move/Evict on adapters with `evict: true` may delete vendor sessions.
+
 ## Frontend
 
-- **Self-contained** in `public/` (vanilla JS, no framework, no build step).
+- **Source**: `src/` - SolidJS + TypeScript SPA (`main.tsx`, `api/`, `state/`, `components/`, `transcript/`) plus the Solid offline viewer in `src/standalone/`. Vite (`vite.config.ts`, root `src`) builds production output into `public/` (`public/index.html`, `public/assets/`). `vite.standalone.config.ts` builds the standalone viewer into `public/standalone/index.html` and `public/assets/standalone-*`, which `server/standalone/` inlines for `/standalone.html`. Shared static assets stay in `public/`: `plugin-api.js`, `styles.css`, `plugins/`.
+- **Scripts**: `bun run build` (main + standalone Vite builds), `bun run dev:web` (Vite dev server on port 5174, proxying `/api` and `/plugins` to `localhost:3456`).
 - **Three-panel layout**: projects (left), sessions (middle), messages+tool calls (right).
-- **Client-side state** for selection, search, edit mode, plugins.
-- **Plugin-aware**: loads `plugin-api.js` before `script.js`; plugins can extend rendering, exports, actions, and bulk operations.
+- **Client-side state** via Solid signals for sources, projects, sessions, selection, search, jobs, metadata, plugins, and theme.
+- **Plugin-aware**: loads shared `plugin-api.js`; plugins extend rendering, exports, actions, and bulk operations. Plugins cannot write to live vendor sources.
 
 ## Design System
 
@@ -108,40 +160,42 @@ Uses the Koomi KB Redesign design language:
 ## Running & Commands
 
 ```bash
-bun run dev            # Dev mode with watch (server/launch.ts)
-bun run start          # Production (server/launch.ts)
-bun run dev -- --write # Dev with edit mode enabled
-bun run typecheck      # TypeScript type checking
+bun run dev            # Server dev mode with watch (server/launch.ts)
+bun run start          # Production server (server/launch.ts)
+bun run build          # Build SolidJS frontend and standalone viewer (src/ → public/)
+bun run dev:web        # Vite frontend dev server (port 5174, proxies API)
+bun run typecheck      # bun check + tsc -p tsconfig.frontend.json --noEmit
+bun test               # bun:test suite
 bunx @homescriptone/opencode-viewer-extender   # CLI (port 3456, auto-opens browser)
 ```
 
-**Defaults:** CLI defaults to port `3456`. Running `server/launch.ts` directly picks a random port unless `OCV_PORT` is set. Override with `OCV_PORT`, `OCV_VENDOR`, `OCV_SOURCE`, `OCV_DB_PATH`, `OCV_WRITE=1`, or `OCV_ADAPTERS_DIR`.
+**Defaults:** CLI defaults to port `3456`. Running `server/launch.ts` directly picks a random port unless `OCV_PORT` is set. CLI and direct entry discover default OpenCode/Pi/Antigravity sources read-only plus the App Library. `--write`/`OCV_WRITE=1` are ignored with a warning. Override with `OCV_PORT`, `OCV_VENDOR`, `OCV_SOURCE`, `OCV_DB_PATH`, `OCV_ADAPTERS_DIR`, or `OCV_LIBRARY_PATH` (`--library-dir` for CLI).
 
-**Vendors / flags:** `--vendor opencode|opencode-v1|opencode-v2|pi|antigravity` (plus custom adapters), `--schema v1|v2`, `--source <path|kind:path>`, `--db <path>`, `--adapters-dir <dir>`.
+**Vendors / flags:** `--vendor opencode|opencode-v1|opencode-v2|pi|antigravity` (plus custom adapters), `--schema v1|v2`, `--source <path|kind:path>`, `--db <path>`, `--library-dir <dir>`, `--adapters-dir <dir>`, `--no-open`.
 
-**Tests:** `bun test` covers v1/v2/Pi/Antigravity adapters, unified export, registry/extensibility, and route capability gating with injected fake stores.
+**Tests:** `bun test` covers v1/v2/Pi/Antigravity adapters, unified export, `.mbsksacc` manifest validation, archive/library/move/evict, collection policies, Drizzle library schema, startup source discovery and read-only enforcement, and route capability gating with injected fake stores.
 
 ## Conventions
 
-- **No external dependencies** beyond Bun built-ins.
-- **Keep minimal** — avoid splitting files unless necessary or clearly beneficial.
+- **Dependencies**: avoid adding new dependencies; existing ones are Bun built-ins plus Drizzle ORM, Elysia schemas (manifest only), SolidJS/Vite (frontend), and small codec/rendering libraries already in `package.json`. Do not introduce a second HTTP framework or new vendor branches in routes/core.
+- **Keep minimal** - avoid splitting files unless necessary or clearly beneficial.
 - **Use prepared statements** for all SQL queries (never string-concatenate user input into SQL).
-- **Separation of concerns**: adapters own storage access/codecs; `server/core/` owns canonical types/ports/export; `server/app.ts` owns HTTP routing/static serving with injected dependencies.
+- **Separation of concerns**: adapters own storage access/codecs; `server/core/` owns canonical types/ports/export; `server/library/` owns Library schema/services; `server/app.ts` + `routes-extensions.ts` own HTTP routing/static serving with injected dependencies; `src/` owns the UI.
 - **Adapters**: new vendors implement `SessionStore` + `AdapterDefinition` (optional `PayloadCodec`/`SessionIndex`) under `server/adapters/` and register in `server/adapters/index.ts`, or are loaded from `OCV_ADAPTERS_DIR`. Do not add vendor-specific branches to routes/frontend/core.
-- **Follow existing code style** — mimic patterns, naming, and structure when editing.
+- **Follow existing code style** - mimic patterns, naming, and structure when editing.
 - **Security-first**: Never log or expose secrets/keys. Never commit secrets to the repo.
-- **No unnecessary comments** — do not add comments unless explicitly requested by the user.
-- **Minimal, direct changes** — make the smallest correct change to satisfy the task.
-- **Type correctness** — run `bun run typecheck` after non-trivial changes and before considering work complete when relevant.
+- **No unnecessary comments** - do not add comments unless explicitly requested by the user.
+- **Minimal, direct changes** - make the smallest correct change to satisfy the task.
+- **Type correctness** - run `bun run typecheck` after non-trivial changes and before considering work complete when relevant.
 - **Do not commit changes** unless the user explicitly asks you to. Never assume commit permission.
-- **Prefer search/read first** — understand context (surrounding code, imports, conventions) before editing.
+- **Prefer search/read first** - understand context (surrounding code, imports, conventions) before editing.
 
 ## Safety & Rules for Agents
 
 - **Read before editing**: For existing files, read with sufficient context before making edits. Prefer editing existing files over creating new ones unless explicitly required.
 - **Verify with typecheck**: If `bun run typecheck` exists/works, run it after changes that affect types or server code. If unsure of the correct verification command, ask the user.
 - **No speculative docs**: Never proactively create `README.md`, `*.md`, or other docs unless explicitly requested.
-- **Respect read-only default**: Never attempt writes unless edit mode is requested/justified by the task and explicitly enabled contextually.
+- **Respect read-only default**: Live vendor sources must never be written. Do not add write routes to vendor adapters or reintroduce `--write` edit mode; library mutations and explicit Move/Evict are the only write paths.
 - **Preserve behavior**: Avoid changing unrelated code. Keep changes focused and idiomatic to this codebase.
 - **Tool use discipline**: Batch independent reads/searches in parallel when useful. Avoid redundant tool calls.
 
@@ -151,17 +205,17 @@ This project uses **npm Trusted Publishing (OIDC)** with [release-please](https:
 
 ### Automated Flow
 
-1. **Commit with Conventional Commits** — Use `feat:`, `fix:`, `chore:`, `refactor:`, `docs:`, `perf:`, `test:`, `build:`, `ci:`, or include `BREAKING CHANGE:` in the commit body for breaking changes.
-2. **Merge to `main`** — release-please automatically opens or updates a **Release PR** that bumps `package.json`, updates `CHANGELOG.md`, and prepares the next semantic version.
-3. **Merge the Release PR** — release-please creates a GitHub Release and pushes the version tag (`vX.Y.Z`).
-4. **Auto-publish to npm** — `.github/workflows/publish.yml` triggers on `release: published`, runs `bun install --frozen-lockfile`, `bun check`, optional `build`/`test`, and `npm publish --provenance --access public`.
+1. **Commit with Conventional Commits** - Use `feat:`, `fix:`, `chore:`, `refactor:`, `docs:`, `perf:`, `test:`, `build:`, `ci:`, or include `BREAKING CHANGE:` in the commit body for breaking changes.
+2. **Merge to `main`** - release-please automatically opens or updates a **Release PR** that bumps `package.json`, updates `CHANGELOG.md`, and prepares the next semantic version.
+3. **Merge the Release PR** - release-please creates a GitHub Release and pushes the version tag (`vX.Y.Z`).
+4. **Auto-publish to npm** - `.github/workflows/publish.yml` triggers on `release: published`, runs `bun install --frozen-lockfile`, `bun check`, optional `build`/`test`, and `npm publish --provenance --access public`.
 
 No manual tagging is required for normal releases.
 
 ### Release-Please Config
 
-- **Workflow:** `.github/workflows/release-please.yml` — runs on pushes to `main`, uses `release-type: node`, package `@homescriptone/opencode-viewer-extender`.
-- **Publish:** `.github/workflows/publish.yml` — runs on `release: published` (not tag pushes). Also supports `workflow_dispatch` for manual republishing if needed.
+- **Workflow:** `.github/workflows/release-please.yml` - runs on pushes to `main`, uses `release-type: node`, package `@homescriptone/opencode-viewer-extender`.
+- **Publish:** `.github/workflows/publish.yml` - runs on `release: published` (not tag pushes). Also supports `workflow_dispatch` for manual republishing if needed.
 - **Trusted Publishing:** Requires npm Trusted Publisher configured for `homescriptone/opencode-viewer-extender` pointing to workflow `publish.yml` (OIDC, no `NPM_TOKEN` secret).
 
 ### Manual Fallback
@@ -177,7 +231,7 @@ git push origin v1.4.0
 
 ### Agent Rules for Releases
 
-- **Do not guess versions.** Never manually bump versions — let release-please handle it based on Conventional Commits.
+- **Do not guess versions.** Never manually bump versions - let release-please handle it based on Conventional Commits.
 - **Enforce Conventional Commits.** When asked to "prepare a release" or "bump version", rewrite/organize commits to follow Conventional Commits, or instruct to merge conventional commits to `main` so release-please can generate the Release PR.
 - **Prefer automated path.** If release-please workflows exist, always use the Release PR → merge flow. Only use manual tagging if explicitly requested and the user understands it won't auto-publish without a corresponding GitHub Release.
 - **Check CI state.** After a Release PR merges, verify the Release was created and the Publish workflow succeeded. If publish fails, inspect logs and report the failure (do not retry by pushing duplicate tags).

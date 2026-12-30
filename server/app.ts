@@ -2,9 +2,10 @@ import { randomInt } from "node:crypto";
 
 import type { CanonicalExporter } from "./core/export";
 import { createExporter } from "./core/export";
+import type { LibraryStore } from "./core/ports";
 import { StoreError } from "./core/registry";
 import { messageToApi, projectToApi, sessionToApi, withSubagentRefs } from "./core/serialize";
-import type { SessionStore } from "./core/types";
+import type { CleanupRules, SessionStore } from "./core/types";
 import {
   badRequest,
   corsHeaders,
@@ -17,22 +18,33 @@ import {
   serveStatic,
   slugify,
 } from "./core/util";
+import { JobManager } from "./jobs/service";
+import { ArchiveManager } from "./library/archive-service";
+import { MoveEvictService } from "./library/move-service";
+import { SourceHub } from "./library/source-hub";
+import { handleExtendedRequest } from "./routes-extensions";
 
 export type AppOptions = {
   store: SessionStore;
   write?: boolean;
   exporter?: CanonicalExporter;
+  library?: LibraryStore;
+  archive?: ArchiveManager;
+  jobs?: JobManager;
+  sourceHub?: SourceHub;
+  moveService?: MoveEvictService;
+  fullMode?: boolean;
+  version?: string;
 };
 
-function effectiveCapabilities(store: SessionStore, write: boolean) {
+function effectiveCapabilities(store: SessionStore) {
   const c = store.capabilities;
-  const edit = write && c.write;
   return {
     ...c,
-    write: edit,
-    delete: edit && c.delete,
-    vacuum: edit && c.vacuum,
-    checkpoint: edit && c.checkpoint,
+    write: false,
+    delete: false,
+    vacuum: false,
+    checkpoint: false,
     events: c.events,
   };
 }
@@ -78,162 +90,60 @@ function matchEntity(pathname: string): { kind: EntityKind; id: string } | null 
 
 export function createHandler(options: AppOptions): (req: Request) => Promise<Response> {
   const { store } = options;
-  const writeFlag = options.write === true;
   const exporter = options.exporter ?? createExporter(store);
-  const capabilities = effectiveCapabilities(store, writeFlag);
-
-  async function handleWrite(req: Request, url: URL): Promise<Response> {
-    const { pathname } = url;
-    const method = req.method.toUpperCase();
-
-    if (!writeFlag) {
-      return json({ error: "Edit mode disabled. Start with --write (or OCV_WRITE=1)." }, 403);
+  const capabilities = effectiveCapabilities(store);
+  const library =
+    options.library ?? (store.kind === "library" ? (store as unknown as LibraryStore) : undefined);
+  const sourceHub =
+    options.sourceHub ?? new SourceHub({ primaryStore: store, library });
+  const archive =
+    options.archive ?? (library ? new ArchiveManager({ store: library }) : undefined);
+  const jobs = options.jobs ?? new JobManager(library);
+  const moveService =
+    options.moveService ??
+    (library && archive ? new MoveEvictService({ library, archive }) : undefined);
+  const fullMode = Boolean(
+    options.fullMode ||
+      options.library ||
+      options.archive ||
+      options.jobs ||
+      options.sourceHub ||
+      options.moveService ||
+      library,
+  );
+  const exporterCache = new WeakMap<SessionStore, CanonicalExporter>();
+  function exporterFor(targetStore: SessionStore): CanonicalExporter {
+    if (targetStore === store) return exporter;
+    let cached = exporterCache.get(targetStore);
+    if (!cached) {
+      cached = createExporter(targetStore);
+      exporterCache.set(targetStore, cached);
     }
-    if (!store.capabilities.write) {
-      return forbidden(`Vendor "${store.id}" is read-only.`);
-    }
+    return cached;
+  }
+  function readContext(url: URL) {
+    const resolved = sourceHub.resolveRequestSource(url);
+    const caps = effectiveCapabilities(resolved.store);
+    return { ...resolved, capabilities: caps };
+  }
+  const extensionContext = {
+    library,
+    archive,
+    jobs,
+    sourceHub,
+    moveService,
+    mbsksaccMime: "application/vnd.mbsksacc",
+    version: options.version ?? "1.7.0",
+  };
 
-    if (method === "POST") {
-      if (pathname === "/api/vacuum") {
-        if (!capabilities.vacuum || !store.vacuum) {
-          return forbidden("VACUUM is not supported by this vendor.");
-        }
-        let body: Record<string, unknown> | null = null;
-        try {
-          body = (await req.json()) as Record<string, unknown>;
-        } catch {
-          body = null;
-        }
-        const mode = typeof body?.mode === "string" ? body.mode : "full";
-        const mb = typeof body?.mb === "number" && body.mb > 0 ? body.mb : 200;
-        return json(await store.vacuum(mode, mb));
-      }
-
-      if (pathname === "/api/checkpoint") {
-        if (!capabilities.checkpoint || !store.checkpoint) {
-          return forbidden("WAL checkpoint is not supported by this vendor.");
-        }
-        return json(await store.checkpoint());
-      }
-
-      if (pathname === "/api/purge-events") {
-        if (!capabilities.events || !store.purgeEvents || !store.getDbInfo) {
-          return forbidden("Event log maintenance is not supported by this vendor.");
-        }
-        const sizeBefore = (await store.getDbInfo()).size;
-        const purged = await store.purgeEvents();
-        return json({
-          ok: true,
-          ...purged,
-          sizeBefore,
-          sizeAfter: (await store.getDbInfo()).size,
-          info: await store.getDbInfo(),
-        });
-      }
-
-      const body = await readJsonBody(req);
-      if (!body) return badRequest("Invalid JSON body");
-
-      if (pathname === "/api/bulk-delete") {
-        if (!capabilities.delete || !store.bulkDelete) {
-          return forbidden("Delete is not supported by this vendor.");
-        }
-        const projectIds = Array.isArray(body.projectIds)
-          ? body.projectIds.filter((value): value is string => typeof value === "string")
-          : [];
-        const sessionIds = Array.isArray(body.sessionIds)
-          ? body.sessionIds.filter((value): value is string => typeof value === "string")
-          : [];
-        const result = await store.bulkDelete(projectIds, sessionIds);
-        return json({ ok: true, ...result });
-      }
-
-      if (pathname === "/api/projects") {
-        if (!capabilities.write || !store.createProject) {
-          return forbidden("Project creation is not supported by this vendor.");
-        }
-        const result = await store.createProject(body);
-        return json({ ok: true, id: result.id }, 201);
-      }
-
-      if (pathname === "/api/sessions") {
-        if (!capabilities.write || !store.createSession) {
-          return forbidden("Session creation is not supported by this vendor.");
-        }
-        const result = await store.createSession(body);
-        return json({ ok: true, id: result.id }, 201);
-      }
-
-      const messagesMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/messages$/);
-      if (messagesMatch) {
-        if (!capabilities.write || !store.createMessage) {
-          return forbidden("Message creation is not supported by this vendor.");
-        }
-        const sessionId = decodeURIComponent(messagesMatch[1]);
-        const result = await store.createMessage(sessionId, body);
-        return json({ ok: true, id: result.id }, 201);
-      }
-
-      const partsMatch = pathname.match(/^\/api\/messages\/([^/]+)\/parts$/);
-      if (partsMatch) {
-        if (!capabilities.write || !store.createPart) {
-          return forbidden("Part creation is not supported by this vendor.");
-        }
-        const messageId = decodeURIComponent(partsMatch[1]);
-        const result = await store.createPart(messageId, body);
-        return json({ ok: true, id: result.id }, 201);
-      }
-
-      return notFound();
-    }
-
-    if (method === "PATCH" || method === "PUT") {
-      const body = await readJsonBody(req);
-      if (!body) return badRequest("Invalid JSON body");
-      const target = matchEntity(pathname);
-      if (!target) return notFound();
-      let changed = 0;
-      if (target.kind === "project") {
-        if (!capabilities.write || !store.updateProject)
-          return forbidden("Update is not supported.");
-        changed = await store.updateProject(target.id, body);
-      } else if (target.kind === "session") {
-        if (!capabilities.write || !store.updateSession)
-          return forbidden("Update is not supported.");
-        changed = await store.updateSession(target.id, body);
-      } else if (target.kind === "message") {
-        if (!capabilities.write || !store.updateMessage)
-          return forbidden("Update is not supported.");
-        changed = await store.updateMessage(target.id, body);
-      } else {
-        if (!capabilities.write || !store.updatePart) return forbidden("Update is not supported.");
-        changed = await store.updatePart(target.id, body);
-      }
-      return json({ ok: true, id: target.id, changed });
-    }
-
-    if (method === "DELETE") {
-      const target = matchEntity(pathname);
-      if (!target) return notFound();
-      if (!capabilities.delete) return forbidden("Delete is not supported by this vendor.");
-      let result: { deleted: number; purged: { aggregates: number; events: number } };
-      if (target.kind === "project") {
-        if (!store.deleteProject) return forbidden("Delete is not supported.");
-        result = await store.deleteProject(target.id);
-      } else if (target.kind === "session") {
-        if (!store.deleteSession) return forbidden("Delete is not supported.");
-        result = await store.deleteSession(target.id);
-      } else if (target.kind === "message") {
-        if (!store.deleteMessage) return forbidden("Delete is not supported.");
-        result = await store.deleteMessage(target.id);
-      } else {
-        if (!store.deletePart) return forbidden("Delete is not supported.");
-        result = await store.deletePart(target.id);
-      }
-      return json({ ok: true, id: target.id, deleted: result.deleted, purged: result.purged });
-    }
-
-    return json({ error: "Method not allowed" }, 405);
+  async function handleWrite(_req: Request, _url: URL): Promise<Response> {
+    return json(
+      {
+        error:
+          "Live vendor sources are read-only. Use archive Move/Evict to remove selected sessions after verified backup.",
+      },
+      403,
+    );
   }
 
   return async function handle(req: Request): Promise<Response> {
@@ -245,49 +155,79 @@ export function createHandler(options: AppOptions): (req: Request) => Promise<Re
     }
 
     try {
+      const extended = await handleExtendedRequest(req, url, extensionContext);
+      if (extended) return extended;
       if (req.method !== "GET") {
         return await handleWrite(req, url);
       }
+      const target = readContext(url);
+      const activeStore = target.store;
+      const activeCapabilities = target.capabilities;
 
       const partImageMatch = pathname.match(/^\/api\/parts\/([^/]+)\/image$/);
       if (partImageMatch) {
         const partId = decodeURIComponent(partImageMatch[1]);
-        if (!capabilities.images || !store.getPartImage) {
+        if (!activeCapabilities.images || !activeStore.getPartImage) {
           return notFound("No image in part");
         }
-        const image = await store.getPartImage(partId);
+        const image = await activeStore.getPartImage(partId);
         if (!image) return notFound("No image in part");
         return new Response(image.data as unknown as BodyInit, {
           headers: {
             ...corsHeaders,
             "Content-Type": image.mime,
-            "Cache-Control": "public, max-age=86400",
+            "Cache-Control": "private, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; sandbox",
+            "Cross-Origin-Resource-Policy": "same-origin",
           },
         });
       }
 
       if (pathname === "/api/projects") {
-        const projects = await store.listProjects();
+        const projects = await activeStore.listProjects();
         return json({ projects: projects.map(projectToApi) });
       }
 
       if (pathname === "/api/config") {
+        if (!fullMode) {
+          return json({
+            write: capabilities.write,
+            vendor: store.id,
+            label: store.label,
+            capabilities,
+          });
+        }
+        const cfgStore = sourceHub.getStore(sourceHub.activeSourceId);
+        const cfgCaps = effectiveCapabilities(cfgStore);
+        const stats = library ? await library.getStats() : null;
         return json({
-          write: capabilities.write,
-          vendor: store.id,
-          label: store.label,
-          capabilities,
+          write: cfgCaps.write,
+          vendor: cfgStore.id,
+          label: cfgStore.label,
+          capabilities: cfgCaps,
+          version: options.version ?? "1.7.0",
+          sourceId: sourceHub.activeSourceId,
+          theme: "system",
+          sources: sourceHub.list(),
+          library: {
+            available: Boolean(library),
+            dbPath: stats?.dbPath ?? null,
+            packs: stats?.packs ?? 0,
+            sessions: stats?.sessions ?? 0,
+            assets: stats?.assets ?? 0,
+          },
         });
       }
 
       if (pathname === "/api/db") {
-        if (!store.getDbInfo)
+        if (!activeStore.getDbInfo)
           return forbidden("Database maintenance is not supported by this vendor.");
-        return json(await store.getDbInfo());
+        return json(await activeStore.getDbInfo());
       }
 
       if (pathname === "/api/events") {
-        if (!capabilities.events || !store.eventLogInfo) {
+        if (!activeCapabilities.events || !activeStore.eventLogInfo) {
           return json({
             available: false,
             events: 0,
@@ -296,7 +236,7 @@ export function createHandler(options: AppOptions): (req: Request) => Promise<Re
             orphanedEvents: 0,
           });
         }
-        return json(await store.eventLogInfo());
+        return json(await activeStore.eventLogInfo());
       }
 
       if (pathname === "/api/plugins") {
@@ -309,12 +249,15 @@ export function createHandler(options: AppOptions): (req: Request) => Promise<Re
         const { page, limit, offset } = getPagination(url);
         const qRaw = (url.searchParams.get("q") ?? "").trim();
         const scope = normalizeScope(url.searchParams.get("scope"));
-        const result = await store.listProjectSessions(projectId, {
+        const result = await activeStore.listProjectSessions(projectId, {
           page,
           limit,
           offset,
           q: qRaw,
           scope,
+          includeHidden: url.searchParams.get("includeHidden") === "1",
+          includeTrashed: url.searchParams.get("includeTrashed") === "1",
+          includePurged: url.searchParams.get("includePurged") === "1",
         });
         return json({
           projectId,
@@ -334,10 +277,19 @@ export function createHandler(options: AppOptions): (req: Request) => Promise<Re
         if (!qRaw) {
           return json({ page, limit, total: 0, sessions: [], q: "", scope });
         }
-        if (!capabilities.search) {
+        if (!activeCapabilities.search) {
           return json({ page, limit, total: 0, sessions: [], q: qRaw, scope });
         }
-        const result = await store.searchSessions({ page, limit, offset, q: qRaw, scope });
+        const result = await activeStore.searchSessions({
+          page,
+          limit,
+          offset,
+          q: qRaw,
+          scope,
+          includeHidden: url.searchParams.get("includeHidden") === "1",
+          includeTrashed: url.searchParams.get("includeTrashed") === "1",
+          includePurged: url.searchParams.get("includePurged") === "1",
+        });
         return json({
           page,
           limit,
@@ -351,37 +303,110 @@ export function createHandler(options: AppOptions): (req: Request) => Promise<Re
       const exportMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/export$/);
       if (exportMatch) {
         const sessionId = decodeURIComponent(exportMatch[1]);
-        const doc = await exporter.buildDocument(sessionId);
-        if (!doc) return notFound("Session not found");
         const format = (url.searchParams.get("format") ?? "md").toLowerCase();
+        const removeAfterExport = ["1", "true", "yes"].includes(
+          (
+            url.searchParams.get("deleteFromLibrary") ??
+            url.searchParams.get("removeAfterExport") ??
+            url.searchParams.get("deleteAfterExport") ??
+            ""
+          ).toLowerCase(),
+        );
+        const removableLibrary =
+          removeAfterExport && activeStore.kind === "library"
+            ? (activeStore as unknown as LibraryStore)
+            : null;
+        if (removeAfterExport && (!removableLibrary || !removableLibrary.deleteSessions)) {
+          return forbidden(
+            "Only Library sessions can be removed after export; live vendor sources are read-only.",
+          );
+        }
+        const presetKey =
+          url.searchParams.get("presetId") ??
+          url.searchParams.get("preset") ??
+          url.searchParams.get("presetName");
+        if (format === "mbsksacc" || (presetKey && archive)) {
+          if (!archive) return forbidden("Library archive service is not available");
+          let rules: CleanupRules | undefined;
+          let presetId = presetKey ?? undefined;
+          let presetName: string | undefined;
+          let presetVersion = 1;
+          if (presetKey && library?.listCleanupPresets) {
+            const presets = await library.listCleanupPresets();
+            const found =
+              presets.find((p) => p.id === presetKey) ||
+              presets.find((p) => p.name.toLowerCase() === presetKey.toLowerCase());
+            if (!found) return notFound("Cleanup preset not found");
+            rules = found.rules;
+            presetId = found.id;
+            presetName = found.name;
+            presetVersion = found.version;
+          } else if (presetKey) {
+            rules = {};
+          }
+          const profile = url.searchParams.get("profile") === "compact" ? "compact" : "readable";
+          const exported = await archive.exportSessions(activeStore, [sessionId], {
+            profile,
+            rules,
+            presetId,
+            presetName,
+            presetVersion,
+            includeSubagents: url.searchParams.get("includeSubagents") !== "false",
+          });
+          if (format === "mbsksacc") {
+            if (removableLibrary) await removableLibrary.deleteSessions!([sessionId]);
+            return new Response(exported.bytes as unknown as BodyInit, {
+              headers: {
+                ...corsHeaders,
+                "Content-Type": "application/vnd.mbsksacc",
+                "Content-Disposition": `attachment; filename="${exported.filename}"`,
+              },
+            });
+          }
+          if (presetKey) return notFound("Cleanup preset export is only available as .mbsksacc");
+        }
+        const doc = await exporterFor(activeStore).buildDocument(sessionId);
+        if (!doc) return notFound("Session not found");
         const slug = slugify(doc.session.title ?? "session");
+        const targetExporter = exporterFor(activeStore);
+        if (removableLibrary) await removableLibrary.deleteSessions!([sessionId]);
         if (format === "json") {
-          return textResponse(exporter.renderJson(doc), "application/json", `${slug}.json`);
+          return textResponse(targetExporter.renderJson(doc), "application/json", `${slug}.json`);
         }
         if (format === "html") {
-          return textResponse(exporter.renderHtml(doc), "text/html", `${slug}.html`);
+          return textResponse(targetExporter.renderHtml(doc), "text/html", `${slug}.html`);
         }
-        return textResponse(exporter.renderMarkdown(doc), "text/markdown", `${slug}.md`);
+        return textResponse(targetExporter.renderMarkdown(doc), "text/markdown", `${slug}.md`);
       }
 
       const subagentsMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/subagents$/);
       if (subagentsMatch) {
         const sessionId = decodeURIComponent(subagentsMatch[1]);
-        const subagents = capabilities.subagents ? await store.listSubagents(sessionId) : [];
+        const subagents = activeCapabilities.subagents ? await activeStore.listSubagents(sessionId) : [];
         return json({ sessionId, subagents: subagents.map(sessionToApi) });
       }
 
       const sessionDetailMatch = pathname.match(/^\/api\/sessions\/([^/]+)$/);
       if (sessionDetailMatch) {
         const sessionId = decodeURIComponent(sessionDetailMatch[1]);
-        const session = await store.getSession(sessionId);
+        const session = await activeStore.getSession(sessionId);
         if (!session) return notFound("Session not found");
-        const messages = await store.getTranscript(sessionId);
-        const subagents = capabilities.subagents ? await store.listSubagents(sessionId) : [];
+        const messages = await activeStore.getTranscript(sessionId);
+        const subagents = activeCapabilities.subagents ? await activeStore.listSubagents(sessionId) : [];
         const combined = withSubagentRefs(sessionId, messages, subagents);
+        const events =
+          activeCapabilities.events && activeStore.listEvents
+            ? await activeStore.listEvents(sessionId)
+            : [];
         return json({
           session: sessionToApi(session),
           messages: combined.map(messageToApi),
+          events: events.map((event) => ({
+            ...event,
+            time_created: event.createdAt,
+            createdAt: event.createdAt,
+          })),
+          subagents: subagents.map(sessionToApi),
         });
       }
 
@@ -401,13 +426,14 @@ export function startServer(options: AppOptions & { port?: number }) {
   const handler = createHandler(options);
   const server = Bun.serve({
     port,
-    fetch: handler,
+    fetch(request, bunServer) {
+      const pathname = new URL(request.url).pathname;
+      if (pathname === "/api/jobs/events" || /^\/api\/jobs\/[^/]+\/events$/.test(pathname)) {
+        bunServer.timeout(request, 0);
+      }
+      return handler(request);
+    },
   });
-  if (options.write && options.store.capabilities.write) {
-    console.warn(
-      `Write mode ENABLED for ${options.store.label}: create/update/delete operations are available.`,
-    );
-  }
   console.log(
     `OpenCode Viewer (${options.store.label}) running at http://localhost:${server.port}`,
   );

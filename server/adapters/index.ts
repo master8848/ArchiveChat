@@ -1,13 +1,50 @@
-import { AdapterRegistry, StoreError } from "../core/registry";
-import type { AdapterDefinition, SessionStore, SourceDescriptor } from "../core/types";
-import { opencodeV1Adapter, OpenCodeV1Store, openV1Database, hasTables } from "./opencode-v1";
-import { opencodeV2Adapter } from "./opencode-v2";
-import { antigravityAdapter } from "./antigravity";
-import { piAdapter } from "./pi";
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+
+import { AdapterRegistry, StoreError } from "../core/registry";
+import type {
+  AdapterDefinition,
+  Capabilities,
+  SessionStore,
+  SourceDescriptor,
+  SourceKind,
+  SourceRegistration,
+} from "../core/types";
+import { antigravityAdapter } from "./antigravity";
+import { opencodeV1Adapter, OpenCodeV1Store, openV1Database, hasTables } from "./opencode-v1";
+import { opencodeV2Adapter } from "./opencode-v2";
+import { piAdapter } from "./pi";
+
+export type DefaultSourceOverrides = {
+  opencodeDb?: string;
+  piDir?: string;
+  antigravityDir?: string;
+};
+
+export type DiscoveredSource = {
+  id: string;
+  vendor: string;
+  label: string;
+  kind: SourceKind;
+  path: string;
+  exists: boolean;
+};
+
+const UNAVAILABLE_CAPABILITIES: Capabilities = {
+  read: false,
+  write: false,
+  delete: false,
+  search: false,
+  subagents: false,
+  toolCalls: false,
+  images: false,
+  events: false,
+  vacuum: false,
+  checkpoint: false,
+  live: true,
+};
 
 function detectOpencodeVariant(path: string): "v2" | "v1" | null {
   if (!existsSync(path)) return null;
@@ -31,6 +68,7 @@ function detectOpencodeVariant(path: string): "v2" | "v1" | null {
 const opencodeAutoAdapter: AdapterDefinition = {
   vendor: "opencode",
   label: "OpenCode (auto)",
+  kind: "sqlite",
   description: "OpenCode SQLite database; prefers v2 schema when present, otherwise v1",
   aliases: ["opencode-auto", "opencode-db"],
   detect(source) {
@@ -42,9 +80,9 @@ const opencodeAutoAdapter: AdapterDefinition = {
       throw new StoreError(`No OpenCode v1 or v2 schema found in ${context.source.path}`, 400);
     }
     if (variant === "v2") {
-      return opencodeV2Adapter.open(context);
+      return opencodeV2Adapter.open({ ...context, write: false });
     }
-    return new OpenCodeV1Store(context.source, context.write);
+    return new OpenCodeV1Store(context.source, false);
   },
 };
 
@@ -87,7 +125,7 @@ export function parseSourceString(
     }
     return undefined;
   }
-  const match = raw.match(/^(sqlite|directory|jsonl-dir|custom):(.+)$/);
+  const match = raw.match(/^(sqlite|directory|jsonl-dir|archive|library|custom):(.+)$/);
   if (match) {
     return { kind: match[1] as SourceDescriptor["kind"], path: match[2] };
   }
@@ -113,6 +151,98 @@ export function defaultAntigravityDir(): string {
   return join(homedir(), ".gemini", "antigravity-cli");
 }
 
+export function discoverDefaultSources(overrides?: DefaultSourceOverrides): DiscoveredSource[] {
+  const opencodePath = overrides?.opencodeDb ?? defaultOpenCodeDb();
+  const piPath = overrides?.piDir ?? defaultPiDir();
+  const antigravityPath = overrides?.antigravityDir ?? defaultAntigravityDir();
+  return [
+    {
+      id: "opencode",
+      vendor: "opencode",
+      label: "OpenCode",
+      kind: "sqlite",
+      path: opencodePath,
+      exists: existsSync(opencodePath),
+    },
+    {
+      id: "pi",
+      vendor: "pi",
+      label: "Pi coding agent",
+      kind: "jsonl-dir",
+      path: piPath,
+      exists: existsSync(piPath),
+    },
+    {
+      id: "antigravity",
+      vendor: "antigravity",
+      label: "Antigravity CLI",
+      kind: "directory",
+      path: antigravityPath,
+      exists: existsSync(antigravityPath),
+    },
+  ];
+}
+
+export async function openDefaultSources(
+  registry: AdapterRegistry,
+  overrides?: DefaultSourceOverrides,
+): Promise<{ stores: Map<string, SessionStore>; registrations: SourceRegistration[] }> {
+  const discovered = discoverDefaultSources(overrides);
+  const stores = new Map<string, SessionStore>();
+  const registrations: SourceRegistration[] = [];
+
+  for (const item of discovered) {
+    if (!item.exists) {
+      registrations.push({
+        id: item.id,
+        vendor: item.vendor,
+        label: item.label,
+        kind: item.kind,
+        path: item.path,
+        available: false,
+        isDefault: true,
+        readOnly: true,
+        capabilities: { ...UNAVAILABLE_CAPABILITIES },
+      });
+      continue;
+    }
+    try {
+      const store = await registry.open({
+        vendor: item.vendor,
+        source: { kind: item.kind, path: item.path },
+        write: false,
+      });
+      stores.set(store.id, store);
+      registrations.push({
+        id: store.id,
+        vendor: store.id,
+        label: store.label,
+        kind: store.kind ?? item.kind,
+        path: item.path,
+        available: true,
+        isDefault: true,
+        readOnly: true,
+        capabilities: { ...store.capabilities, write: false, delete: false, vacuum: false, checkpoint: false },
+      });
+    } catch (error) {
+      registrations.push({
+        id: item.id,
+        vendor: item.vendor,
+        label: item.label,
+        kind: item.kind,
+        path: item.path,
+        available: false,
+        isDefault: true,
+        readOnly: true,
+        capabilities: { ...UNAVAILABLE_CAPABILITIES },
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  return { stores, registrations };
+}
+
 export async function openStore(options: {
   vendor?: string;
   source?: SourceDescriptor;
@@ -127,7 +257,7 @@ export async function openStore(options: {
   return registry.open({
     vendor: options.vendor,
     source: options.source,
-    write: options.write,
+    write: false,
   });
 }
 

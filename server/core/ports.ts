@@ -1,20 +1,271 @@
+import type {
+  ArchivePackEntry,
+  CanonicalEvent,
+  CanonicalMessage,
+  CanonicalProject,
+  CanonicalSession,
+  ExportDocument,
+  JsonObject,
+  LibraryPackRecord,
+  MbsksaccContainer,
+  ValidationIssue,
+  MbsksaccManifest,
+  MbsksaccProfile,
+  Session,
+  SessionStore,
+  StoredAsset,
+} from "./types";
+
 export type {
   AdapterContext,
   AdapterDefinition,
+  ArchivePackEntry,
   Capabilities,
+  CanonicalEvent,
+  CanonicalMessage,
+  CanonicalPart,
+  CanonicalProject,
+  CanonicalSession,
   ExportAttachment,
   ExportDocument,
   ImagePayload,
   JsonObject,
+  LibraryPackRecord,
+  MbsksaccContainer,
+  ValidationIssue,
+  MbsksaccManifest,
+  MbsksaccProfile,
   Message,
   Part,
   PayloadCodec,
   Project,
   Session,
+  SessionEvent,
   SessionPage,
   SessionQuery,
   SessionStore,
+  Source,
   SourceDescriptor,
   SourceKind,
+  SourceRegistration,
+  StoredAsset,
   SubagentExport,
+  Transcript,
 } from "./types";
+
+export interface SessionIndex<TEntry = unknown> {
+  has(key: string): boolean;
+  get(key: string): TEntry | undefined;
+  set(key: string, entry: TEntry): void;
+  values(): TEntry[];
+  clear(): void;
+}
+
+export interface ContainerCodec {
+  id: string;
+  container: MbsksaccContainer;
+  profile: MbsksaccProfile;
+  magicBytes: Uint8Array;
+  detect(header: Uint8Array): boolean;
+  pack(entries: ArchivePackEntry[]): Promise<Uint8Array>;
+  unpack(bytes: Uint8Array, limits?: ArchiveLimits): Promise<Map<string, Uint8Array>>;
+  listEntries?(bytes: Uint8Array, limits?: ArchiveLimits): Promise<string[]>;
+  readEntry?(bytes: Uint8Array, path: string, limits?: ArchiveLimits): Promise<Uint8Array | null>;
+}
+
+export type ArchiveLimits = {
+  maxEntries?: number;
+  maxEntryBytes?: number;
+  maxTotalBytes?: number;
+};
+
+export type DecodedSessionEntry = {
+  session: CanonicalSession;
+  events: CanonicalEvent[];
+  messages: CanonicalMessage[];
+};
+
+export type DecodedPack = {
+  manifest: MbsksaccManifest;
+  projects: CanonicalProject[];
+  sessions: Map<string, DecodedSessionEntry>;
+  assets: Map<string, { data: Uint8Array; mime: string; ext: string; name: string | null }>;
+  rawHash: string;
+  byteSize: number;
+  warnings?: ValidationIssue[];
+};
+
+export type ImportValidationMode = "tolerant" | "strict";
+
+export type DecodeOptions = {
+  validationMode?: ImportValidationMode;
+};
+
+export interface ArchiveStore extends SessionStore {
+  getManifest(): Promise<MbsksaccManifest>;
+  listEntries(): Promise<string[]>;
+  readEntry(path: string): Promise<Uint8Array | null>;
+}
+
+export interface LibraryStore extends SessionStore {
+  listPacks(): Promise<LibraryPackRecord[]>;
+  listPackSessions?(packId: string): Promise<Session[]>;
+  getPack(packId: string): Promise<LibraryPackRecord | null>;
+  findPackByHash(hash: string): Promise<LibraryPackRecord | null>;
+  importDecodedPack(
+    pack: DecodedPack,
+    filename: string,
+    sourceMeta?: JsonObject,
+  ): Promise<{ pack: LibraryPackRecord; deduplicated: boolean }>;
+  deletePack(packId: string): Promise<{ deleted: boolean; removedSessions: number }>;
+  deleteSessions?(sessionIds: string[]): Promise<{ removedSessions: number }>;
+  putAsset(asset: {
+    sha256: string;
+    mime: string;
+    ext: string;
+    name?: string | null;
+    data: Uint8Array;
+  }): Promise<StoredAsset>;
+  getAsset(sha256: string): Promise<StoredAsset | null>;
+  getStats(): Promise<{
+    packs: number;
+    projects: number;
+    sessions: number;
+    messages: number;
+    events: number;
+    assets: number;
+    dbPath: string;
+    dbSizeBytes: number;
+  }>;
+  getSetting(key: string): Promise<string | null>;
+  setSetting(key: string, value: string): Promise<void>;
+  listTags?(): Promise<import("./types").LibraryTag[]>;
+  createTag?(name: string, color?: string | null): Promise<import("./types").LibraryTag>;
+  deleteTag?(idOrName: string): Promise<boolean>;
+  getSessionMetadata?(
+    logicalSessionId: string,
+  ): Promise<import("./types").LibrarySessionMetadata | null>;
+  listSessionMetadata?(): Promise<import("./types").LibrarySessionMetadata[]>;
+  updateSessionFlags?(
+    logicalSessionId: string,
+    flags: Partial<{
+      starred: boolean;
+      pinned: boolean;
+      hidden: boolean;
+      trashed: boolean;
+      lifecycle: import("./types").SessionLifecycle;
+      note: string | null;
+      provenance: import("./types").JsonObject;
+    }>,
+  ): Promise<import("./types").LibrarySessionMetadata>;
+  setSessionTags?(
+    logicalSessionId: string,
+    tagNames: string[],
+  ): Promise<import("./types").LibraryTag[]>;
+  listCleanupPresets?(): Promise<import("./types").CleanupPresetRecord[]>;
+  getCleanupPreset?(id: string): Promise<import("./types").CleanupPresetRecord | null>;
+  saveCleanupPreset?(
+    preset: Omit<import("./types").CleanupPresetRecord, "createdAt" | "updatedAt"> & {
+      createdAt?: string;
+    },
+  ): Promise<import("./types").CleanupPresetRecord>;
+  deleteCleanupPreset?(id: string): Promise<boolean>;
+  recordCleanupTransform?(
+    record: Omit<import("./types").CleanupTransformRecord, "id" | "appliedAt"> & {
+      appliedAt?: string;
+    },
+  ): Promise<import("./types").CleanupTransformRecord>;
+  listCleanupTransforms?(): Promise<import("./types").CleanupTransformRecord[]>;
+  listCollectionPolicies?(): Promise<import("./types").CollectionPolicyRecord[]>;
+  saveCollectionPolicy?(
+    policy: Omit<import("./types").CollectionPolicyRecord, "createdAt" | "updatedAt"> & {
+      createdAt?: string;
+    },
+  ): Promise<import("./types").CollectionPolicyRecord>;
+  deleteCollectionPolicy?(id: string): Promise<boolean>;
+  listJobs?(): Promise<import("./types").JobRecord[]>;
+  getJob?(id: string): Promise<import("./types").JobRecord | null>;
+  createJob?(
+    type: string,
+    payload: JsonObject,
+    options?: { id?: string; total?: number; message?: string },
+  ): Promise<import("./types").JobRecord>;
+  updateJob?(
+    id: string,
+    patch: Partial<{
+      status: import("./types").JobStatus;
+      progress: number;
+      total: number;
+      message: string;
+      error: string | null;
+      result: JsonObject | null;
+      startedAt: string | null;
+      completedAt: string | null;
+      canceledAt: string | null;
+    }>,
+  ): Promise<import("./types").JobRecord | null>;
+  listEvictionAudits?(): Promise<import("./types").EvictionAuditRecord[]>;
+  createEvictionAudit?(
+    audit: Omit<import("./types").EvictionAuditRecord, "id" | "startedAt"> & { startedAt?: string },
+  ): Promise<import("./types").EvictionAuditRecord>;
+  updateEvictionAudit?(
+    id: string,
+    patch: Partial<import("./types").EvictionAuditRecord>,
+  ): Promise<import("./types").EvictionAuditRecord | null>;
+  setPackRetention?(
+    packId: string,
+    input: { kind?: string; retainUntil?: string | null; status?: string },
+  ): Promise<import("./types").JsonObject | null>;
+  listPackRetention?(): Promise<import("./types").JsonObject[]>;
+}
+
+export type ExportOptions = {
+  profile?: MbsksaccProfile;
+  includeSubagents?: boolean;
+  lossless?: boolean;
+};
+
+export interface Exporter {
+  buildDocument(store: SessionStore, sessionId: string): Promise<ExportDocument | null>;
+  exportSession(
+    store: SessionStore,
+    sessionId: string,
+    options?: ExportOptions,
+  ): Promise<{ bytes: Uint8Array; manifest: MbsksaccManifest; filename: string }>;
+  exportLibrary(
+    stores: SessionStore[],
+    options?: ExportOptions & { sessionIds?: string[]; projectIds?: string[] },
+  ): Promise<{ bytes: Uint8Array; manifest: MbsksaccManifest; filename: string }>;
+  renderJson(doc: ExportDocument): string;
+  renderMarkdown(doc: ExportDocument): string;
+  renderHtml(doc: ExportDocument): string;
+}
+
+export interface Importer {
+  detectContainer(header: Uint8Array): MbsksaccContainer | null;
+  validateManifest(raw: unknown): MbsksaccManifest;
+  decodeBytes(
+    bytes: Uint8Array,
+    limits?: ArchiveLimits,
+    options?: DecodeOptions,
+  ): Promise<DecodedPack>;
+  decodeDirectory(
+    dirPath: string,
+    limits?: ArchiveLimits,
+    options?: DecodeOptions,
+  ): Promise<DecodedPack>;
+  openArchive(path: string, limits?: ArchiveLimits): Promise<ArchiveStore>;
+  importBytes(
+    bytes: Uint8Array,
+    filename: string,
+    library: LibraryStore,
+    limits?: ArchiveLimits,
+    options?: DecodeOptions,
+  ): Promise<{ pack: LibraryPackRecord; deduplicated: boolean }>;
+  importPath(
+    filePath: string,
+    library: LibraryStore,
+    limits?: ArchiveLimits,
+    options?: DecodeOptions,
+  ): Promise<{ pack: LibraryPackRecord; deduplicated: boolean }>;
+}

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, normalize } from "node:path";
 import { extname } from "node:path";
@@ -28,6 +28,7 @@ export const allowedPartTypes = new Set([
   "retry",
   "step",
   "control",
+  "parse_error",
 ]);
 
 export function listPlugins(): string[] {
@@ -350,4 +351,65 @@ export function extractToolOutput(state: unknown): unknown {
 
 export function mapUnknownPart(partData: JsonObject, partType: string): JsonObject {
   return sanitizePartData(partData, partType);
+}
+
+export function toIsoUtc(value: number | string | null | undefined): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed) && parsed > 0) return new Date(parsed).toISOString();
+    const asNum = Number(value);
+    if (Number.isFinite(asNum) && asNum > 0) {
+      return new Date(asNum < 1e11 ? Math.round(asNum * 1000) : asNum).toISOString();
+    }
+    return null;
+  }
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return new Date(value < 1e11 ? Math.round(value * 1000) : value).toISOString();
+  }
+  return null;
+}
+
+export function sha256Hex(data: Uint8Array | string): string {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+const MIME_TO_EXT: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "image/svg+xml": "svg",
+  "application/pdf": "pdf",
+  "text/plain": "txt",
+  "text/markdown": "md",
+  "application/json": "json",
+  "application/octet-stream": "bin",
+};
+
+export function extFromMime(mime: string | null | undefined, fallbackName?: string | null): string {
+  if (mime) {
+    const normalized = mime.split(";")[0].trim().toLowerCase();
+    const mapped = MIME_TO_EXT[normalized];
+    if (mapped) return mapped;
+  }
+  if (fallbackName) {
+    const dot = fallbackName.lastIndexOf(".");
+    if (dot >= 0 && dot < fallbackName.length - 1) {
+      const ext = fallbackName.slice(dot + 1).toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (ext && ext.length <= 10) return ext;
+    }
+  }
+  return "bin";
+}
+
+export function isSafeRelativePath(entryPath: string): boolean {
+  if (!entryPath || typeof entryPath !== "string") return false;
+  if (entryPath.includes("\0") || entryPath.startsWith("/") || entryPath.startsWith("\\")) {
+    return false;
+  }
+  if (/^[a-zA-Z]:/.test(entryPath)) return false;
+  const parts = entryPath.split(/[\\/]/);
+  return parts.every((part) => part !== ".." && part !== ".");
 }

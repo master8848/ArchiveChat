@@ -15,10 +15,12 @@ import type {
   PurgeEventsResult,
   Scope,
   Session,
+  SessionEvent,
   SessionPage,
   SessionQuery,
   SessionStore,
   SourceDescriptor,
+  Transcript,
   VacuumResult,
 } from "../core/types";
 import {
@@ -46,6 +48,7 @@ type SessionRow = {
   project_id?: string | null;
   project_name?: string | null;
   project_worktree?: string | null;
+  parent_id?: string | null;
   title: string | null;
   summary: string | null;
   directory: string | null;
@@ -74,6 +77,15 @@ type MessagePartJoinRow = {
   part_time: number | string | null;
 };
 
+type EventRow = {
+  id: string;
+  aggregate_id: string;
+  seq: number | string | null;
+  type: string;
+  data: string | null;
+  created: number | string | null;
+};
+
 type ScopedStatements = {
   list: ReturnType<typeof buildQuery>;
   count: ReturnType<typeof buildQuery>;
@@ -89,13 +101,13 @@ function rowNumber(value: number | string | null | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-export function openV1Database(path: string, write: boolean): Database {
+export function openV1Database(path: string, _legacyWrite = false): Database {
   if (!existsSync(path)) {
     throw new StoreError(`OpenCode database not found at: ${path}`, 400);
   }
   let db: Database;
   try {
-    db = write ? new Database(path) : new Database(path, { readonly: true });
+    db = new Database(path, { readonly: true });
   } catch (error) {
     throw new StoreError(`Failed to open OpenCode database: ${String(error)}`, 500);
   }
@@ -103,18 +115,6 @@ export function openV1Database(path: string, write: boolean): Database {
     db.exec("PRAGMA busy_timeout = 5000");
   } catch {
     /* best effort */
-  }
-  if (write) {
-    try {
-      db.exec("PRAGMA foreign_keys = ON");
-    } catch {
-      /* foreign keys already enabled or unsupported */
-    }
-  }
-  try {
-    db.exec("PRAGMA journal_size_limit = 67108864");
-  } catch {
-    /* not supported */
   }
   return db;
 }
@@ -134,6 +134,7 @@ export function hasTables(db: Database, names: string[]): boolean {
 export class OpenCodeV1Store implements SessionStore {
   readonly id = "opencode-v1";
   readonly label = "OpenCode (v1)";
+  readonly kind = "sqlite" as const;
   readonly source: SourceDescriptor;
   readonly capabilities: Capabilities;
 
@@ -162,11 +163,11 @@ export class OpenCodeV1Store implements SessionStore {
   private readonly projectExistsStmt;
   private readonly sessionExistsStmt;
 
-  constructor(source: SourceDescriptor, write: boolean) {
+  constructor(source: SourceDescriptor, _legacyWrite = false) {
     this.source = source;
     this.dbPath = source.path;
-    this.writeEnabled = write;
-    this.db = openV1Database(source.path, write);
+    this.writeEnabled = false;
+    this.db = openV1Database(source.path);
 
     if (!hasTables(this.db, ["project", "session", "message", "part"])) {
       this.db.close();
@@ -175,16 +176,17 @@ export class OpenCodeV1Store implements SessionStore {
 
     this.capabilities = {
       read: true,
-      write,
-      delete: write,
+      write: false,
+      delete: false,
       search: true,
       subagents: true,
       toolCalls: true,
       images: true,
       events: true,
-      vacuum: write,
-      checkpoint: write,
-      live: false,
+      vacuum: false,
+      checkpoint: false,
+      live: true,
+      evict: true,
     };
 
     this.projectStmt = this.db.query<ProjectRow, SQLQueryBindings[]>(
@@ -196,7 +198,7 @@ export class OpenCodeV1Store implements SessionStore {
        WHERE project_id = ? AND parent_id IS NULL`,
     );
     this.projectSessionsNoQueryStmt = this.db.query<SessionRow, SQLQueryBindings[]>(
-      `SELECT id, title, NULL as summary, directory, time_created, time_updated
+      `SELECT id, project_id, parent_id, title, NULL as summary, directory, time_created, time_updated
        FROM session
        WHERE project_id = ? AND parent_id IS NULL
        ORDER BY time_updated DESC, id DESC
@@ -226,7 +228,7 @@ export class OpenCodeV1Store implements SessionStore {
        ORDER BY m.time_created ASC, p.time_created ASC`,
     );
     this.subagentsStmt = this.db.query<SessionRow, SQLQueryBindings[]>(
-      `SELECT id, title, NULL as summary, NULL as directory, time_created, time_updated
+      `SELECT id, project_id, parent_id, title, NULL as summary, directory, time_created, time_updated
        FROM session
        WHERE parent_id = ?
        ORDER BY time_created ASC`,
@@ -284,7 +286,7 @@ export class OpenCodeV1Store implements SessionStore {
     return {
       list: buildQuery(
         this.db,
-        `SELECT s.id, s.title, NULL as summary, s.directory, s.time_created, s.time_updated
+        `SELECT s.id, s.project_id, s.parent_id, s.title, NULL as summary, s.directory, s.time_created, s.time_updated
          FROM session s
          ${commonWhere}
          ORDER BY s.time_updated DESC, s.id DESC
@@ -320,7 +322,7 @@ export class OpenCodeV1Store implements SessionStore {
       list: buildQuery(
         this.db,
         `SELECT s.id, s.project_id, project.name as project_name, project.worktree as project_worktree,
-                s.title, NULL as summary, s.directory, s.time_created, s.time_updated
+                s.parent_id, s.title, NULL as summary, s.directory, s.time_created, s.time_updated
          FROM session s
          LEFT JOIN project ON project.id = s.project_id
          ${commonWhere}
@@ -372,7 +374,8 @@ export class OpenCodeV1Store implements SessionStore {
     return {
       id: row.id,
       projectId: row.project_id ?? null,
-      parentId: null,
+      parentId: row.parent_id ?? null,
+      vendor: "opencode-v1",
       title: row.title,
       summary: row.summary,
       directory: row.directory,
@@ -389,6 +392,7 @@ export class OpenCodeV1Store implements SessionStore {
       id: row.id,
       projectId: row.project_id,
       parentId: row.parent_id,
+      vendor: "opencode-v1",
       title: row.title,
       summary: row.summary,
       directory: row.directory,
@@ -418,6 +422,29 @@ export class OpenCodeV1Store implements SessionStore {
       )
       .get(id) as ProjectRow | null;
     return row ? this.mapProject(row) : null;
+  }
+
+  async listSessions(projectId?: string): Promise<Session[]> {
+    if (projectId !== undefined) {
+      const rows = this.db
+        .query<SessionRow, SQLQueryBindings[]>(
+          `SELECT id, project_id, parent_id, title, NULL as summary, directory, time_created, time_updated
+           FROM session
+           WHERE project_id = ? AND parent_id IS NULL
+           ORDER BY time_updated DESC, id DESC`,
+        )
+        .all(projectId);
+      return rows.map((row) => this.mapSession(row));
+    }
+    const rows = this.db
+      .query<SessionRow, SQLQueryBindings[]>(
+        `SELECT id, project_id, parent_id, title, NULL as summary, directory, time_created, time_updated
+         FROM session
+         WHERE parent_id IS NULL
+         ORDER BY time_updated DESC, id DESC`,
+      )
+      .all();
+    return rows.map((row) => this.mapSession(row));
   }
 
   async listProjectSessions(projectId: string, query: SessionQuery): Promise<SessionPage> {
@@ -557,23 +584,138 @@ export class OpenCodeV1Store implements SessionStore {
     return base as Part;
   }
 
+  async listEvents(sessionId: string): Promise<SessionEvent[]> {
+    try {
+      const rows = this.db
+        .query<EventRow, SQLQueryBindings[]>(
+          `SELECT id, aggregate_id, seq, type, data, created
+           FROM event
+           WHERE aggregate_id = ?
+           ORDER BY seq ASC, created ASC, id ASC`,
+        )
+        .all(sessionId);
+      return rows.map((row, index) => {
+        const parsedObj = parseJSON(row.data);
+        const data: JsonObject = parsedObj ?? { value: parseJsonValue(row.data) };
+        return {
+          id: row.id,
+          sessionId,
+          ordinal: rowNumber(row.seq) ?? index,
+          kind: row.type,
+          createdAt: rowNumber(row.created),
+          data,
+          vendorMeta: { seq: row.seq },
+        };
+      });
+    } catch {
+      return [];
+    }
+  }
+
   async listSubagents(sessionId: string): Promise<Session[]> {
     const rows = this.subagentsStmt.all(sessionId) as SessionRow[];
-    return rows.map((row) => {
-      const base = this.mapSession(row);
-      return {
-        ...base,
-        projectId: null,
-        raw: {
-          id: row.id,
-          title: row.title,
-          summary: row.summary,
-          directory: row.directory,
-          time_created: row.time_created,
-          time_updated: row.time_updated,
-        },
-      };
-    });
+    return rows.map((row) => this.mapSession(row));
+  }
+
+  async getSubagents(sessionId: string): Promise<Session[]> {
+    return this.listSubagents(sessionId);
+  }
+
+  async getFullTranscript(sessionId: string): Promise<Transcript | null> {
+    const session = await this.getSession(sessionId);
+    if (!session) return null;
+    const [events, messages, subagents] = await Promise.all([
+      this.listEvents(sessionId),
+      this.getTranscript(sessionId),
+      this.listSubagents(sessionId),
+    ]);
+    return {
+      session,
+      events,
+      messages,
+      branches: session.branches ?? [],
+      subagents,
+    };
+  }
+
+
+  async evictSessions(
+    sessionIds: string[],
+    options?: { includeSubagents?: boolean },
+  ): Promise<{ evicted: string[]; failed: Array<{ sessionId: string; error: string }> }> {
+    const targetDb = new Database(this.dbPath);
+    targetDb.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
+    const evicted: string[] = [];
+    const failed: Array<{ sessionId: string; error: string }> = [];
+    try {
+      const hasTable = (name: string) =>
+        Boolean(
+          targetDb
+            .query<{ name: string }, SQLQueryBindings[]>(
+              "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+            )
+            .get(name),
+        );
+      const hasSession = hasTable("session");
+      const hasMessage = hasTable("message");
+      const hasPart = hasTable("part");
+      const hasEvent = hasTable("event");
+      const hasEventSequence = hasTable("event_sequence");
+      if (!hasSession) throw new StoreError("OpenCode v1 session table missing", 400);
+      const childStmt = targetDb.query<{ id: string }, SQLQueryBindings[]>(
+        "SELECT id FROM session WHERE parent_id = ?",
+      );
+      const sessionExists = targetDb.query<{ id: string }, SQLQueryBindings[]>(
+        "SELECT id FROM session WHERE id = ?",
+      );
+      const includeSubagents = options?.includeSubagents !== false;
+      for (const rootId of sessionIds) {
+        try {
+          if (!sessionExists.get(rootId)) {
+            failed.push({ sessionId: rootId, error: "Session not found" });
+            continue;
+          }
+          const tree = new Set<string>([rootId]);
+          if (includeSubagents) {
+            const queue = [rootId];
+            while (queue.length) {
+              const current = queue.shift() as string;
+              for (const child of childStmt.all(current)) {
+                if (tree.has(child.id)) continue;
+                tree.add(child.id);
+                queue.push(child.id);
+              }
+            }
+          }
+          const run = targetDb.transaction((ids: string[]) => {
+            for (const id of ids) {
+              if (hasPart) targetDb.query("DELETE FROM part WHERE session_id = ?").run(id);
+              if (hasMessage) targetDb.query("DELETE FROM message WHERE session_id = ?").run(id);
+              if (hasEvent) targetDb.query("DELETE FROM event WHERE aggregate_id = ?").run(id);
+              if (hasEventSequence) {
+                targetDb.query("DELETE FROM event_sequence WHERE aggregate_id = ?").run(id);
+              }
+              targetDb.query("DELETE FROM session WHERE id = ?").run(id);
+            }
+          });
+          run(Array.from(tree));
+          evicted.push(rootId);
+        } catch (error) {
+          failed.push({
+            sessionId: rootId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+      try {
+        targetDb.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      } catch {
+        /* best effort */
+      }
+    } finally {
+      targetDb.close();
+    }
+    return { evicted, failed };
   }
 
   async getPartImage(partId: string): Promise<ImagePayload | null> {
@@ -586,9 +728,13 @@ export class OpenCodeV1Store implements SessionStore {
     return dataUriToImage(dataUri);
   }
 
+
   private requireWrite(): void {
     if (!this.writeEnabled) {
-      throw new StoreError("Edit mode disabled. Start with --write (or OCV_WRITE=1).", 403);
+      throw new StoreError(
+        "Live vendor sources are read-only. Use Move/Evict to remove selected sessions after archive backup.",
+        403,
+      );
     }
   }
 
@@ -616,17 +762,7 @@ export class OpenCodeV1Store implements SessionStore {
     const version = typeof fields.version === "string" ? fields.version : "0.0.0";
     const now = Date.now();
     try {
-      this.insertSessionStmt.run(
-        id,
-        projectId,
-        parentId,
-        slug,
-        directory,
-        title,
-        version,
-        now,
-        now,
-      );
+      this.insertSessionStmt.run(id, projectId, parentId, slug, directory, title, version, now, now);
     } catch (error) {
       throw new StoreError(`Failed to create session: ${String(error)}`, 400);
     }
@@ -817,6 +953,11 @@ export class OpenCodeV1Store implements SessionStore {
     };
   }
 
+  async getDbInfo(): Promise<DbInfo> {
+    return this.dbInfoSync();
+  }
+
+
   private checkpointWalSync(): {
     busy: number;
     logPages: number;
@@ -840,10 +981,6 @@ export class OpenCodeV1Store implements SessionStore {
       /* not in WAL mode or unsupported */
     }
     return { busy, logPages, checkpointedPages, walSize: this.walSize() };
-  }
-
-  async getDbInfo(): Promise<DbInfo> {
-    return this.dbInfoSync();
   }
 
   async checkpoint(): Promise<{
@@ -911,6 +1048,48 @@ export class OpenCodeV1Store implements SessionStore {
     }
   }
 
+  private purgeOrphanedEventsSync(): PurgeEventsResult {
+    let orphans: string[] = [];
+    try {
+      orphans = this.db
+        .query<{ aggregate_id: string }, SQLQueryBindings[]>(
+          `SELECT aggregate_id FROM event_sequence
+           WHERE aggregate_id NOT IN (SELECT id FROM session)`,
+        )
+        .all()
+        .map((row) => row.aggregate_id);
+    } catch {
+      return { aggregates: 0, events: 0 };
+    }
+    if (!orphans.length) return { aggregates: 0, events: 0 };
+    const deleteEvents = this.db.query("DELETE FROM event WHERE aggregate_id = ?");
+    const deleteSequence = this.db.query("DELETE FROM event_sequence WHERE aggregate_id = ?");
+    const chunkSize = 25;
+    let events = 0;
+    let aggregates = 0;
+    for (let offset = 0; offset < orphans.length; offset += chunkSize) {
+      const batch = orphans.slice(offset, offset + chunkSize);
+      const runBatch = this.db.transaction((ids: string[]) => {
+        let removed = 0;
+        for (const id of ids) {
+          const result = deleteEvents.run(id);
+          removed += Number(result.changes ?? 0);
+          deleteSequence.run(id);
+        }
+        return removed;
+      });
+      events += Number(runBatch(batch) ?? 0);
+      aggregates += batch.length;
+    }
+    this.checkpointWalSync();
+    return { aggregates, events };
+  }
+
+  async purgeEvents(): Promise<PurgeEventsResult> {
+    this.requireWrite();
+    return this.purgeOrphanedEventsSync();
+  }
+
   async eventLogInfo(): Promise<EventLogInfo> {
     try {
       const events =
@@ -953,52 +1132,6 @@ export class OpenCodeV1Store implements SessionStore {
         orphanedEvents: 0,
       };
     }
-  }
-
-  private purgeOrphanedEventsSync(): PurgeEventsResult {
-    let orphans: string[] = [];
-    try {
-      orphans = this.db
-        .query<{ aggregate_id: string }, SQLQueryBindings[]>(
-          `SELECT aggregate_id FROM event_sequence
-           WHERE aggregate_id NOT IN (SELECT id FROM session)`,
-        )
-        .all()
-        .map((row) => row.aggregate_id);
-    } catch {
-      return { aggregates: 0, events: 0 };
-    }
-
-    if (!orphans.length) return { aggregates: 0, events: 0 };
-
-    const deleteEvents = this.db.query("DELETE FROM event WHERE aggregate_id = ?");
-    const deleteSequence = this.db.query("DELETE FROM event_sequence WHERE aggregate_id = ?");
-    const chunkSize = 25;
-    let events = 0;
-    let aggregates = 0;
-
-    for (let offset = 0; offset < orphans.length; offset += chunkSize) {
-      const batch = orphans.slice(offset, offset + chunkSize);
-      const runBatch = this.db.transaction((ids: string[]) => {
-        let removed = 0;
-        for (const id of ids) {
-          const result = deleteEvents.run(id);
-          removed += Number(result.changes ?? 0);
-          deleteSequence.run(id);
-        }
-        return removed;
-      });
-      events += Number(runBatch(batch) ?? 0);
-      aggregates += batch.length;
-    }
-
-    this.checkpointWalSync();
-    return { aggregates, events };
-  }
-
-  async purgeEvents(): Promise<PurgeEventsResult> {
-    this.requireWrite();
-    return this.purgeOrphanedEventsSync();
   }
 
   close(): void {
@@ -1052,13 +1185,14 @@ function databaseHasV1(path: string): boolean {
 export const opencodeV1Adapter: AdapterDefinition = {
   vendor: "opencode-v1",
   label: "OpenCode (v1 schema)",
+  kind: "sqlite",
   description: "OpenCode SQLite database v1 tables (project, session, message, part)",
   aliases: ["opencode-schema-v1", "v1"],
   detect(source) {
     return source.kind === "sqlite" && databaseHasV1(source.path);
   },
   open(context) {
-    return new OpenCodeV1Store(context.source, context.write);
+    return new OpenCodeV1Store(context.source);
   },
 };
 

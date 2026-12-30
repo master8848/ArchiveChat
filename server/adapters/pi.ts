@@ -6,8 +6,9 @@ import {
   readSync,
   readdirSync,
   statSync,
+  unlinkSync,
 } from "node:fs";
-import { join, relative, basename } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 
 import { StoreError } from "../core/registry";
 import type { SessionIndex, SessionIndexEntry } from "../core/session-index";
@@ -21,13 +22,15 @@ import type {
   Project,
   Session,
   SessionBranch,
+  SessionEvent,
   SessionPage,
   SessionQuery,
   SessionStore,
   SourceDescriptor,
   ToolPart,
+  Transcript,
 } from "../core/types";
-import { dataUriToImage, parseTimestamp, pathBasename, sanitizePartData } from "../core/util";
+import { dataUriToImage, parseTimestamp, pathBasename } from "../core/util";
 
 type PiBlock = JsonObject & { type?: string };
 type PiMessage = JsonObject & {
@@ -66,8 +69,21 @@ type PiEntry = SessionIndexEntry & {
 type ParsedSession = {
   mtimeMs: number;
   messages: Message[];
+  events: SessionEvent[];
   branches: SessionBranch[];
 };
+
+const PI_CONTROL_EVENT_TYPES = new Set([
+  "session",
+  "session_info",
+  "model_change",
+  "thinking_level_change",
+  "compaction",
+  "custom",
+  "context_edit",
+  "branch",
+  "branch_summary",
+]);
 
 function firstLine(value: string, max = 100): string {
   const line = value.split(/\r?\n/).find((item) => item.trim()) ?? value;
@@ -149,6 +165,274 @@ function contentToOutput(content: PiBlock[] | string | undefined): unknown {
   return blocks.map((block) => sanitizeBlock(block));
 }
 
+function compactionMessage(
+  event: PiEvent,
+  sessionId: string,
+  ordinal: number,
+  eventTs: number | null,
+): Message {
+  const summary = typeof event.summary === "string" ? event.summary : "";
+  return {
+    id: event.id ?? `${sessionId}:compaction:${ordinal}`,
+    sessionId,
+    ordinal,
+    createdAt: eventTs,
+    updatedAt: eventTs,
+    role: "system",
+    kind: "compaction",
+    parts: [
+      {
+        id: `${event.id ?? ordinal}:compaction`,
+        type: "compaction",
+        summary,
+        text: summary,
+        raw: event,
+      },
+    ],
+    raw: event,
+  };
+}
+
+function toolResultMessage(
+  event: PiEvent,
+  message: PiMessage,
+  blocks: PiBlock[],
+  sessionId: string,
+  ordinal: number,
+  eventTs: number | null,
+  toolParts: Map<string, ToolPart>,
+): Message | null {
+  const callId = typeof message.toolCallId === "string" ? message.toolCallId : null;
+  const toolName = typeof message.toolName === "string" ? message.toolName : "unknown";
+  const output = contentToOutput(message.content);
+  const status = message.isError ? "error" : "completed";
+  const content = Array.isArray(message.content)
+    ? message.content.map((block) => sanitizeBlock(block))
+    : blocks.map((block) => sanitizeBlock(block));
+  const existing = callId ? toolParts.get(callId) : undefined;
+  if (existing) {
+    const existingState = existing.state && typeof existing.state === "object" ? existing.state : {};
+    existing.output = output;
+    existing.content = content;
+    existing.status = status;
+    existing.executed = true;
+    existing.state = { ...existingState, status, output, content };
+    (existing as Record<string, unknown>).durationMs =
+      typeof (message as JsonObject).durationMs === "number"
+        ? (message as JsonObject).durationMs
+        : undefined;
+    if (message.details !== undefined) {
+      (existing as Record<string, unknown>).details = message.details;
+    }
+    if (message.isError) (existing as Record<string, unknown>).isError = true;
+    return null;
+  }
+  const createdAt = (typeof message.timestamp === "number" ? message.timestamp : eventTs) ?? eventTs;
+  return {
+    id: event.id ?? `${sessionId}:tool:${ordinal}`,
+    sessionId,
+    ordinal,
+    createdAt,
+    updatedAt: createdAt,
+    role: "tool",
+    kind: "message",
+    modelId: null,
+    providerId: null,
+    parts: [
+      {
+        id: `${event.id ?? ordinal}:tool`,
+        type: "tool",
+        callId,
+        name: toolName,
+        input: {},
+        output,
+        status,
+        content,
+        executed: true,
+        state: { status, output, content },
+        raw: sanitizeMessageRaw(message),
+      },
+    ],
+    raw: sanitizeMessageRaw(message),
+  };
+}
+
+function bashExecutionMessage(
+  event: PiEvent,
+  message: PiMessage,
+  sessionId: string,
+  ordinal: number,
+  eventTs: number | null,
+): Message {
+  const exitCode = typeof message.exitCode === "number" ? message.exitCode : undefined;
+  const status = exitCode !== undefined && exitCode !== 0 ? "error" : "completed";
+  const command = typeof message.command === "string" ? message.command : "";
+  const output = typeof message.output === "string" ? message.output : "";
+  const createdAt = (typeof message.timestamp === "number" ? message.timestamp : eventTs) ?? eventTs;
+  return {
+    id: event.id ?? `${sessionId}:bash:${ordinal}`,
+    sessionId,
+    ordinal,
+    createdAt,
+    updatedAt: createdAt,
+    role: "bashExecution",
+    kind: "message",
+    parts: [
+      {
+        id: `${event.id ?? ordinal}:bash`,
+        type: "tool",
+        callId: null,
+        name: "bash",
+        input: { command },
+        output,
+        status,
+        content: [{ type: "text", text: output }],
+        executed: true,
+        state: { status, input: { command }, output },
+        raw: sanitizeMessageRaw(message),
+      } as Part,
+    ],
+    raw: sanitizeMessageRaw(message),
+  };
+}
+
+function partsFromPiBlocks(
+  blocks: PiBlock[],
+  event: PiEvent,
+  sessionId: string,
+  ordinal: number,
+  toolParts: Map<string, ToolPart>,
+): Part[] {
+  const parts: Part[] = [];
+  blocks.forEach((block, index) => {
+    const blockType = String(block.type ?? "text");
+    const partId = `${event.id ?? ordinal}:${index}`;
+    if (blockType === "text") {
+      parts.push({ id: partId, type: "text", text: typeof block.text === "string" ? block.text : "", raw: block });
+      return;
+    }
+    if (blockType === "thinking") {
+      parts.push({
+        id: partId,
+        type: "reasoning",
+        text:
+          typeof block.thinking === "string"
+            ? block.thinking
+            : typeof block.text === "string"
+              ? block.text
+              : "",
+        raw: block,
+      });
+      return;
+    }
+    if (blockType === "toolCall") {
+      const callId = typeof block.id === "string" ? block.id : null;
+      const input = block.arguments ?? block.input ?? {};
+      const part: ToolPart = {
+        id: partId,
+        type: "tool",
+        callId,
+        name: typeof block.name === "string" ? block.name : "unknown",
+        input,
+        output: undefined,
+        status: "pending",
+        state: { status: "pending", input },
+        raw: block,
+      };
+      parts.push(part);
+      if (callId) toolParts.set(callId, part);
+      return;
+    }
+    if (blockType === "image") {
+      const mime = typeof block.mimeType === "string" ? block.mimeType : "image/png";
+      parts.push({
+        id: `${sessionId}::${event.id ?? ordinal}::${index}`,
+        type: "file",
+        filename: typeof block.filename === "string" ? block.filename : `image-${index}`,
+        mime,
+        mimeType: mime,
+        hasImage: true,
+        raw: { ...sanitizeBlock(block), mimeType: mime },
+      });
+      return;
+    }
+    const sanitized = sanitizeBlock(block);
+    parts.push({ ...sanitized, id: partId, type: blockType, raw: sanitized } as Part);
+  });
+  return parts;
+}
+
+function standardPiMessage(
+  event: PiEvent,
+  message: PiMessage,
+  blocks: PiBlock[],
+  sessionId: string,
+  ordinal: number,
+  eventTs: number | null,
+  toolParts: Map<string, ToolPart>,
+  modelId: string | null,
+  providerId: string | null,
+): Message {
+  const role = typeof message.role === "string" ? message.role : "unknown";
+  const createdAt = (typeof message.timestamp === "number" ? message.timestamp : eventTs) ?? eventTs;
+  const parts = partsFromPiBlocks(blocks, event, sessionId, ordinal, toolParts);
+  if (!parts.length && role === "system" && message.sections && typeof message.sections === "object") {
+    const sections = message.sections as JsonObject;
+    const text = Object.values(sections)
+      .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+      .join("\n\n");
+    if (text) parts.push({ id: `${event.id ?? ordinal}:system`, type: "text", text });
+  }
+  const usage =
+    message.usage && typeof message.usage === "object" && !Array.isArray(message.usage)
+      ? (message.usage as JsonObject)
+      : null;
+  const usageCost = usage?.cost;
+  let cost: number | null = null;
+  if (typeof usageCost === "number") cost = usageCost;
+  else if (usageCost && typeof usageCost === "object" && !Array.isArray(usageCost)) {
+    const total = (usageCost as JsonObject).total;
+    if (typeof total === "number") cost = total;
+  }
+  const resolvedModel =
+    typeof message.model === "string" && message.model
+      ? message.model
+      : role === "assistant"
+        ? modelId
+        : null;
+  const resolvedProvider =
+    typeof message.provider === "string" && message.provider
+      ? message.provider
+      : role === "assistant"
+        ? providerId
+        : null;
+  const tokens = usage
+    ? {
+        input: usage.input ?? 0,
+        output: usage.output ?? 0,
+        reasoning: usage.reasoning ?? undefined,
+        cache: { read: usage.cacheRead ?? 0, write: usage.cacheWrite ?? 0 },
+        total: usage.totalTokens ?? undefined,
+      }
+    : null;
+  return {
+    id: event.id ?? `${sessionId}:msg:${ordinal}`,
+    sessionId,
+    ordinal,
+    createdAt,
+    updatedAt: createdAt,
+    role,
+    kind: role === "system" ? "system" : "message",
+    modelId: resolvedModel,
+    providerId: resolvedProvider,
+    agent: null,
+    cost,
+    tokens,
+    parts,
+    raw: sanitizeMessageRaw(message),
+  };
+}
+
 function normalizeEvents(events: PiEvent[], sessionId: string): Message[] {
   const messages: Message[] = [];
   const toolParts = new Map<string, ToolPart>();
@@ -163,36 +447,8 @@ function normalizeEvents(events: PiEvent[], sessionId: string): Message[] {
       if (typeof event.provider === "string") providerId = event.provider;
       continue;
     }
-    if (
-      type === "session" ||
-      type === "session_info" ||
-      type === "thinking_level_change" ||
-      type === "custom" ||
-      type === "context_edit"
-    ) {
-      continue;
-    }
     if (type === "compaction") {
-      const summary = typeof event.summary === "string" ? event.summary : "";
-      messages.push({
-        id: event.id ?? `${sessionId}:compaction:${messages.length}`,
-        sessionId,
-        ordinal: messages.length,
-        createdAt: eventTs,
-        updatedAt: eventTs,
-        role: "system",
-        kind: "compaction",
-        parts: [
-          {
-            id: `${event.id ?? messages.length}:compaction`,
-            type: "compaction",
-            summary,
-            text: summary,
-            raw: event,
-          },
-        ],
-        raw: event,
-      });
+      messages.push(compactionMessage(event, sessionId, messages.length, eventTs));
       continue;
     }
     if (type !== "message") continue;
@@ -200,237 +456,75 @@ function normalizeEvents(events: PiEvent[], sessionId: string): Message[] {
     const message = event.message ?? {};
     const role = typeof message.role === "string" ? message.role : "unknown";
     const blocks = blocksFrom(message.content);
-
     if (role === "toolResult") {
-      const callId = typeof message.toolCallId === "string" ? message.toolCallId : null;
-      const toolName = typeof message.toolName === "string" ? message.toolName : "unknown";
-      const output = contentToOutput(message.content);
-      const status = message.isError ? "error" : "completed";
-      const content = Array.isArray(message.content)
-        ? message.content.map((block) => sanitizeBlock(block))
-        : blocks.map((block) => sanitizeBlock(block));
-      const existing = callId ? toolParts.get(callId) : undefined;
-      if (existing) {
-        const existingState =
-          existing.state && typeof existing.state === "object" ? existing.state : {};
-        existing.output = output;
-        existing.content = content;
-        existing.status = status;
-        existing.executed = true;
-        existing.state = { ...existingState, status, output, content };
-        (existing as Record<string, unknown>).durationMs =
-          typeof (message as JsonObject).durationMs === "number"
-            ? (message as JsonObject).durationMs
-            : undefined;
-        if (message.details !== undefined) {
-          (existing as Record<string, unknown>).details = message.details;
-        }
-        if (message.isError) (existing as Record<string, unknown>).isError = true;
-        continue;
-      }
-      messages.push({
-        id: event.id ?? `${sessionId}:tool:${messages.length}`,
-        sessionId,
-        ordinal: messages.length,
-        createdAt: (typeof message.timestamp === "number" ? message.timestamp : eventTs) ?? eventTs,
-        updatedAt: (typeof message.timestamp === "number" ? message.timestamp : eventTs) ?? eventTs,
-        role: "tool",
-        kind: "message",
-        modelId: null,
-        providerId: null,
-        parts: [
-          {
-            id: `${event.id ?? messages.length}:tool`,
-            type: "tool",
-            callId,
-            name: toolName,
-            input: {},
-            output,
-            status,
-            content,
-            executed: true,
-            state: { status, output, content },
-            raw: sanitizeMessageRaw(message),
-          },
-        ],
-        raw: sanitizeMessageRaw(message),
-      });
+      const msg = toolResultMessage(event, message, blocks, sessionId, messages.length, eventTs, toolParts);
+      if (msg) messages.push(msg);
       continue;
     }
-
     if (role === "bashExecution") {
-      const exitCode = typeof message.exitCode === "number" ? message.exitCode : undefined;
-      const status = exitCode !== undefined && exitCode !== 0 ? "error" : "completed";
-      const command = typeof message.command === "string" ? message.command : "";
-      const output = typeof message.output === "string" ? message.output : "";
-      const createdAt =
-        (typeof message.timestamp === "number" ? message.timestamp : eventTs) ?? eventTs;
-      messages.push({
-        id: event.id ?? `${sessionId}:bash:${messages.length}`,
-        sessionId,
-        ordinal: messages.length,
-        createdAt,
-        updatedAt: createdAt,
-        role: "bashExecution",
-        kind: "message",
-        parts: [
-          {
-            id: `${event.id ?? messages.length}:bash`,
-            type: "tool",
-            callId: null,
-            name: "bash",
-            input: { command },
-            output,
-            status,
-            content: [{ type: "text", text: output }],
-            executed: true,
-            state: { status, input: { command }, output },
-            raw: sanitizeMessageRaw(message),
-          } as Part,
-        ],
-        raw: sanitizeMessageRaw(message),
-      });
+      messages.push(bashExecutionMessage(event, message, sessionId, messages.length, eventTs));
       continue;
     }
-
-    const createdAt =
-      (typeof message.timestamp === "number" ? message.timestamp : eventTs) ?? eventTs;
-    const parts: Part[] = [];
-    blocks.forEach((block, index) => {
-      const blockType = String(block.type ?? "text");
-      const partId = `${event.id ?? messages.length}:${index}`;
-      if (blockType === "text") {
-        parts.push({
-          id: partId,
-          type: "text",
-          text: typeof block.text === "string" ? block.text : "",
-          raw: block,
-        });
-        return;
-      }
-      if (blockType === "thinking") {
-        parts.push({
-          id: partId,
-          type: "reasoning",
-          text:
-            typeof block.thinking === "string"
-              ? block.thinking
-              : typeof block.text === "string"
-                ? block.text
-                : "",
-          raw: block,
-        });
-        return;
-      }
-      if (blockType === "toolCall") {
-        const callId = typeof block.id === "string" ? block.id : null;
-        const name = typeof block.name === "string" ? block.name : "unknown";
-        const input = block.arguments ?? block.input ?? {};
-        const part: ToolPart = {
-          id: partId,
-          type: "tool",
-          callId,
-          name,
-          input,
-          output: undefined,
-          status: "pending",
-          state: { status: "pending", input },
-          raw: block,
-        };
-        parts.push(part);
-        if (callId) toolParts.set(callId, part);
-        return;
-      }
-      if (blockType === "image") {
-        const mime = typeof block.mimeType === "string" ? block.mimeType : "image/png";
-        parts.push({
-          id: `${sessionId}::${event.id ?? messages.length}::${index}`,
-          type: "file",
-          filename: typeof block.filename === "string" ? block.filename : `image-${index}`,
-          mime,
-          mimeType: mime,
-          hasImage: true,
-          raw: { ...sanitizeBlock(block), mimeType: mime },
-        });
-        return;
-      }
-      const sanitized = sanitizeBlock(block);
-      parts.push({
-        ...sanitized,
-        id: partId,
-        type: blockType,
-        raw: sanitized,
-      } as Part);
-    });
-
-    if (
-      !parts.length &&
-      role === "system" &&
-      message.sections &&
-      typeof message.sections === "object"
-    ) {
-      const sections = message.sections as JsonObject;
-      const text = Object.values(sections)
-        .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-        .join("\n\n");
-      if (text) parts.push({ id: `${event.id ?? messages.length}:system`, type: "text", text });
-    }
-
-    const usage =
-      message.usage && typeof message.usage === "object" && !Array.isArray(message.usage)
-        ? (message.usage as JsonObject)
-        : null;
-    const usageCost = usage?.cost;
-    let cost: number | null = null;
-    if (typeof usageCost === "number") cost = usageCost;
-    else if (usageCost && typeof usageCost === "object" && !Array.isArray(usageCost)) {
-      const total = (usageCost as JsonObject).total;
-      if (typeof total === "number") cost = total;
-    }
-    const resolvedModel =
-      typeof message.model === "string" && message.model
-        ? message.model
-        : role === "assistant"
-          ? modelId
-          : null;
-    const resolvedProvider =
-      typeof message.provider === "string" && message.provider
-        ? message.provider
-        : role === "assistant"
-          ? providerId
-          : null;
-    const tokens = usage
-      ? {
-          input: usage.input ?? 0,
-          output: usage.output ?? 0,
-          reasoning: usage.reasoning ?? undefined,
-          cache: { read: usage.cacheRead ?? 0, write: usage.cacheWrite ?? 0 },
-          total: usage.totalTokens ?? undefined,
-        }
-      : null;
-
-    messages.push({
-      id: event.id ?? `${sessionId}:msg:${messages.length}`,
-      sessionId,
-      ordinal: messages.length,
-      createdAt,
-      updatedAt: createdAt,
-      role,
-      kind: role === "system" ? "system" : "message",
-      modelId: resolvedModel,
-      providerId: resolvedProvider,
-      agent: null,
-      cost,
-      tokens,
-      parts,
-      raw: sanitizeMessageRaw(message),
-    });
+    messages.push(
+      standardPiMessage(event, message, blocks, sessionId, messages.length, eventTs, toolParts, modelId, providerId),
+    );
   }
 
   messages.forEach((message, index) => {
     message.ordinal = index;
   });
   return messages;
+}
+
+function sessionEventsFromPi(events: PiEvent[], sessionId: string): SessionEvent[] {
+  const sessionEvents: SessionEvent[] = [];
+  const childCounts = new Map<string, number>();
+  for (const event of events) {
+    const parentId = typeof event.parentId === "string" ? event.parentId : null;
+    if (parentId) childCounts.set(parentId, (childCounts.get(parentId) ?? 0) + 1);
+  }
+  const branchParents = new Set<string>();
+  for (const [parentId, count] of childCounts) {
+    if (count > 1) branchParents.add(parentId);
+  }
+
+  for (const event of events) {
+    const type = typeof event.type === "string" ? event.type : "unknown";
+    const eventTs = parseTimestamp(event.timestamp);
+    const isSystemMessage = type === "message" && event.message?.role === "system";
+    const isBranchChild =
+      typeof event.parentId === "string" && branchParents.has(event.parentId);
+    if (PI_CONTROL_EVENT_TYPES.has(type) || type !== "message" || isSystemMessage) {
+      const data: JsonObject = isSystemMessage && event.message ? sanitizeMessageRaw(event.message) : { ...event };
+      sessionEvents.push({
+        id: typeof event.id === "string" ? event.id : `${sessionId}:evt:${sessionEvents.length}`,
+        sessionId,
+        ordinal: sessionEvents.length,
+        kind: isSystemMessage ? "system" : type,
+        createdAt: eventTs,
+        data,
+        vendorMeta: {
+          type,
+          parentId: typeof event.parentId === "string" ? event.parentId : null,
+          ...(isBranchChild ? { branchPoint: true } : {}),
+        },
+      });
+    } else if (isBranchChild) {
+      sessionEvents.push({
+        id: `${event.id ?? sessionEvents.length}:branch`,
+        sessionId,
+        ordinal: sessionEvents.length,
+        kind: "branch",
+        createdAt: eventTs,
+        data: {
+          parentId: event.parentId ?? null,
+          eventId: event.id ?? null,
+        },
+        vendorMeta: { branchPoint: true },
+      });
+    }
+  }
+  return sessionEvents;
 }
 
 function mainPath(events: PiEvent[]): { path: PiEvent[]; mainIds: Set<string>; leaves: PiEvent[] } {
@@ -585,9 +679,112 @@ function readJsonFile(path: string): JsonObject | null {
   return null;
 }
 
+function resolveSubagentMeta(
+  root: string,
+  slug: string,
+  parts: string[],
+): { parentId: string | null; runId: string | null; meta: JsonObject | null } {
+  const parentDir = parts[1] ?? "";
+  const underscore = parentDir.indexOf("_");
+  const parentId =
+    underscore >= 0 && underscore + 1 < parentDir.length ? parentDir.slice(underscore + 1) : null;
+  const runId = parts[2] ?? null;
+  let meta: JsonObject | null = null;
+  if (runId) {
+    const metaDir = join(root, slug, "subagent-artifacts");
+    if (existsSync(metaDir)) {
+      try {
+        const metaFile = readdirSync(metaDir).find(
+          (name) => name.startsWith(`${runId}_`) && name.endsWith("_meta.json"),
+        );
+        if (metaFile) meta = readJsonFile(join(metaDir, metaFile));
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  return { parentId, runId, meta };
+}
+
+function buildPiEntry(root: string, filePath: string): PiEntry | null {
+  const rel = relative(root, filePath);
+  const parts = rel.split(/[\\/]/);
+  if (!parts.length) return null;
+  const slug = parts[0];
+  const isNested = parts.length > 2;
+  const fileName = parts[parts.length - 1];
+  const info = extractHeadInfo(readHead(filePath));
+  let mtimeMs = 0;
+  try {
+    mtimeMs = statSync(filePath).mtimeMs;
+  } catch {
+    /* ignore */
+  }
+  const idFromFile = fileName.replace(/\.jsonl$/, "").replace(/^.*?_/, "");
+  const sessionId = info.sessionId ?? (idFromFile || fileName);
+  const createdAt = info.timestamp ?? (Number.isFinite(mtimeMs) ? Math.floor(mtimeMs) : null);
+  const updatedAt = Number.isFinite(mtimeMs) ? Math.floor(mtimeMs) : createdAt;
+  const { parentId, runId, meta } = isNested
+    ? resolveSubagentMeta(root, slug, parts)
+    : { parentId: null, runId: null, meta: null };
+  const cwd = info.cwd ?? null;
+  const ownProjectId = cwd ?? slug;
+  let title = info.title;
+  let summary = info.firstUserText ? info.firstUserText.slice(0, 240) : null;
+  if (isNested) {
+    const metaAgent = typeof meta?.agent === "string" ? meta.agent : null;
+    const metaTask = typeof meta?.task === "string" ? meta.task : null;
+    if (metaTask) {
+      title = `${metaAgent ?? "subagent"}: ${firstLine(metaTask, 80)}`;
+      if (!summary) summary = metaTask.slice(0, 240);
+    } else if (!title) {
+      title = `Subagent ${runId ?? sessionId.slice(0, 8)}`;
+    }
+  }
+  if (!title) {
+    title = info.firstUserText ? firstLine(info.firstUserText, 90) : fileName.replace(/\.jsonl$/, "");
+  }
+  const vendorMeta: JsonObject = {};
+  if (meta) Object.assign(vendorMeta, meta);
+  if (runId) vendorMeta.runId = runId;
+  const session: Session = {
+    id: sessionId,
+    projectId: ownProjectId,
+    parentId,
+    vendor: "pi",
+    title,
+    summary,
+    directory: cwd,
+    createdAt,
+    updatedAt,
+    sourcePath: filePath,
+    vendorMeta: Object.keys(vendorMeta).length ? vendorMeta : undefined,
+    raw: { slug, nested: isNested },
+  };
+  return {
+    id: sessionId,
+    projectId: ownProjectId,
+    parentId,
+    title,
+    summary,
+    directory: cwd,
+    createdAt,
+    updatedAt,
+    sourcePath: filePath,
+    vendorMeta: session.vendorMeta,
+    session,
+    slug,
+    isNested,
+    runId,
+    cwd,
+    mtimeMs,
+  };
+}
+
 export class PiSessionStore implements SessionStore, SessionIndex<PiEntry> {
   readonly id = "pi";
   readonly label = "Pi coding agent";
+  readonly kind = "jsonl-dir" as const;
   readonly source: SourceDescriptor;
   readonly capabilities: Capabilities = {
     read: true,
@@ -597,10 +794,11 @@ export class PiSessionStore implements SessionStore, SessionIndex<PiEntry> {
     subagents: true,
     toolCalls: true,
     images: true,
-    events: false,
+    events: true,
     vacuum: false,
     checkpoint: false,
-    live: false,
+    live: true,
+    evict: true,
   };
 
   private readonly root: string;
@@ -619,108 +817,7 @@ export class PiSessionStore implements SessionStore, SessionIndex<PiEntry> {
     }
   }
 
-  private ensureIndex(): void {
-    if (this.indexed) return;
-    this.indexed = true;
-    const files = walkJsonl(this.root);
-    const pending: PiEntry[] = [];
-    for (const filePath of files) {
-      const rel = relative(this.root, filePath);
-      const parts = rel.split(/[\\/]/);
-      if (!parts.length) continue;
-      const slug = parts[0];
-      const isNested = parts.length > 2;
-      const fileName = parts[parts.length - 1];
-      const headText = readHead(filePath);
-      const info = extractHeadInfo(headText);
-      let mtimeMs = 0;
-      try {
-        mtimeMs = statSync(filePath).mtimeMs;
-      } catch {
-        /* ignore */
-      }
-      const idFromFile = fileName.replace(/\.jsonl$/, "").replace(/^.*?_/, "");
-      const sessionId = info.sessionId ?? (idFromFile || fileName);
-      const createdAt = info.timestamp ?? (Number.isFinite(mtimeMs) ? Math.floor(mtimeMs) : null);
-      const updatedAt = Number.isFinite(mtimeMs) ? Math.floor(mtimeMs) : createdAt;
-      let parentId: string | null = null;
-      let runId: string | null = null;
-      let meta: JsonObject | null = null;
-      if (isNested) {
-        const parentDir = parts[1] ?? "";
-        const underscore = parentDir.indexOf("_");
-        if (underscore >= 0 && underscore + 1 < parentDir.length) {
-          parentId = parentDir.slice(underscore + 1);
-        }
-        runId = parts[2] ?? null;
-        if (runId) {
-          const metaDir = join(this.root, slug, "subagent-artifacts");
-          if (existsSync(metaDir)) {
-            try {
-              const metaFile = readdirSync(metaDir).find(
-                (name) => name.startsWith(`${runId}_`) && name.endsWith("_meta.json"),
-              );
-              if (metaFile) meta = readJsonFile(join(metaDir, metaFile));
-            } catch {
-              /* ignore */
-            }
-          }
-        }
-      }
-      const cwd = info.cwd ?? null;
-      const ownProjectId = cwd ?? slug;
-      let title = info.title;
-      let summary = info.firstUserText ? info.firstUserText.slice(0, 240) : null;
-      if (isNested) {
-        const metaAgent = typeof meta?.agent === "string" ? meta.agent : null;
-        const metaTask = typeof meta?.task === "string" ? meta.task : null;
-        if (metaTask) {
-          title = `${metaAgent ?? "subagent"}: ${firstLine(metaTask, 80)}`;
-          if (!summary) summary = metaTask.slice(0, 240);
-        } else if (!title) {
-          title = `Subagent ${runId ?? sessionId.slice(0, 8)}`;
-        }
-      }
-      if (!title)
-        title = info.firstUserText
-          ? firstLine(info.firstUserText, 90)
-          : fileName.replace(/\.jsonl$/, "");
-      const vendorMeta: JsonObject = {};
-      if (meta) Object.assign(vendorMeta, meta);
-      if (runId) vendorMeta.runId = runId;
-      const session: Session = {
-        id: sessionId,
-        projectId: ownProjectId,
-        parentId,
-        title,
-        summary,
-        directory: cwd,
-        createdAt,
-        updatedAt,
-        sourcePath: filePath,
-        vendorMeta: Object.keys(vendorMeta).length ? vendorMeta : undefined,
-        raw: { slug, nested: isNested },
-      };
-      pending.push({
-        id: sessionId,
-        projectId: ownProjectId,
-        parentId,
-        title,
-        summary,
-        directory: cwd,
-        createdAt,
-        updatedAt,
-        sourcePath: filePath,
-        vendorMeta: session.vendorMeta,
-        session,
-        slug,
-        isNested,
-        runId,
-        cwd,
-        mtimeMs,
-      });
-    }
-
+  private registerEntryProjects(pending: PiEntry[]): void {
     const byId = new Map<string, PiEntry>();
     for (const entry of pending) byId.set(entry.id, entry);
     for (const entry of pending) {
@@ -763,10 +860,21 @@ export class PiSessionStore implements SessionStore, SessionIndex<PiEntry> {
     }
   }
 
+  private ensureIndex(): void {
+    if (this.indexed) return;
+    this.indexed = true;
+    const pending: PiEntry[] = [];
+    for (const filePath of walkJsonl(this.root)) {
+      const entry = buildPiEntry(this.root, filePath);
+      if (entry) pending.push(entry);
+    }
+    this.registerEntryProjects(pending);
+  }
+
   private eventsFor(entry: PiEntry): PiEvent[] {
     const cached = this.eventCache.get(entry.id);
     if (cached && cached.mtimeMs === entry.mtimeMs) return cached.events;
-    let text = "";
+    let text: string;
     try {
       text = readFileSync(entry.sourcePath, "utf8");
     } catch {
@@ -785,10 +893,11 @@ export class PiSessionStore implements SessionStore, SessionIndex<PiEntry> {
     const events = this.eventsFor(entry);
     const { path, mainIds } = mainPath(events);
     const messages = normalizeEvents(path, entry.id);
+    const sessionEvents = sessionEventsFromPi(events, entry.id);
     const mainLeafId =
       typeof path[path.length - 1]?.id === "string" ? String(path[path.length - 1].id) : null;
     const branches = buildBranches(events, entry.id, mainIds, mainLeafId);
-    const parsed = { mtimeMs: entry.mtimeMs, messages, branches };
+    const parsed: ParsedSession = { mtimeMs: entry.mtimeMs, messages, events: sessionEvents, branches };
     this.parsedCache.set(entry.id, parsed);
     return parsed;
   }
@@ -815,10 +924,10 @@ export class PiSessionStore implements SessionStore, SessionIndex<PiEntry> {
     return this.projectMap.get(id) ?? null;
   }
 
-  async listSessions(projectId: string): Promise<Session[]> {
+  async listSessions(projectId?: string): Promise<Session[]> {
     this.ensureIndex();
     return Array.from(this.entriesById.values())
-      .filter((entry) => entry.projectId === projectId && !entry.parentId)
+      .filter((entry) => !entry.parentId && (projectId === undefined || entry.projectId === projectId))
       .map((entry) => entry.session)
       .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || b.id.localeCompare(a.id));
   }
@@ -909,11 +1018,10 @@ export class PiSessionStore implements SessionStore, SessionIndex<PiEntry> {
     const entry = await this.getEntry(sessionId);
     if (!entry) return null;
     const parsed = this.parsedFor(entry);
-    const session: Session = {
+    return {
       ...entry.session,
       branches: parsed.branches.length ? parsed.branches : undefined,
     };
-    return session;
   }
 
   async getTranscript(sessionId: string): Promise<Message[]> {
@@ -922,12 +1030,100 @@ export class PiSessionStore implements SessionStore, SessionIndex<PiEntry> {
     return this.parsedFor(entry).messages;
   }
 
+  async listEvents(sessionId: string): Promise<SessionEvent[]> {
+    const entry = await this.getEntry(sessionId);
+    if (!entry) return [];
+    return this.parsedFor(entry).events;
+  }
+
   async listSubagents(sessionId: string): Promise<Session[]> {
     this.ensureIndex();
     return Array.from(this.entriesById.values())
       .filter((entry) => entry.parentId === sessionId)
       .map((entry) => entry.session)
       .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
+  }
+
+  async getSubagents(sessionId: string): Promise<Session[]> {
+    return this.listSubagents(sessionId);
+  }
+
+  async getFullTranscript(sessionId: string): Promise<Transcript | null> {
+    const entry = await this.getEntry(sessionId);
+    if (!entry) return null;
+    const parsed = this.parsedFor(entry);
+    const subagents = await this.listSubagents(sessionId);
+    const session: Session = {
+      ...entry.session,
+      branches: parsed.branches.length ? parsed.branches : undefined,
+    };
+    return {
+      session,
+      events: parsed.events,
+      messages: parsed.messages,
+      branches: parsed.branches,
+      subagents,
+    };
+  }
+
+
+  async evictSessions(
+    sessionIds: string[],
+    options?: { includeSubagents?: boolean },
+  ): Promise<{ evicted: string[]; failed: Array<{ sessionId: string; error: string }> }> {
+    this.ensureIndex();
+    const includeSubagents = options?.includeSubagents !== false;
+    const evicted: string[] = [];
+    const failed: Array<{ sessionId: string; error: string }> = [];
+    const rootResolved = resolve(this.root);
+    for (const rootId of sessionIds) {
+      try {
+        const rootEntry = this.entriesById.get(rootId);
+        if (!rootEntry) {
+          failed.push({ sessionId: rootId, error: "Session not found" });
+          continue;
+        }
+        const tree = new Set<PiEntry>([rootEntry]);
+        if (includeSubagents) {
+          const queue = [rootEntry];
+          while (queue.length) {
+            const current = queue.shift() as PiEntry;
+            for (const candidate of this.entriesById.values()) {
+              if (candidate.parentId !== current.id || tree.has(candidate)) continue;
+              tree.add(candidate);
+              queue.push(candidate);
+            }
+          }
+        }
+        const files = Array.from(tree).map((entry) => resolve(entry.sourcePath));
+        for (const file of files) {
+          if (!file.startsWith(`${rootResolved}${sep}`)) {
+            throw new Error("Session file escapes Pi root directory");
+          }
+        }
+        for (const file of files) {
+          try {
+            unlinkSync(file);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          }
+        }
+        for (const entry of tree) {
+          this.entriesById.delete(entry.id);
+          this.eventCache.delete(entry.id);
+          this.parsedCache.delete(entry.id);
+          this.searchCache.delete(entry.id);
+        }
+        evicted.push(rootId);
+      } catch (error) {
+        failed.push({
+          sessionId: rootId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    if (evicted.length) await this.refresh();
+    return { evicted, failed };
   }
 
   async getPartImage(partId: string): Promise<ImagePayload | null> {
@@ -1003,6 +1199,7 @@ function looksLikePiDirectory(path: string): boolean {
 export const piAdapter: AdapterDefinition = {
   vendor: "pi",
   label: "Pi coding agent",
+  kind: "jsonl-dir",
   description: "Pi JSONL append-only session tree directory",
   aliases: ["pi-agent", "pi-coding-agent"],
   detect(source) {

@@ -146,7 +146,7 @@ describe("OpenCode v1 adapter", () => {
     expect(body.messages.length).toBe(2);
   });
 
-  test("read-only rejects writes; write mode preserves v1 CRUD and maintenance", async () => {
+  test("rejects all writes and maintenance even when legacy write flags are set", async () => {
     const readOnly = setup(false);
     const roHandler = createHandler({ store: readOnly.store, write: false });
     const denied = await roHandler(
@@ -163,75 +163,61 @@ describe("OpenCode v1 adapter", () => {
     const config = (await (
       await handler(new Request("http://localhost/api/config"))
     ).json()) as Record<string, any>;
-    expect(config.write).toBe(true);
-    expect(config.capabilities.delete).toBe(true);
+    expect(config.write).toBe(false);
+    expect(config.capabilities.write).toBe(false);
+    expect(config.capabilities.delete).toBe(false);
+    expect(config.capabilities.vacuum).toBe(false);
+    expect(config.capabilities.checkpoint).toBe(false);
 
-    const createdProject = await handler(
+    const writeRequests = [
       new Request("http://localhost/api/projects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ worktree: "/tmp/new", name: "New Project" }),
       }),
-    );
-    expect(createdProject.status).toBe(201);
-    const createdBody = (await createdProject.json()) as Record<string, any>;
-    expect(createdBody.id.startsWith("proj_")).toBe(true);
-
-    const createdSession = await handler(
       new Request("http://localhost/api/sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ project_id: createdBody.id, title: "Created Session" }),
+        body: JSON.stringify({ project_id: "proj_1", title: "Created Session" }),
       }),
-    );
-    expect(createdSession.status).toBe(201);
-    const sessionBody = (await createdSession.json()) as Record<string, any>;
-
-    const patched = await handler(
-      new Request(`http://localhost/api/sessions/${sessionBody.id}`, {
+      new Request("http://localhost/api/sessions/ses_1", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title: "Renamed" }),
       }),
-    );
-    const patchedBody = (await patched.json()) as Record<string, any>;
-    expect(patchedBody.changed).toBe(1);
-
-    const createdMessage = await handler(
-      new Request(`http://localhost/api/sessions/${sessionBody.id}/messages`, {
+      new Request("http://localhost/api/sessions/ses_1/messages", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ data: { role: "user" } }),
       }),
-    );
-    expect(createdMessage.status).toBe(201);
-    const messageBody = (await createdMessage.json()) as Record<string, any>;
-
-    const createdPart = await handler(
-      new Request(`http://localhost/api/messages/${messageBody.id}/parts`, {
+      new Request("http://localhost/api/messages/msg_1/parts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ session_id: sessionBody.id, data: { type: "text", text: "part" } }),
+        body: JSON.stringify({ session_id: "ses_1", data: { type: "text", text: "part" } }),
       }),
-    );
-    expect(createdPart.status).toBe(201);
-
-    const deleted = await handler(
-      new Request(`http://localhost/api/sessions/${sessionBody.id}`, { method: "DELETE" }),
-    );
-    const deletedBody = (await deleted.json()) as Record<string, any>;
-    expect(deletedBody.deleted).toBeGreaterThan(0);
-    expect(deletedBody.purged.events).toBe(1);
-
-    const checkpoint = await handler(
+      new Request("http://localhost/api/sessions/ses_1", { method: "DELETE" }),
       new Request("http://localhost/api/checkpoint", { method: "POST" }),
-    );
-    expect(checkpoint.status).toBe(200);
-    const purged = await handler(
+      new Request("http://localhost/api/vacuum", { method: "POST" }),
       new Request("http://localhost/api/purge-events", { method: "POST" }),
-    );
-    const purgedBody = (await purged.json()) as Record<string, any>;
-    expect(purgedBody.ok).toBe(true);
-    expect(purgedBody.events).toBe(0);
+      new Request("http://localhost/api/bulk-delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectIds: [], sessionIds: ["ses_1"] }),
+      }),
+    ];
+    for (const request of writeRequests) {
+      const response = await handler(request);
+      expect(response.status).toBe(403);
+    }
+
+    const projects = await writable.store.listProjects();
+    expect(projects.length).toBe(2);
+    const sessions = await writable.store.listProjectSessions("proj_1", {
+      page: 1,
+      limit: 50,
+      offset: 0,
+    });
+    expect(sessions.total).toBe(2);
+    expect(await writable.store.getSession("ses_1")).not.toBeNull();
   });
 });

@@ -3,7 +3,7 @@
 [![npm](https://img.shields.io/npm/v/@homescriptone/opencode-viewer-extender.svg)](https://www.npmjs.com/package/@homescriptone/opencode-viewer-extender)
 [![license](https://img.shields.io/npm/l/@homescriptone/opencode-viewer-extender.svg)](LICENSE)
 
-A local web GUI to **browse, search, and export** AI coding sessions from multiple vendors and sources. It supports [OpenCode](https://opencode.ai) SQLite databases (v1 and v2 schemas), Antigravity CLI storage, and Pi coding-agent JSONL session trees, with an extensible adapter system for future vendors. Everything stays entirely on your machine.
+A local web GUI to **browse, search, archive, and export** AI coding sessions from multiple vendors and sources. It supports [OpenCode](https://opencode.ai) SQLite databases (v1 and v2 schemas), Antigravity CLI storage, and Pi coding-agent JSONL session trees, with an extensible adapter system for future vendors. Live vendor sources are always opened read-only; an app-owned Library stores imported archives, cleanup presets, collection policies, and verified Move/Evict packs. Everything stays entirely on your machine.
 
 Runs with a single command:
 
@@ -15,22 +15,28 @@ bunx @homescriptone/opencode-viewer-extender
 
 ## Features
 
-- **Multi-vendor / multi-source** — OpenCode v1 schema, OpenCode v2 schema, Antigravity CLI, Pi coding agent, plus drop-in custom adapters.
-- **Unified canonical export** — Export any vendor as the same versioned JSON document, Markdown, or standalone HTML. Bulk ZIP export includes unified JSON/HTML plus XML.
-- **Capability-aware UI** — Edit/delete/event/reclaim controls are hidden automatically for read-only or unsupported vendors; the active vendor is shown in the header.
-- **Three-panel UI** — Browse projects, sessions, and the full message thread in one view.
-- **Rich message rendering** — Renders text (Markdown), reasoning, tool calls (with inputs/outputs), patches, file attachments, images (click to expand), agent pills, step-finish costs, and compaction markers.
-- **Subagents** — Subagent sessions are interleaved in the timeline. Click to drill into a subagent run, and use "Back" to return.
-- **Powerful search** — Global cross-project session search with scope filters (all / user / assistant/model messages).
-- **Flexible export** — Export a single session as Markdown or JSON, or select multiple projects/sessions and export everything as a single `.zip` (with JSON, XML, and HTML per item).
-- **Opt-in edit mode** — Safely create, update, or delete projects, sessions, messages, and parts when explicitly enabled.
-- **Extensible via plugins** — Drop `.js` files in `public/plugins/` to add custom part renderers, export formats, session actions, or bulk actions. Toggle plugins on/off in the UI.
-- **Local-first** — No network requests leave your machine. All data comes directly from your local OpenCode database.
+- **Multi-vendor / multi-source** - OpenCode v1 schema, OpenCode v2 schema, Antigravity CLI, Pi coding agent, plus drop-in custom adapters. Default OpenCode, Pi, and Antigravity sources are discovered automatically alongside the App Library.
+- **Read-only live sources** - Live vendor stores are always opened read-only. Vendor write and maintenance endpoints return `403`; `--write`/`OCV_WRITE` is accepted for compatibility but ignored with a warning. Only archive/library Move/Evict may remove sessions from supporting adapters.
+- **Unified canonical export** - Export any vendor as the same versioned JSON document, Markdown, or standalone HTML. Bulk ZIP export includes unified JSON/HTML plus XML.
+- **Capability-aware UI** - Unsupported controls are hidden automatically and the active source is shown in the header.
+- **Three-panel UI** - Browse projects, sessions, and the full message thread in one view.
+- **Rich message rendering** - Renders text (Markdown), reasoning, tool calls (with inputs/outputs), patches, file attachments, images (click to expand), agent pills, step-finish costs, and compaction markers.
+- **Subagents** - Subagent sessions are interleaved in the timeline. Click to drill into a subagent run, and use "Back" to return.
+- **Powerful search** - Global cross-project session search with scope filters (all / user / assistant/model messages).
+- **Flexible export** - Export a single session as Markdown or JSON, or select multiple projects/sessions and export everything as a single `.zip` (with JSON, XML, and HTML per item).
+- **Extensible via plugins** - Drop `.js` files in `public/plugins/` to add custom part renderers, export formats, session actions, or bulk actions. Toggle plugins on/off in the UI.
+- **Local-first** - No network requests leave your machine. All data comes directly from your local sources and the app-owned Library.
+- **`.mbsksacc` archive format** - Export/import canonical versioned archives (readable ZIP or compact `tar.xz`) with manifest, projects, sessions, messages, events and assets. Includes a standalone offline viewer at `/standalone.html`.
+- **App Library & archive management** - Import archives into the local SQLite library with tolerant/strict validation, previews and dedupe. Tag, star, pin, hide, trash/restore and purge sessions using stable logical IDs (pack-scoped IDs never break metadata).
+- **Reusable cleanup presets** - Versioned filters for tool-call summaries/drops, reasoning removal, subagent transcript collapse and asset GC, with before/after size and count previews. Transforms are recorded in `manifest.json`.
+- **Collection policies** - Save reusable rules (cleanup rules plus scope, profile, retention, and backup options) and run them on demand with preflight preview, dry run, or async jobs.
+- **Safe Move / Evict** - Move selected session trees from a supporting vendor into the Library: preflight (activity + age-by-last-activity policies), raw backup pack, cleaned import, verification, commit, vendor eviction, audit log and retention. Projects are never deleted; partial failures are recorded per session. Adapters without safe eviction expose Import/Copy only.
+- **Dark mode** - System/light/dark theme toggle persisted locally, with matching dark tokens for transcript, diffs and modals.
 
 ## Requirements
 
 - [Bun](https://bun.sh) runtime (`curl -fsSL https://bun.sh/install | bash`)
-- At least one supported source: OpenCode SQLite DB, Antigravity CLI directory, or Pi sessions directory
+- At least one supported source: OpenCode SQLite DB, Antigravity CLI directory, or Pi sessions directory. The App Library is created automatically and can be used on its own.
 
 ## Quick Start
 
@@ -39,7 +45,7 @@ bunx @homescriptone/opencode-viewer-extender
 bunx @homescriptone/opencode-viewer-extender
 ```
 
-The app will open at `http://localhost:3456` by default. With no flags it opens the default OpenCode database and automatically prefers the v2 schema when both v1 and v2 tables exist.
+The app will open at `http://localhost:3456` by default. With no flags it discovers the default OpenCode (`~/.local/share/opencode/opencode.db`), Pi (`~/.pi/agent/sessions`), and Antigravity (`~/.gemini/antigravity-cli`) sources when present and opens them read-only alongside the App Library. The first available default source becomes active (the Library when none exist); pick another source in the header.
 
 ## Usage
 
@@ -60,14 +66,16 @@ bunx @homescriptone/opencode-viewer-extender --vendor pi --source ~/.pi/agent/se
 # Antigravity CLI conversations
 bunx @homescriptone/opencode-viewer-extender --vendor antigravity --source ~/.gemini/antigravity-cli
 
-# Enable edit mode (OpenCode v1 only)
-bunx @homescriptone/opencode-viewer-extender --write
+# Use a custom Library directory
+bunx @homescriptone/opencode-viewer-extender --library-dir ~/.local/share/legacy-chats
 
 # Don't auto-open the browser
 bunx @homescriptone/opencode-viewer-extender --no-open
 ```
 
-`--source` accepts a plain path or `kind:path` where kind is `sqlite`, `directory`, `jsonl-dir`, or `custom`. Without `--vendor`, the source shape is auto-detected.
+`--source` accepts a plain path or `kind:path` where kind is `sqlite`, `directory`, `jsonl-dir`, or `custom`. Without `--vendor`, the source shape is auto-detected. An explicit `--source`/`--vendor` selects the active source while discovered defaults remain available in the source switcher.
+
+> `--write` and `OCV_WRITE=1` are accepted for backward compatibility but ignored with a warning: live vendor sources are always read-only.
 
 ### Environment Variables
 
@@ -77,43 +85,164 @@ You can also configure via environment variables instead of CLI flags:
 | ------------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | `OCV_PORT`         | Server port                                                                            | `3456` (CLI), random (direct `server/launch.ts`) |
 | `OCV_VENDOR`       | Adapter/vendor (`opencode`, `opencode-v1`, `opencode-v2`, `pi`, `antigravity`, custom) | auto-detect                                      |
-| `OCV_SOURCE`       | Source path or `kind:path`                                                             | vendor default                                   |
+| `OCV_SOURCE`       | Explicit source path or `kind:path`                                                     | none (discover defaults)                         |
 | `OCV_DB_PATH`      | Path to OpenCode SQLite DB                                                             | `~/.local/share/opencode/opencode.db`            |
-| `OCV_ADAPTERS_DIR` | Directory of external adapter modules                                                  | —                                                |
-| `OCV_WRITE`        | Enable edit mode (`1`/`true`)                                                          | `0`                                              |
+| `OCV_ADAPTERS_DIR` | Directory of external adapter modules                                                  | -                                                |
+| `OCV_LIBRARY_PATH` | SQLite path for the app-owned Library                                                  | `${XDG_DATA_HOME:-~/.local/share}/legacy-chats/library.sqlite` |
 
-## Edit Mode
+## Read-Only by Default
 
-By default, every source is opened **read-only**. Write operations are only available for OpenCode v1 when started with `--write` (or `OCV_WRITE=1`). OpenCode v2, Pi, and Antigravity adapters are currently read-only (`capabilities.write: false`). When enabled, the server exposes the write API and the UI shows an **Edit** toggle.
+Every live vendor source (OpenCode v1/v2, Pi, Antigravity, and custom adapters) is opened **read-only**. `GET /api/config` reports `write: false` and `capabilities.write`, `delete`, `vacuum`, and `checkpoint` as false. Non-GET vendor write and maintenance requests return `403` with a message pointing to archive/library Move/Evict.
 
-> ⚠️ **Safety warning:** Edits and deletes apply to your real OpenCode database. Deletions **cascade** (deleting a project removes its sessions, messages, and parts). **There is no undo.** Back up `opencode.db` before making changes.
+`--write` and `OCV_WRITE=1` are parsed for compatibility but ignored with a console warning. There is no edit mode and no undo for vendor data.
 
-## Reclaiming Database Space (Vacuum)
+The only way to remove sessions from a vendor is an explicit archive/library **Move/Evict** for adapters that implement safe eviction (currently OpenCode v1 and Pi). Move/Evict stages and verifies a cleaned pack, keeps a raw backup pack by default, evicts selected session trees, and records an audit entry. Projects are never deleted; active session trees are skipped. All Library operations (imports, metadata, tags, trash/restore/purge, cleanup, retention) touch only the app-owned Library.
 
-SQLite reuses freed pages after deletes instead of shrinking the database file. With edit mode enabled, a **Reclaim** button appears in the Projects header. It shows reclaimable space and automatically chooses the best strategy:
+## Reclaiming Space & Library Lifecycle
 
-- **If not in incremental auto-vacuum** — Runs a one-time full rewrite (`VACUUM`) to convert to incremental auto-vacuum. After conversion, space is reclaimed in fast, resumable ~200 MB steps.
-- **If already in incremental auto-vacuum** — Reclaims space immediately in ~200 MB steps (`PRAGMA incremental_vacuum`).
+Live vendor databases are never vacuumed or checkpointed by the app, because they are opened read-only. `POST /api/vacuum`, `POST /api/checkpoint`, `POST /api/bulk-delete`, and `POST /api/purge-events` return `403` on live sources. Use the originating vendor tooling for live database maintenance.
 
-These operations are also available via HTTP: `GET /api/db` reports DB size and free pages, and `POST /api/vacuum` accepts `{ "mode": "full" | "convert" | "step", "mb": 200 }`.
+Space is reclaimed through the Library lifecycle instead:
 
-**Notes:**
+- **Move / Evict** copies selected session trees into the Library as a cleaned pack plus a raw backup pack (unless explicitly skipped with confirmation), then evicts the verified sessions from the supporting vendor.
+- **Retention cleanup** (`POST /api/retention/cleanup`) removes expired backup packs while keeping packs referenced as Move/Evict targets.
+- **Trash / Purge** and pack deletion remove Library records; content-addressed assets are garbage-collected when no longer referenced.
+- `GET /api/db` reports size and free-page information for SQLite-backed stores that expose it. `GET /api/config` reports Library pack, session, and asset counts plus the resolved Library path.
 
-- A full `VACUUM` rewrite requires free disk space roughly equal to the current DB size and can take time on large databases.
-- If OpenCode is currently running, it may hold a lock on the database — quit OpenCode first for safest results.
-- The app uses WAL journaling. Heavy writes grow a `-wal` file that isn't fully reclaimed until a checkpoint. After reclaims or bulk deletes, it runs `PRAGMA wal_checkpoint(TRUNCATE)` (also exposed as `POST /api/checkpoint`) and sets `PRAGMA journal_size_limit` to prevent unbounded WAL growth.
+The Library is a separate SQLite database under `~/.local/share/legacy-chats/` by default (`XDG_DATA_HOME` is respected; `OCV_LIBRARY_PATH` or `--library-dir` overrides it). It stores `library.sqlite` and an `assets/` directory.
+
+## Archives, Library & Archive Management
+
+### `.mbsksacc` format
+
+Archives are canonical, versioned, self-describing packs:
+
+- `manifest.json` - `format: "mbsksacc"`, format/schema version, profile/container, source info, counts, session/project/asset index, optional cleanup transform summary and provenance.
+- `projects.jsonl` - canonical project records.
+- `sessions/<stem>.jsonl` - canonical session header followed by events and messages/parts.
+- `assets/<sha256>.<ext>` - content-addressed attachments.
+
+Two profiles/containers are supported: **readable** (ZIP) and **compact** (`tar.xz`). Large or malformed packs are validated row-by-row by default in **tolerant** mode: otherwise fatal manifest/session-header failures still fail the pack/session, malformed JSONL lines are quarantined into inline "Record could not be parsed" placeholders, invalid parts are replaced without discarding their message, unknown record types warn, and missing assets render placeholders. Pass `validationMode: "strict"` to reject any issue. Imported archives and vendor sources are never mutated.
+
+### Distinct operations
+
+| Operation | What it does |
+| --- | --- |
+| **Open** | Opens a source/archive in place, read-only. |
+| **Import from file** | Imports a `.mbsksacc` file into the app-owned Library (upload, base64, or path; dedupe by content hash; tolerant/strict validation; warnings recorded). |
+| **Import from vendor** | Copies matching session trees from a vendor source into the Library without deleting vendor data. Defaults to sessions older than 7 days by last activity when no selection scope is given; works for all sources (copy-only, no eviction capability required); skips active session trees and copies subagent trees atomically. |
+| **Export** | Exports a session or store as `.mbsksacc` (readable/compact), JSON, Markdown or HTML. |
+| **Export and remove** | For a Library source, an export in any supported format can remove the exported session(s) from the Library when `deleteFromLibrary=1` (`removeAfterExport`/`deleteAfterExport` aliases) is requested; projects and session metadata are preserved. For vendor sources writes are forbidden (403), so removing requires Move/Evict on an adapter with safe eviction. |
+| **Cleanup** | Applies versioned filter presets to an export copy, previews counts/bytes, records transforms in the manifest, optionally downloads or imports the cleaned copy. |
+| **Move / Evict (import and clear)** | Destructive, explicit operation only when the adapter implements safe eviction (currently OpenCode v1 and Pi). Performs verified backup, cleanup, import, and eviction; projects are never deleted; active trees are skipped; raw backup retained (default 7 days); irreversible mode requires explicit confirmation. |
+| **Hide** | Library-only visibility flag; never modifies vendor data. |
+| **Trash / Restore / Purge** | Soft-delete to Trash, restore, or irreversibly mark purged; tags/metadata and projects are preserved. |
+
+Subagent trees are moved/evicted or copied atomically; if any session in a tree is active/in-progress, the whole tree is skipped. Age policies use last activity (`updatedAt`), not creation time. Projects remain independent and zero-session projects are allowed. Every eviction writes an audit record (source, session IDs, counts, hashes, backup/target packs, adapter, timestamps, status, per-session results).
+
+### Import routes
+
+- **From a file** - `POST /api/archives/preview` previews and `POST /api/archives/import` imports a `.mbsksacc` file. Requests may be `multipart/form-data` (file field or path), JSON with `path` or `base64`, or a raw archive body with `x-filename` or `?filename=`. Optional `validationMode: "tolerant" | "strict"` controls validation.
+- **From a vendor source** - `POST /api/import/vendor/preview` returns `{ ok, mode, preflight, resolved }` without mutating anything. `POST /api/import/vendor` imports matching session trees into the Library; `mode: "copy"` is the default and works for every source without deleting vendor data, while `mode: "clear"` (aliases `evict`, `move`) uses Move/Evict and requires an adapter with safe eviction. With no selection scope it defaults to sessions older than 7 days by last activity (`updatedAt`); active session trees are skipped and subagent trees are copied/moved atomically. Accepts `sourceId`, `sessionIds`, `rules`/`cleanup`/`scope`, `olderThanDays`/`ageDays`, `profile`, `retentionDays`, `includeSubagents`, `rootOnly`, `dryRun`, `async` (`async: true` returns `202` with a job), and the cleanup fields.
+- **From a vendor source and clear (Move/Evict)** - `POST /api/move/preflight` checks eligibility, and `POST /api/move`, `/api/move/execute`, or `/api/evict` perform verified backup, cleanup, import, eviction, and audit. These require an adapter with safe eviction (OpenCode v1 and Pi); other adapters report `supported: false` and must use copy-only import.
+
+### Export and remove
+
+- Single-session export: `GET /api/sessions/:id/export?format=md|json|html|mbsksacc`. For a Library source, add `deleteFromLibrary=1` (aliases `removeAfterExport=1`, `deleteAfterExport=1`) to remove the exported session tree from the Library after a successful export. Projects and session metadata are preserved. On live vendor sources this parameter returns `403`.
+- Store export: `POST /api/export` accepts `{ format, profile?, presetId?, sessionIds?, projectIds?, includeSubagents?, deleteFromLibrary?, removeAfterExport? }`. With `deleteFromLibrary: true` (or the alias) on a Library source, the exported session(s) (`sessionId`/`sessionIds` required) are removed from the Library after the export succeeds. On vendor sources it returns `403`.
+- For live vendor sources, there is no export-and-remove path; use Move/Evict only when the adapter supports safe eviction.
+
+### Collection policies
+
+Collection policies are saved, reusable import/Move/Evict rule sets stored in the Library (`collection_policies`). A policy has an `id`, a `name`, and a `rules` object. Rules accept cleanup fields directly (or nested under `cleanup`) and match the cleanup/scope model:
+
+- `mode`: `copy` (default, copies matching sessions into the Library and leaves vendor data in place) or `clear` (Move/Evict, removing verified sessions only for adapters with safe eviction)
+- `toolCalls`: `keep_full`, `summary_only`, `drop_output`, or `drop`
+- `reasoning`: `keep` or `drop`
+- `subagents`: `{ reasoning, toolCalls, collapseTranscript, dropEvents, keepNested }`
+- `assets`: `{ gcUnreferenced }`
+- `scope`: `{ projectIds, vendors, sessionIds, tags, olderThanDays, rootOnly, includeSubagents }`; defaults to `olderThanDays: 7` when no selection scope or session IDs are provided
+- `olderThanDays` / `ageDays` as top-level aliases, and `ageBased: true` to force the default age strategy
+- `presetId` / `presetName` / `preset`: merge a stored cleanup preset, with explicit fields winning
+- `profile`: `readable` or `compact`
+- `retentionDays`: positive number of days to retain the raw backup pack
+- `skipBackup`, `confirmIrreversible`, `includeSubagents`, `sourceId`, `sessionIds`
+
+Create a policy:
+
+```http
+POST /api/collection-policies
+Content-Type: application/json
+
+{
+  "name": "Old Pi sessions",
+  "rules": {
+    "mode": "copy",
+    "toolCalls": "summary_only",
+    "reasoning": "drop",
+    "assets": { "gcUnreferenced": true },
+    "scope": { "vendors": ["pi"], "olderThanDays": 30, "rootOnly": true },
+    "profile": "compact",
+    "retentionDays": 14
+  }
+}
+```
+
+A clear/evict example for an older-session sweep:
+
+```json
+{
+  "name": "Clear stale OpenCode sessions",
+  "rules": {
+    "mode": "clear",
+    "olderThanDays": 7,
+    "toolCalls": "drop_output",
+    "reasoning": "drop",
+    "retentionDays": 7
+  }
+}
+```
+
+- `POST /api/collection-policies/:id/preview` evaluates the policy without changing anything. Optional body fields (`sourceId`, `sessionIds`, `now`, `mode`) or `?source=` override the policy scope. Returns the policy, the resolved rules/profile/retention, and a preflight report (`supported`, `eligibleRoots`, `entries`, `skipped`, `counts`, `updatedAtRange`). Preview never evicts or imports.
+- `POST /api/collection-policies/:id/run` runs the policy. In `copy` mode (default) it copies eligible session trees into the Library (cleanup + import, no vendor deletion, works for all sources). In `clear` mode it executes the Move/Evict pipeline (preflight, staged backup pack, cleaned import, verification, vendor eviction, audit log) and requires an adapter with safe eviction. Optional body/query fields: `sourceId`, `sessionIds`, `dryRun`, `mode`, and `async` (`true` or `?async=1` returns `202` with a persistent job). `skipBackup` requires `confirmIrreversible: true` unless `dryRun` is set.
+- Preview and run require a Library; copy-mode runs work for every source, while clear-mode preview/run requires an adapter with safe eviction (otherwise `403`).
+
+### Standalone offline viewer
+
+`GET /standalone.html` serves a single self-contained HTML page assembled from the Vite-built Solid standalone viewer (`src/standalone/`), `public/styles.css`, and its bundled runtime (ZIP/tar.xz with no CDN). Drop a `.mbsksacc` file to view it completely offline. Run `bun run build` after standalone source changes so the route has fresh assets to inline.
+
+### Library, jobs, presets and retention APIs
+
+- `GET /api/sources`, `POST /api/sources/open` - source selection / open archive or vendor source
+- `GET /api/archives`, `POST /api/archives/preview`, `POST /api/archives/import`, `GET/DELETE /api/archives/:id`
+- `POST /api/import/vendor/preview` - non-mutating vendor import preview (`{ ok, mode, preflight, resolved }`)
+- `POST /api/import/vendor` - vendor import (defaults to sessions older than 7 days by last activity; `mode: "copy"` default for all sources, `mode: "clear"` for safe-eviction adapters; `async: true` returns `202` with a job)
+- `GET /api/assets/:sha256` - safely served asset bytes (`nosniff`, sandbox CSP)
+- `GET/PATCH /api/sessions/:id/metadata`, `GET/POST/PATCH/PUT /api/sessions/:id/tags`, `POST /api/sessions/:id/trash|restore|purge`
+- `GET/POST /api/tags`, `DELETE /api/tags/:id`
+- `GET/POST /api/cleanup/presets`, `GET/PATCH/DELETE /api/cleanup/presets/:id`, `GET /api/cleanup/transforms`, `POST /api/cleanup/preview|apply`
+- `POST /api/move/preflight`, `POST /api/move|/api/move/execute|/api/evict` (`async: true` creates a job)
+- `GET/POST /api/jobs`, `GET/DELETE /api/jobs/:id`, `POST /api/jobs/:id/retry` (recreates/starts a new job for failed/canceled `move-evict`, `collection-policy`, or `import-vendor` jobs; `202 { ok, job }`, `400` for active/unsupported jobs), SSE `GET /api/jobs/events` and `GET /api/jobs/:id/events`
+- `GET/POST /api/collection-policies`, `GET/PATCH/PUT/DELETE /api/collection-policies/:id`, `POST /api/collection-policies/:id/preview`, `POST /api/collection-policies/:id/run`
+- `GET /api/audits` (alias `/api/eviction-audits`)
+- `GET/POST /api/retention`, `POST /api/retention/cleanup`
+- `POST /api/export` - `{ format: "mbsksacc"|"json"|"md"|"html", profile?, presetId?, sessionIds?, projectIds?, includeSubagents?, deleteFromLibrary? }` (Library-only removal after successful export)
+- `GET /api/config` - includes `sourceId`, `sources`, `library`, capabilities and theme
+
+All read endpoints accept `?source=<sourceId>` to scope to a selected vendor source, opened archive or the Library. Non-GET vendor write and maintenance routes return `403`; archive/library routes and Move/Evict operate only through their supporting services and capability checks.
 
 ## Export
 
 ### Single Session
 
-In the message header, open the **Export ▾** menu to download a session as:
+In the message header, open the **Export** menu to download a session as:
 
-- **Markdown** (`.md`) — Human-readable export
-- **JSON** (`.json`) — Canonical versioned export document
-- **HTML** (`.html`) — Standalone rendered export
+- **Markdown** (`.md`) - Human-readable export
+- **JSON** (`.json`) - Canonical versioned export document
+- **HTML** (`.html`) - Standalone rendered export
+- **Archive** (`.mbsksacc`) - Canonical archive pack (optional cleanup preset; Library sources can remove the exported session with `deleteFromLibrary=1`)
 
-Served by `GET /api/sessions/:id/export?format=md|json|html`.
+Served by `GET /api/sessions/:id/export?format=md|json|html|mbsksacc`.
 
 The canonical JSON document is the source of truth for all vendors and renderers:
 
@@ -158,7 +287,7 @@ Each selected session is exported using the canonical document as `.json` and se
 
 ## Plugins
 
-Plugins are plain ES modules discovered from `public/plugins/` at startup (`GET /api/plugins`). Enable/disable them from the **Plugins** button — disabled plugins are remembered in `localStorage`.
+Plugins are plain ES modules discovered from `public/plugins/` at startup (`GET /api/plugins`). Enable/disable them from the **Plugins** button - disabled plugins are remembered in `localStorage`.
 
 See [`public/plugins/example.js`](public/plugins/example.js) for a complete working example.
 
@@ -192,10 +321,9 @@ OCV.define({
 
     // Add a bulk action shown when items are selected
     api.registerBulkAction({
-      id: "wipe",
-      label: "Delete selected",
-      danger: true,
-      write: true, // only shown/enabled in Edit mode
+      id: "archive-copy",
+      label: "Copy selected IDs",
+      danger: false,
       handler: async ({ projectIds, sessionIds, host }) => {
         /* ... */
       },
@@ -205,6 +333,8 @@ OCV.define({
 ```
 
 Every `register*` call returns an `unregister()` function. Registrations are automatically removed when the plugin is disabled.
+
+Plugins cannot write to live vendor sources. Legacy bulk/action helpers that target vendor data receive `403`; plugins should use archive/library endpoints or browser-side exports instead.
 
 ### Host Bridge
 
@@ -217,83 +347,121 @@ host.getSelection(); // { projectIds, sessionIds }
 host.clearSelection();
 host.api.getProjectSessions(projectId); // all sessions for a project
 host.api.getSessionDetail(sessionId); // { session, messages }
-host.api.deleteProject(id);
-host.api.deleteSession(id);
 host.download(name, content, mime); // download Blob/string
 host.createZip([{ name, data }]); // -> Blob (no external deps)
 host.refresh(); // reload projects/sessions
 ```
 
+Legacy `host.api.deleteProject`/`deleteSession` calls are still present for compatibility but return `403` against read-only live sources.
+
 ## How It Works
 
 ```text
-bin/cli.ts              → Composition root: flags/env, adapter/store, exporter, server
-server/launch.ts        → Direct server entry (resolves env and starts app)
-server/app.ts           → HTTP routing/static serving with injected store + exporter
-server/core/types.ts    → Canonical vendor-neutral model + port types
+bin/cli.ts              → Composition root: flags/env, startup sources, library, server
+server/launch.ts        → Direct server entry (resolves env and starts app; opens Library)
+server/startup.ts       → Discovers default sources, opens Library, builds SourceHub
+server/app.ts           → Manual Bun.serve router/static serving with injected store + exporter
+server/routes-extensions.ts → Archive/library/cleanup/move/jobs/SSE/retention/collection-policy routes
+server/core/types.ts    → Canonical vendor-neutral model + port/domain types
+server/core/ports.ts    → SessionStore, LibraryStore, Importer, ArchiveStore ports
 server/core/registry.ts → Adapter registry, auto-detection, external adapter loading
 server/core/export.ts   → Canonical JSON/Markdown/HTML exporter
 server/core/serialize.ts→ API compatibility serializers
-server/adapters/opencode-v1.ts → OpenCode v1 SQLite adapter (CRUD + maintenance)
+server/adapters/opencode-v1.ts → OpenCode v1 SQLite read adapter (+ safe eviction)
 server/adapters/opencode-v2.ts → OpenCode v2 SQLite read adapter
 server/adapters/antigravity.ts → Antigravity summaries DB + conversation DBs
 server/adapters/codecs/antigravity.ts → Versioned protobuf PayloadCodec
-server/adapters/pi.ts   → Pi JSONL session-tree adapter
-public/index.html       → Page shell (loads plugin-api.js + script.js)
-public/script.js        → Single-page app (vanilla JS, no framework)
+server/adapters/pi.ts   → Pi JSONL session-tree adapter (+ safe file eviction)
+server/adapters/archive.ts → Read-only archive/`.mbsksacc` adapter
+server/export/          → Canonical `.mbsksacc` manifest (Elysia t schema), codecs, importer, validation
+server/cleanup/         → Versioned cleanup engine (tools/reasoning/subagents/assets/scope)
+server/library/         → Drizzle schema/migrations, LibraryStore, archive/source/move/collection services
+server/library/collection-service.ts → Copy-mode collection preflight/import
+server/jobs/            → Persistent job manager + SSE progress
+server/standalone/      → Inlines Vite-built standalone JS/CSS into self-contained /standalone.html
+src/                    → SolidJS + TypeScript UI source (Vite)
+src/index.html          → UI source shell (Vite entry)
+src/main.tsx            → SolidJS bootstrap
+src/standalone/         → Solid offline archive viewer entry, parser and styles (Vite standalone build)
+src/api/                → Fetch client + response normalizers
+src/state/store.ts      → Solid signals for sources, projects, sessions, jobs, metadata
+src/components/         → Projects, sessions, messages, virtual list
+src/transcript/renderer.ts → Shared transcript rendering (Solid app + standalone viewer)
+public/index.html       → Built UI shell (output of Vite build)
+public/assets/          → Built UI assets (output of Vite build)
+public/standalone/index.html → Built standalone shell (inlined by the server route)
+public/transcript-renderer.js → Legacy UMD transcript renderer mirror
 public/plugin-api.js    → window.OCV plugin registry (+ ZIP helper)
 public/plugins/*.js     → Drop-in plugins
-public/styles.css       → Styles
+public/styles.css       → Styles (light + dark semantic tokens)
 ```
 
-1. Resolves the source and selects/detects an adapter/store (read-only unless `--write` on a writable vendor).
-2. Creates the canonical exporter and injects them into the HTTP app.
-3. Starts a Bun HTTP server on `localhost:3456` (or configured port).
-4. Serves the static SPA and a small JSON REST API.
-5. All data stays local — nothing leaves your machine.
+1. `createStartupSources` discovers OpenCode, Pi, and Antigravity defaults, opens each available source read-only, opens the App Library, and builds a SourceHub. An explicit `--source`/`--vendor` selects the active source.
+2. Creates the canonical exporter, Library/archive/job/move services, and injects them into the HTTP app.
+3. Starts a Bun HTTP server on `localhost:3456` (or configured port) using a manual `createHandler` router.
+4. Serves the built static UI and a JSON REST API; live vendor writes and maintenance routes return `403`.
+5. All data stays local - nothing leaves your machine.
+
+Elysia v2 is intentionally contained to `server/export/manifest.ts`, where its `t` schema helpers define the canonical `.mbsksacc` manifest schema and JSON Schema export. The HTTP layer stays on the manual `Bun.serve`/`createHandler` router so streaming, SSE, raw asset bytes, and custom route handlers keep their tested contract without introducing a second router.
 
 ## REST API
 
 ### Reads (always available)
 
-- `GET /api/projects` — List all projects
-- `GET /api/projects/:id/sessions?page=&limit=&q=&scope=` — Paginated/searchable sessions for a project
-- `GET /api/sessions/search?q=&scope=&page=&limit=` — Global session search
-- `GET /api/sessions/:id` — Session detail (session + messages + parts)
-- `GET /api/sessions/:id/subagents` — Subagent sessions for a parent session
-- `GET /api/sessions/:id/export?format=md|json|html` — Export a single session using the canonical document
-- `GET /api/parts/:id/image` — Extract base64 image from part data
-- `GET /api/events` — OpenCode event-log stats (totals, orphaned events, aggregates)
-- `GET /api/plugins` — List discovered plugins
-- `GET /api/config` — `{ write, vendor, label, capabilities }`
-- `GET /api/db` — Database size and reclaimable/free pages (SQLite writable vendors only)
+- `GET /api/projects` - List all projects
+- `GET /api/projects/:id/sessions?page=&limit=&q=&scope=` - Paginated/searchable sessions for a project
+- `GET /api/sessions/search?q=&scope=&page=&limit=` - Global session search
+- `GET /api/sessions/:id` - Session detail (session + messages + parts)
+- `GET /api/sessions/:id/subagents` - Subagent sessions for a parent session
+- `GET /api/sessions/:id/export?format=md|json|html|mbsksacc` - Export a single session using the canonical document (`.mbsksacc` supports cleanup presets and Library `deleteFromLibrary=1`)
+- `GET /api/parts/:id/image` - Extract base64 image from part data
+- `GET /api/events` - OpenCode event-log stats (totals, orphaned events, aggregates)
+- `GET /api/plugins` - List discovered plugins
+- `GET /api/config` - `{ write, vendor, label, capabilities, version, sourceId, theme, sources, library }`
+- `GET /api/db` - Database size and free pages for SQLite-backed stores that expose it
 
-### Writes (require `--write`/edit mode)
+### Writes and read-only behavior
 
-- **Projects**: `POST /api/projects`, `PATCH /api/projects/:id`, `PUT /api/projects/:id`, `DELETE /api/projects/:id`
-- **Sessions**: `POST /api/sessions`, `PATCH /api/sessions/:id`, `PUT /api/sessions/:id`, `DELETE /api/sessions/:id`
-- **Messages**: `POST /api/sessions/:id/messages`, `PATCH /api/messages/:id`, `PUT /api/messages/:id`, `DELETE /api/messages/:id`
-- **Parts**: `POST /api/messages/:id/parts`, `PATCH /api/parts/:id`, `PUT /api/parts/:id`, `DELETE /api/parts/:id`
+Live vendor write and maintenance routes are retained for compatibility but always return `403` with guidance to use archive/library Move/Evict:
+
+- **Projects**: `POST /api/projects`, `PATCH/PUT/DELETE /api/projects/:id`
+- **Sessions**: `POST /api/sessions`, `PATCH/PUT/DELETE /api/sessions/:id`
+- **Messages**: `POST /api/sessions/:id/messages`, `PATCH/PUT/DELETE /api/messages/:id`
+- **Parts**: `POST /api/messages/:id/parts`, `PATCH/PUT/DELETE /api/parts/:id`
 - **Maintenance**: `POST /api/vacuum`, `POST /api/checkpoint`, `POST /api/bulk-delete`, `POST /api/purge-events`
 
-IDs are generated server-side with typed prefixes (`proj_`, `ses_`, `msg_`, `prt_`) when omitted. Updates only apply whitelisted columns and auto-bump `time_updated`. Deletions cascade and also purge related OpenCode event log rows (`event`/`event_sequence`); `POST /api/purge-events` removes orphaned events left by external deletions.
+Mutable operations live under the archive/library APIs: imports, tags/metadata, trash/restore/purge, cleanup presets, collection policies, jobs, retention cleanup, and Move/Evict (`POST /api/move*`, `POST /api/evict`) for adapters that support safe eviction. See [Library, jobs, presets and retention APIs](#library-jobs-presets-and-retention-apis).
+
+## Frontend
+
+The production UI is a SolidJS + TypeScript single-page app under `src/`. Vite (`vite.config.ts`, root `src`) outputs the main shell and assets into `public/` (`public/index.html` plus `public/assets/`). A second Vite config (`vite.standalone.config.ts`) builds the Solid offline standalone viewer (`src/standalone/`) into `public/standalone/index.html` and `public/assets/standalone-*`; the server inlines those assets for `/standalone.html`. Shared static assets stay in `public/`: `plugin-api.js`, `styles.css`, and `plugins/`.
+
+```bash
+bun run dev:web    # Vite dev server (port 5174; proxies /api and /plugins to :3456)
+bun run build      # Build main Solid UI and standalone viewer into public/
+```
+
+The Vite dev server expects the Bun API server (`bun run dev` or `bun run start`) on `localhost:3456`. The UI is client-side rendered with Solid signals; fetch calls and normalization live in `src/api/`, shared state in `src/state/store.ts`, panels in `src/components/`, and transcript rendering in `src/transcript/renderer.ts`. `bun run typecheck` type-checks both the server and the frontend (`tsconfig.frontend.json`).
 
 ## Development
 
 ```bash
-# Watch mode (auto-reloads on changes)
+# Server watch mode (auto-reloads on changes)
 bun run dev
 
-# Production mode
+# Vite frontend dev server (proxies API to :3456)
+bun run dev:web
+
+# Production server
 bun run start
 
-# Enable edit mode in dev
-bun run dev -- --write
+# Build the SolidJS frontend and standalone viewer into public/
+bun run build
 
-# Type check
+# Type check server + frontend
 bun run typecheck
 
-# Run adapter/app tests
+# Run tests
 bun test
 ```
 
@@ -303,10 +471,10 @@ This repo uses **npm Trusted Publishing (OIDC)** and is fully automated with [re
 
 ### How it works
 
-1. **Commit with Conventional Commits** — Use `feat:`, `fix:`, `chore:`, `refactor:`, `docs:`, `perf:`, or `BREAKING CHANGE:` in your commit messages.
-2. **Merge to `main`** — release-please automatically opens (or updates) a **Release PR** that bumps `package.json`, updates `CHANGELOG.md`, and prepares the next semantic version.
-3. **Merge the Release PR** — release-please creates a GitHub Release and pushes the version tag (`vX.Y.Z`).
-4. **Auto-publish to npm** — `.github/workflows/publish.yml` triggers on `release: published` and runs `bun check`, optional build/test, and `npm publish --provenance --access public`.
+1. **Commit with Conventional Commits** - Use `feat:`, `fix:`, `chore:`, `refactor:`, `docs:`, `perf:`, or `BREAKING CHANGE:` in your commit messages.
+2. **Merge to `main`** - release-please automatically opens (or updates) a **Release PR** that bumps `package.json`, updates `CHANGELOG.md`, and prepares the next semantic version.
+3. **Merge the Release PR** - release-please creates a GitHub Release and pushes the version tag (`vX.Y.Z`).
+4. **Auto-publish to npm** - `.github/workflows/publish.yml` triggers on `release: published` and runs `bun check`, optional build/test, and `npm publish --provenance --access public`.
 
 No manual tag pushing is required for normal releases.
 
@@ -345,11 +513,11 @@ External adapters are loaded dynamically at startup. Capability flags automatica
 3. Run `bun run typecheck` before opening your PR to ensure type correctness.
 4. Keep PRs focused and clearly describe what changed and why.
 
-Questions, ideas, or bug reports are welcome — open an issue at [github.com/homescriptone/opencode-viewer-extended/issues](https://github.com/homescriptone/opencode-viewer-extended/issues).
+Questions, ideas, or bug reports are welcome - open an issue at [github.com/homescriptone/opencode-viewer-extended/issues](https://github.com/homescriptone/opencode-viewer-extended/issues).
 
 ## Credits
 
-Maintained by [homescriptone Solutions Ltd](https://github.com/homescriptone). Built on [opencode-viewer](https://github.com/leeweisern/opencode-viewer) by [leeweisern](https://github.com/leeweisern) — thank you.
+Maintained by [homescriptone Solutions Ltd](https://github.com/homescriptone). Built on [opencode-viewer](https://github.com/leeweisern/opencode-viewer) by [leeweisern](https://github.com/leeweisern) - thank you.
 
 ## License
 

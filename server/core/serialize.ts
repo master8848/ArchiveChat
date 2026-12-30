@@ -2,7 +2,7 @@ import type { JsonObject, Message, Part, Project, Session } from "./types";
 
 export function projectToApi(project: Project): JsonObject {
   const raw = project.raw ?? {};
-  return {
+  const result: JsonObject = {
     ...raw,
     id: project.id,
     worktree: project.worktree,
@@ -14,6 +14,10 @@ export function projectToApi(project: Project): JsonObject {
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
   };
+  if (project.logicalId) result.logicalId = project.logicalId;
+  if (project.provenance) result.provenance = project.provenance;
+  if (project.sessionCount !== undefined) result.sessionCount = project.sessionCount;
+  return result;
 }
 
 export function sessionToApi(session: Session): JsonObject {
@@ -46,6 +50,14 @@ export function sessionToApi(session: Session): JsonObject {
     result.source_path = session.sourcePath;
   }
   if (session.vendorMeta !== undefined) result.vendorMeta = session.vendorMeta;
+  if (session.logicalId !== undefined) result.logicalId = session.logicalId;
+  if (session.lifecycle !== undefined) result.lifecycle = session.lifecycle;
+  if (session.hidden !== undefined) result.hidden = session.hidden;
+  if (session.trashed !== undefined) result.trashed = session.trashed;
+  if (session.starred !== undefined) result.starred = session.starred;
+  if (session.pinned !== undefined) result.pinned = session.pinned;
+  if (session.tags !== undefined) result.tags = session.tags;
+  if (session.provenance !== undefined) result.provenance = session.provenance;
   if (session.branches !== undefined) {
     result.branches = session.branches.map((branch) => ({
       id: branch.id,

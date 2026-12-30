@@ -1,19 +1,11 @@
 #!/usr/bin/env bun
 
-import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 
-import {
-  createDefaultRegistry,
-  defaultAntigravityDir,
-  defaultOpenCodeDb,
-  defaultPiDir,
-  normalizeVendorName,
-  openStore,
-  parseSourceString,
-} from "../server/adapters/index";
+import { normalizeVendorName } from "../server/adapters/index";
 import { startServer } from "../server/app";
-import { AdapterRegistry, StoreError } from "../server/core/registry";
+import { StoreError } from "../server/core/registry";
+import { createStartupSources } from "../server/startup";
 
 const { values } = parseArgs({
   options: {
@@ -25,6 +17,7 @@ const { values } = parseArgs({
     vendor: { type: "string" },
     schema: { type: "string" },
     source: { type: "string" },
+    "library-dir": { type: "string" },
     "adapters-dir": { type: "string" },
   },
   strict: false,
@@ -42,15 +35,19 @@ if (values.help) {
     --vendor <vendor>      Adapter/vendor: opencode (auto), opencode-v1, opencode-v2,
                            pi, antigravity (or a custom adapter name)
     --schema <v1|v2>       Shorthand for --vendor opencode-v1 / opencode-v2
-    --source <path>        Source path, or kind:path (sqlite:, directory:, jsonl-dir:, custom:)
+    --source <path>        Explicit source path, or kind:path (sqlite:, directory:, jsonl-dir:, custom:)
     --db <path>            Shorthand for --source sqlite:<path> (OpenCode database)
+    --library-dir <dir>    App Library directory (default: XDG_DATA_HOME/legacy-chats)
     --adapters-dir <dir>   Directory of extra adapter modules (or OCV_ADAPTERS_DIR)
-    --write                Enable edit mode where supported. Off by default.
     --no-open              Don't auto-open browser
     -h, --help             Show this help
 
   Environment:
-    OCV_VENDOR, OCV_SOURCE, OCV_DB_PATH, OCV_PORT, OCV_WRITE, OCV_ADAPTERS_DIR
+    OCV_VENDOR, OCV_SOURCE, OCV_DB_PATH, OCV_PORT, OCV_ADAPTERS_DIR, OCV_LIBRARY_PATH
+
+  Live vendor sources are always read-only. Default OpenCode, Pi, and Antigravity
+  sources are discovered at startup alongside the App Library; explicit source flags
+  take precedence as the active source.
 
   Requires Bun runtime (uses bun:sqlite).
 `);
@@ -63,66 +60,31 @@ const rawVendor =
   (values.schema ? `v${String(values.schema).replace(/^v/i, "")}` : undefined) ??
   process.env.OCV_VENDOR;
 const vendor = normalizeVendorName(rawVendor);
-const write = Boolean(values.write) || process.env.OCV_WRITE === "1";
 const adaptersDir = (values["adapters-dir"] as string | undefined) ?? process.env.OCV_ADAPTERS_DIR;
-
-function defaultSource() {
-  if (vendor === "pi" || vendor === "pi-agent") {
-    return `jsonl-dir:${defaultPiDir()}`;
-  }
-  if (vendor === "antigravity" || vendor === "agy") {
-    return `directory:${defaultAntigravityDir()}`;
-  }
-  const dbPath = process.env.OCV_DB_PATH || defaultOpenCodeDb();
-  return `sqlite:${dbPath}`;
+const libraryDir = values["library-dir"] as string | undefined;
+const legacyWrite =
+  Boolean(values.write) || ["1", "true"].includes(String(process.env.OCV_WRITE ?? "").toLowerCase());
+if (legacyWrite) {
+  console.warn("Ignoring --write/OCV_WRITE: live vendor sources are always read-only.");
 }
 
 const sourceString =
   (values.source as string | undefined) ??
   (values.db ? `sqlite:${String(values.db)}` : undefined) ??
   process.env.OCV_SOURCE ??
-  (vendor ? defaultSource() : `sqlite:${process.env.OCV_DB_PATH || defaultOpenCodeDb()}`);
+  undefined;
 
-const source = parseSourceString(sourceString, vendor);
-if (!source) {
-  console.error("No source resolved.");
-  process.exit(1);
-}
-
-if (source.kind === "sqlite" && !existsSync(source.path) && !vendor) {
-  console.error(`\n  ✗ OpenCode database not found at: ${source.path}\n`);
-  console.error("  Make sure OpenCode is installed and has been run at least once,");
-  console.error(
-    "  or specify a vendor/source: --vendor pi | antigravity | opencode-v1 | opencode-v2",
-  );
-  console.error("  or a custom path: bunx opencode-viewer --db /path/to/opencode.db\n");
-  process.exit(1);
-}
-
-// Validate custom adapter directory early for clearer errors.
-if (adaptersDir) {
-  const registry = createDefaultRegistry();
-  const { loadExternalAdapters } = await import("../server/core/registry");
-  await loadExternalAdapters(registry, adaptersDir);
-  if (vendor && !registry.find(vendor)) {
-    console.error(
-      `Unknown vendor "${vendor}". Available vendors: ${registry.vendors().join(", ")}`,
-    );
-    process.exit(1);
-  }
-} else if (vendor) {
-  const registry: AdapterRegistry = createDefaultRegistry();
-  if (!registry.find(vendor)) {
-    console.error(
-      `Unknown vendor "${vendor}". Available vendors: ${registry.vendors().join(", ")}`,
-    );
-    process.exit(1);
-  }
-}
-
-let store;
+let startup;
 try {
-  store = await openStore({ vendor, source, write, adaptersDir });
+  startup = await createStartupSources({
+    vendor,
+    sourceString,
+    adaptersDir,
+    defaultOverrides: process.env.OCV_DB_PATH
+      ? { opencodeDb: process.env.OCV_DB_PATH }
+      : undefined,
+    libraryDir,
+  });
 } catch (error) {
   const message =
     error instanceof StoreError || error instanceof Error ? error.message : String(error);
@@ -130,7 +92,13 @@ try {
   process.exit(1);
 }
 
-startServer({ store, write, port });
+startServer({
+  store: startup.primaryStore,
+  port,
+  library: startup.library,
+  sourceHub: startup.hub,
+  fullMode: true,
+});
 
 if (!values["no-open"]) {
   const url = `http://localhost:${port}`;

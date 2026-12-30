@@ -1,0 +1,305 @@
+import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
+export const packs = sqliteTable("packs", {
+  id: text("id").primaryKey(),
+  hash: text("hash").notNull().unique(),
+  filename: text("filename").notNull(),
+  profile: text("profile").notNull(),
+  container: text("container").notNull(),
+  formatVersion: integer("format_version").notNull(),
+  schemaVersion: integer("schema_version").notNull(),
+  scope: text("scope").notNull(),
+  vendorsJson: text("vendors_json").notNull(),
+  projectCount: integer("project_count").notNull().default(0),
+  sessionCount: integer("session_count").notNull().default(0),
+  messageCount: integer("message_count").notNull().default(0),
+  eventCount: integer("event_count").notNull().default(0),
+  assetCount: integer("asset_count").notNull().default(0),
+  byteSize: integer("byte_size").notNull().default(0),
+  importedAt: text("imported_at").notNull(),
+  sourceMetaJson: text("source_meta_json").notNull().default("{}"),
+  origin: text("origin").notNull().default("import"),
+  retentionUntil: text("retention_until"),
+  cleanupJson: text("cleanup_json"),
+  deletedAt: text("deleted_at"),
+});
+
+export const projects = sqliteTable(
+  "projects",
+  {
+    id: text("id").primaryKey(),
+    packId: text("pack_id").references(() => packs.id, { onDelete: "set null" }),
+    vendorProjectId: text("vendor_project_id").notNull(),
+    logicalId: text("logical_id"),
+    name: text("name").notNull(),
+    worktree: text("worktree").notNull(),
+    iconColor: text("icon_color"),
+    createdAt: integer("created_at"),
+    updatedAt: integer("updated_at"),
+    vendorMetaJson: text("vendor_meta_json"),
+    adapter: text("adapter"),
+    sourceId: text("source_id"),
+    provenanceJson: text("provenance_json"),
+    metadataJson: text("metadata_json"),
+  },
+  (table) => [
+    index("projects_pack_id_idx").on(table.packId),
+    index("projects_logical_id_idx").on(table.logicalId),
+  ],
+);
+
+export const sessions = sqliteTable(
+  "sessions",
+  {
+    id: text("id").primaryKey(),
+    packId: text("pack_id")
+      .notNull()
+      .references(() => packs.id, { onDelete: "cascade" }),
+    projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
+    parentId: text("parent_id"),
+    parentCallId: text("parent_call_id"),
+    relation: text("relation"),
+    title: text("title"),
+    summary: text("summary"),
+    directory: text("directory"),
+    status: text("status"),
+    vendor: text("vendor").notNull(),
+    sourcePath: text("source_path"),
+    createdAt: integer("created_at"),
+    updatedAt: integer("updated_at"),
+    vendorMetaJson: text("vendor_meta_json"),
+    logicalId: text("logical_id"),
+    originVendorSessionId: text("origin_vendor_session_id"),
+    originVendorProjectId: text("origin_vendor_project_id"),
+    adapter: text("adapter"),
+    sourceId: text("source_id"),
+    provenanceJson: text("provenance_json"),
+    lifecycle: text("lifecycle").notNull().default("imported"),
+    hiddenAt: integer("hidden_at"),
+    trashedAt: integer("trashed_at"),
+    purgedAt: integer("purged_at"),
+    evictedAt: integer("evicted_at"),
+    starred: integer("starred").notNull().default(0),
+    pinned: integer("pinned").notNull().default(0),
+    importedAt: text("imported_at"),
+  },
+  (table) => [
+    index("sessions_pack_id_idx").on(table.packId),
+    index("sessions_project_id_idx").on(table.projectId),
+    index("sessions_parent_id_idx").on(table.parentId),
+    index("sessions_logical_id_idx").on(table.logicalId),
+  ],
+);
+
+export const events = sqliteTable(
+  "events",
+  {
+    id: text("id").primaryKey(),
+    packId: text("pack_id")
+      .notNull()
+      .references(() => packs.id, { onDelete: "cascade" }),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    ordinal: integer("ordinal").notNull(),
+    kind: text("kind").notNull(),
+    createdAt: integer("created_at"),
+    dataJson: text("data_json").notNull(),
+    vendorMetaJson: text("vendor_meta_json"),
+  },
+  (table) => [
+    index("events_pack_id_idx").on(table.packId),
+    index("events_session_id_idx").on(table.sessionId),
+  ],
+);
+
+export const messages = sqliteTable(
+  "messages",
+  {
+    id: text("id").primaryKey(),
+    packId: text("pack_id")
+      .notNull()
+      .references(() => packs.id, { onDelete: "cascade" }),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    parentId: text("parent_id"),
+    ordinal: integer("ordinal").notNull(),
+    role: text("role"),
+    kind: text("kind").notNull(),
+    modelId: text("model_id"),
+    providerId: text("provider_id"),
+    agent: text("agent"),
+    usageJson: text("usage_json"),
+    createdAt: integer("created_at"),
+    updatedAt: integer("updated_at"),
+    vendorMetaJson: text("vendor_meta_json"),
+  },
+  (table) => [
+    index("messages_pack_id_idx").on(table.packId),
+    index("messages_session_id_idx").on(table.sessionId),
+    index("messages_parent_id_idx").on(table.parentId),
+  ],
+);
+
+export const parts = sqliteTable(
+  "parts",
+  {
+    id: text("id").primaryKey(),
+    packId: text("pack_id")
+      .notNull()
+      .references(() => packs.id, { onDelete: "cascade" }),
+    messageId: text("message_id")
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    ordinal: integer("ordinal").notNull(),
+    type: text("type").notNull(),
+    textContent: text("text_content"),
+    toolCallId: text("tool_call_id"),
+    toolName: text("tool_name"),
+    assetSha256: text("asset_sha256"),
+    dataJson: text("data_json").notNull(),
+  },
+  (table) => [
+    index("parts_pack_id_idx").on(table.packId),
+    index("parts_message_id_idx").on(table.messageId),
+    index("parts_session_id_idx").on(table.sessionId),
+    index("parts_asset_sha256_idx").on(table.assetSha256),
+  ],
+);
+
+export const assets = sqliteTable("assets", {
+  sha256: text("sha256").primaryKey(),
+  mime: text("mime").notNull(),
+  size: integer("size").notNull(),
+  ext: text("ext").notNull(),
+  name: text("name"),
+  storagePath: text("storage_path"),
+  createdAt: text("created_at").notNull(),
+});
+
+export const settings = sqliteTable("settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const tags = sqliteTable("tags", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  color: text("color"),
+  createdAt: text("created_at").notNull(),
+});
+
+export const sessionTags = sqliteTable(
+  "session_tags",
+  {
+    tagId: text("tag_id")
+      .notNull()
+      .references(() => tags.id, { onDelete: "cascade" }),
+    logicalSessionId: text("logical_session_id").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tagId, table.logicalSessionId] }),
+    index("session_tags_logical_idx").on(table.logicalSessionId),
+  ],
+);
+
+export const sessionMetadata = sqliteTable("session_metadata", {
+  logicalSessionId: text("logical_session_id").primaryKey(),
+  starred: integer("starred").notNull().default(0),
+  pinned: integer("pinned").notNull().default(0),
+  hidden: integer("hidden").notNull().default(0),
+  trashed: integer("trashed").notNull().default(0),
+  lifecycle: text("lifecycle").notNull().default("imported"),
+  note: text("note"),
+  provenanceJson: text("provenance_json").notNull().default("{}"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const cleanupPresets = sqliteTable("cleanup_presets", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  version: integer("version").notNull().default(1),
+  rulesJson: text("rules_json").notNull(),
+  builtin: integer("builtin").notNull().default(0),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const cleanupTransforms = sqliteTable(
+  "cleanup_transforms",
+  {
+    id: text("id").primaryKey(),
+    presetId: text("preset_id").notNull(),
+    presetVersion: integer("preset_version").notNull().default(1),
+    packId: text("pack_id"),
+    sourceHash: text("source_hash").notNull(),
+    summaryJson: text("summary_json").notNull(),
+    scopeJson: text("scope_json").notNull().default("{}"),
+    appliedAt: text("applied_at").notNull(),
+  },
+  (table) => [index("cleanup_transforms_preset_idx").on(table.presetId)],
+);
+
+export const collectionPolicies = sqliteTable("collection_policies", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  rulesJson: text("rules_json").notNull(),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const jobs = sqliteTable(
+  "jobs",
+  {
+    id: text("id").primaryKey(),
+    type: text("type").notNull(),
+    status: text("status").notNull(),
+    progress: integer("progress").notNull().default(0),
+    total: integer("total").notNull().default(0),
+    message: text("message").notNull().default(""),
+    error: text("error"),
+    payloadJson: text("payload_json").notNull().default("{}"),
+    resultJson: text("result_json"),
+    createdAt: text("created_at").notNull(),
+    startedAt: text("started_at"),
+    updatedAt: text("updated_at").notNull(),
+    completedAt: text("completed_at"),
+    canceledAt: text("canceled_at"),
+  },
+  (table) => [index("jobs_status_idx").on(table.status)],
+);
+
+export const evictionAudits = sqliteTable("eviction_audits", {
+  id: text("id").primaryKey(),
+  sourceId: text("source_id").notNull(),
+  adapter: text("adapter").notNull(),
+  vendor: text("vendor").notNull(),
+  sessionIdsJson: text("session_ids_json").notNull(),
+  countsJson: text("counts_json").notNull().default("{}"),
+  manifestHash: text("manifest_hash"),
+  backupPackId: text("backup_pack_id"),
+  targetPackId: text("target_pack_id"),
+  status: text("status").notNull(),
+  error: text("error"),
+  resultsJson: text("results_json").notNull().default("{}"),
+  startedAt: text("started_at").notNull(),
+  completedAt: text("completed_at"),
+});
+
+export const packRetention = sqliteTable("pack_retention", {
+  id: text("id").primaryKey(),
+  packId: text("pack_id").notNull(),
+  kind: text("kind").notNull().default("import"),
+  retainUntil: text("retain_until"),
+  status: text("status").notNull().default("active"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});

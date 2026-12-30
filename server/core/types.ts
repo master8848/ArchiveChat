@@ -1,10 +1,20 @@
 export type JsonObject = Record<string, unknown>;
 
-export type SourceKind = "sqlite" | "directory" | "jsonl-dir" | "custom";
+export type SourceKind = "sqlite" | "directory" | "jsonl-dir" | "archive" | "library" | "custom";
+
+export type Source =
+  | { kind: "sqlite"; path: string; schemaHint?: "v1" | "v2" | "auto" }
+  | { kind: "directory"; path: string }
+  | { kind: "jsonl-dir"; path: string }
+  | { kind: "archive"; path: string }
+  | { kind: "library"; path?: string }
+  | { kind: "custom"; path: string; adapter: string };
 
 export type SourceDescriptor = {
   kind: SourceKind;
   path: string;
+  schemaHint?: "v1" | "v2" | "auto";
+  adapter?: string;
   [key: string]: unknown;
 };
 
@@ -20,6 +30,7 @@ export type Capabilities = {
   vacuum: boolean;
   checkpoint: boolean;
   live: boolean;
+  evict?: boolean;
 };
 
 export type Project = {
@@ -29,7 +40,11 @@ export type Project = {
   iconColor: string | null;
   createdAt: number | null;
   updatedAt: number | null;
+  vendorMeta?: JsonObject;
   raw?: JsonObject;
+  logicalId?: string;
+  provenance?: JsonObject;
+  sessionCount?: number;
 };
 
 export type SessionBranch = {
@@ -40,10 +55,16 @@ export type SessionBranch = {
   messages: Message[];
 };
 
+export type SessionLifecycle = "imported" | "evicted" | "hidden" | "trashed" | "purged";
+
 export type Session = {
   id: string;
   projectId: string | null;
   parentId: string | null;
+  parentCallId?: string | null;
+  relation?: string | null;
+  status?: string | null;
+  vendor?: string;
   title: string | null;
   summary: string | null;
   directory: string | null;
@@ -55,6 +76,24 @@ export type Session = {
   projectName?: string | null;
   projectWorktree?: string | null;
   raw?: JsonObject;
+  logicalId?: string;
+  lifecycle?: SessionLifecycle;
+  hidden?: boolean;
+  trashed?: boolean;
+  starred?: boolean;
+  pinned?: boolean;
+  tags?: string[];
+  provenance?: JsonObject;
+};
+
+export type SessionEvent = {
+  id: string;
+  sessionId: string;
+  ordinal: number;
+  kind: string;
+  createdAt: number | null;
+  data: JsonObject;
+  vendorMeta?: JsonObject;
 };
 
 export type PartBase = {
@@ -84,15 +123,21 @@ export type ToolPart = PartBase & {
   output?: unknown;
   status?: string | null;
   content?: unknown;
+  error?: unknown;
   executed?: boolean | null;
   state?: JsonObject;
 };
 
 export type FilePart = PartBase & {
   type: "file";
+  assetId?: string | null;
+  name?: string | null;
   filename?: string | null;
   mime?: string | null;
   mimeType?: string | null;
+  size?: number | null;
+  sha256?: string | null;
+  path?: string | null;
   url?: string | null;
   filenameFallback?: string | null;
   hasImage?: boolean;
@@ -101,9 +146,14 @@ export type FilePart = PartBase & {
 
 export type AttachmentPart = PartBase & {
   type: "attachment";
+  assetId?: string | null;
+  name?: string | null;
   filename?: string | null;
   mime?: string | null;
   mimeType?: string | null;
+  size?: number | null;
+  sha256?: string | null;
+  path?: string | null;
   url?: string | null;
   hasImage?: boolean;
 };
@@ -122,7 +172,13 @@ export type UnknownPart = PartBase & {
 };
 
 export type Part =
-  TextPart | ReasoningPart | ToolPart | FilePart | AttachmentPart | ControlPart | UnknownPart;
+  | TextPart
+  | ReasoningPart
+  | ToolPart
+  | FilePart
+  | AttachmentPart
+  | ControlPart
+  | UnknownPart;
 
 export type Message = {
   id: string;
@@ -138,11 +194,21 @@ export type Message = {
   agent?: string | null;
   cost?: number | null;
   tokens?: unknown;
+  usage?: JsonObject | null;
   parts: Part[];
   title?: string | null;
   summary?: string | null;
   directory?: string | null;
+  vendorMeta?: JsonObject;
   raw?: JsonObject;
+};
+
+export type Transcript = {
+  session: Session;
+  events: SessionEvent[];
+  messages: Message[];
+  branches: SessionBranch[];
+  subagents: Session[];
 };
 
 export type Scope = "all" | "user" | "assistant";
@@ -156,6 +222,9 @@ export type PageQuery = {
 export type SessionQuery = PageQuery & {
   q?: string;
   scope?: Scope;
+  includeHidden?: boolean;
+  includeTrashed?: boolean;
+  includePurged?: boolean;
 };
 
 export type SessionPage = {
@@ -208,6 +277,7 @@ export type ExportDocument = {
   project: Project | null;
   session: Session;
   messages: Message[];
+  events?: SessionEvent[];
   subagents: SubagentExport[];
   attachments: ExportAttachment[];
   vendorMeta: JsonObject;
@@ -217,6 +287,7 @@ export type ExportDocument = {
 export type SubagentExport = {
   session: Session;
   messages: Message[];
+  events?: SessionEvent[];
   subagents: SubagentExport[];
   attachments?: ExportAttachment[];
 };
@@ -230,12 +301,388 @@ export type ExportAttachment = {
   filename?: string | null;
   mime?: string | null;
   size?: number;
+  sha256?: string;
   dataUri?: string;
+};
+
+export type MbsksaccProfile = "readable" | "compact";
+export type MbsksaccContainer = "zip" | "tar.xz";
+export type MbsksaccScope = "session" | "library";
+
+export type MbsksaccCompression = {
+  codec: "deflate" | "xz";
+  level?: number;
+  preset?: string;
+};
+
+export type CanonicalProject = {
+  id: string;
+  name: string;
+  worktree: string;
+  iconColor?: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  vendorMeta?: JsonObject;
+  logicalId?: string;
+  provenance?: JsonObject;
+};
+
+export type CanonicalSession = {
+  type: "session";
+  id: string;
+  projectId: string | null;
+  parentId: string | null;
+  parentCallId?: string | null;
+  relation?: string | null;
+  title: string | null;
+  summary?: string | null;
+  directory?: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  status?: string | null;
+  vendor: string;
+  sourcePath?: string;
+  vendorMeta?: JsonObject;
+  logicalId?: string;
+  lifecycle?: SessionLifecycle;
+  hidden?: boolean;
+  trashed?: boolean;
+  starred?: boolean;
+  pinned?: boolean;
+  tags?: string[];
+  provenance?: JsonObject;
+};
+
+export type CanonicalEvent = {
+  type: "event";
+  id: string;
+  sessionId?: string;
+  ordinal: number;
+  kind: string;
+  createdAt: string | null;
+  data: JsonObject;
+  vendorMeta?: JsonObject;
+};
+
+export type CanonicalPart =
+  | { type: "text"; id?: string; text: string; vendorMeta?: JsonObject }
+  | { type: "reasoning"; id?: string; text: string; vendorMeta?: JsonObject }
+  | {
+      type: "tool";
+      id?: string;
+      callId?: string | null;
+      name: string;
+      input?: unknown;
+      output?: unknown;
+      status?: string | null;
+      content?: unknown;
+      error?: unknown;
+      vendorMeta?: JsonObject;
+    }
+  | {
+      type: "file" | "attachment";
+      id?: string;
+      assetId?: string | null;
+      name?: string | null;
+      mime?: string | null;
+      size?: number | null;
+      sha256?: string | null;
+      path?: string | null;
+      vendorMeta?: JsonObject;
+    }
+  | {
+      type: "patch" | "step" | "snapshot" | "control" | "compaction" | "agent" | "retry";
+      id?: string;
+      text?: string;
+      summary?: string;
+      hash?: string;
+      files?: string[];
+      data?: JsonObject;
+      vendorMeta?: JsonObject;
+    }
+  | { type: string; id?: string; [key: string]: unknown };
+
+export type CanonicalMessage = {
+  type: "message";
+  id: string;
+  sessionId?: string;
+  parentId: string | null;
+  ordinal: number;
+  role: string | null;
+  kind: string;
+  modelId?: string | null;
+  providerId?: string | null;
+  agent?: string | null;
+  usage?: JsonObject | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  parts: CanonicalPart[];
+  vendorMeta?: JsonObject;
+};
+
+export type ManifestProjectIndex = {
+  id: string;
+  name: string;
+  worktree: string;
+  sessionCount: number;
+};
+
+export type ManifestSessionIndex = {
+  id: string;
+  projectId: string | null;
+  parentId: string | null;
+  title: string | null;
+  vendor: string;
+  path: string;
+  messageCount: number;
+  eventCount: number;
+  createdAt: string | null;
+  updatedAt: string | null;
+};
+
+export type ManifestAssetIndex = {
+  sha256: string;
+  path: string;
+  mime: string;
+  size: number;
+  name?: string | null;
+};
+
+export type CleanupToolMode = "keep_full" | "summary_only" | "drop_output" | "drop";
+
+export type CleanupRules = {
+  toolCalls?: CleanupToolMode;
+  reasoning?: "keep" | "drop";
+  subagents?: {
+    reasoning?: "keep" | "drop";
+    toolCalls?: CleanupToolMode;
+    collapseTranscript?: boolean;
+    dropEvents?: boolean;
+    keepNested?: boolean;
+  };
+  assets?: {
+    gcUnreferenced?: boolean;
+  };
+  scope?: {
+    projectIds?: string[];
+    vendors?: string[];
+    sessionIds?: string[];
+    tags?: string[];
+    olderThanDays?: number;
+    rootOnly?: boolean;
+    includeSubagents?: boolean;
+  };
+};
+
+export type CleanupTransformSummary = {
+  presetId: string;
+  presetName?: string;
+  presetVersion: number;
+  appliedAt: string;
+  operations: string[];
+  counts: {
+    toolCalls: number;
+    reasoning: number;
+    messages: number;
+    events: number;
+    assets: number;
+    subagentMessages: number;
+  };
+  beforeBytes: number;
+  afterBytes: number;
+  removedBytes: number;
+  sourceSnapshotHash: string;
+};
+
+export type MbsksaccManifest = {
+  format: "mbsksacc";
+  formatVersion: 1;
+  schemaVersion: 1;
+  profile: MbsksaccProfile;
+  container: MbsksaccContainer;
+  compression: MbsksaccCompression;
+  scope: MbsksaccScope;
+  exportedAt: string;
+  exporter: { name: string; version: string };
+  source: {
+    vendors: string[];
+    kind: string;
+  };
+  counts: {
+    projects: number;
+    sessions: number;
+    messages: number;
+    events?: number;
+    assets: number;
+  };
+  index: {
+    projects: ManifestProjectIndex[];
+    sessions: ManifestSessionIndex[];
+    assets: ManifestAssetIndex[];
+  };
+  cleanup?: CleanupTransformSummary;
+  provenance?: JsonObject;
+};
+
+export type ArchivePackEntry = {
+  path: string;
+  data: Uint8Array;
+  compress?: boolean;
+};
+
+export type LibraryPackRecord = {
+  id: string;
+  hash: string;
+  filename: string;
+  profile: MbsksaccProfile;
+  container: MbsksaccContainer;
+  formatVersion: number;
+  schemaVersion: number;
+  scope: MbsksaccScope;
+  vendors: string[];
+  projectCount: number;
+  sessionCount: number;
+  messageCount: number;
+  eventCount: number;
+  assetCount: number;
+  byteSize: number;
+  importedAt: string;
+  sourceMeta: JsonObject;
+  origin?: string;
+  retentionUntil?: string | null;
+  cleanup?: CleanupTransformSummary | null;
+  deletedAt?: string | null;
+};
+
+export type ValidationIssue = {
+  severity: "warning" | "error";
+  code: string;
+  message: string;
+  sessionId?: string;
+  entry?: string;
+  line?: number;
+  recordIndex?: number;
+};
+
+export type SessionEvictionResult = {
+  evicted: string[];
+  failed: Array<{ sessionId: string; error: string }>;
+};
+
+export type LibraryTag = {
+  id: string;
+  name: string;
+  color: string | null;
+  createdAt: string;
+};
+
+export type LibrarySessionMetadata = {
+  logicalSessionId: string;
+  starred: boolean;
+  pinned: boolean;
+  hidden: boolean;
+  trashed: boolean;
+  lifecycle: SessionLifecycle;
+  note: string | null;
+  createdAt: string;
+  updatedAt: string;
+  tags: string[];
+  provenance: JsonObject;
+};
+
+export type CleanupPresetRecord = {
+  id: string;
+  name: string;
+  description: string;
+  version: number;
+  rules: CleanupRules;
+  builtin: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type CleanupTransformRecord = {
+  id: string;
+  presetId: string;
+  presetVersion: number;
+  packId: string | null;
+  sourceHash: string;
+  summary: CleanupTransformSummary;
+  scope: JsonObject;
+  appliedAt: string;
+};
+
+export type CollectionPolicyRecord = {
+  id: string;
+  name: string;
+  rules: JsonObject;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type EvictionAuditRecord = {
+  id: string;
+  sourceId: string;
+  adapter: string;
+  vendor: string;
+  sessionIds: string[];
+  counts: JsonObject;
+  manifestHash: string | null;
+  backupPackId: string | null;
+  targetPackId: string | null;
+  status: string;
+  error: string | null;
+  results: JsonObject;
+  startedAt: string;
+  completedAt: string | null;
+};
+
+export type JobStatus = "queued" | "running" | "completed" | "failed" | "canceled";
+
+export type JobRecord = {
+  id: string;
+  type: string;
+  status: JobStatus;
+  progress: number;
+  total: number;
+  message: string;
+  error: string | null;
+  payload: JsonObject;
+  result: JsonObject | null;
+  createdAt: string;
+  startedAt: string | null;
+  updatedAt: string;
+  completedAt: string | null;
+  canceledAt: string | null;
+};
+
+export type StoredAsset = {
+  sha256: string;
+  mime: string;
+  size: number;
+  ext: string;
+  name: string | null;
+  storagePath: string | null;
+  data?: Uint8Array;
+};
+
+export type SourceRegistration = {
+  id: string;
+  vendor: string;
+  label: string;
+  kind: SourceKind;
+  path: string;
+  available: boolean;
+  isDefault: boolean;
+  readOnly: boolean;
+  capabilities: Capabilities;
+  error?: string;
 };
 
 export type AdapterDefinition = {
   vendor: string;
   label: string;
+  kind?: SourceKind;
   description?: string;
   aliases?: string[];
   detect?: (source: SourceDescriptor) => boolean | Promise<boolean>;
@@ -255,17 +702,23 @@ export type AdapterContext = {
 export type SessionStore = {
   id: string;
   label: string;
+  kind?: SourceKind;
   source: SourceDescriptor;
   capabilities: Capabilities;
 
   listProjects(): Promise<Project[]>;
   getProject?(id: string): Promise<Project | null>;
   listProjectSessions(projectId: string, query: SessionQuery): Promise<SessionPage>;
+  listSessions?(projectId?: string): Promise<Session[]>;
   searchSessions(query: SessionQuery): Promise<SessionPage>;
   getSession(sessionId: string): Promise<Session | null>;
   getTranscript(sessionId: string): Promise<Message[]>;
+  listEvents?(sessionId: string): Promise<SessionEvent[]>;
+  getFullTranscript?(sessionId: string): Promise<Transcript | null>;
   listSubagents(sessionId: string): Promise<Session[]>;
+  getSubagents?(sessionId: string): Promise<Session[]>;
   getPartImage?(partId: string): Promise<ImagePayload | null>;
+  getAsset?(sha256: string): Promise<StoredAsset | null>;
 
   createProject?(fields: JsonObject): Promise<{ id: string }>;
   updateProject?(id: string, fields: JsonObject): Promise<number>;
@@ -303,6 +756,11 @@ export type SessionStore = {
     checkpointedPages: number;
     walSize: number;
   }>;
+
+  evictSessions?(
+    sessionIds: string[],
+    options?: { includeSubagents?: boolean },
+  ): Promise<SessionEvictionResult>;
 
   close?(): void;
 };

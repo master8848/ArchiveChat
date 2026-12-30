@@ -12,14 +12,16 @@ import type {
   Part,
   Project,
   Session,
+  SessionEvent,
   SessionPage,
   SessionQuery,
   SessionStore,
   SourceDescriptor,
   ToolPart,
+  Transcript,
 } from "../core/types";
-import { parseTimestamp, pathBasename } from "../core/util";
-import { antigravityPayloadCodec } from "./codecs/antigravity";
+import { parseTimestamp } from "../core/util";
+import { antigravityPayloadCodec, type AgyDecodedStep } from "./codecs/antigravity";
 
 type SummaryRow = {
   conversation_id: string;
@@ -43,6 +45,19 @@ type SummaryRow = {
   spawner_conversation_id: string | null;
   pinned: number | null;
   coordinator: number | null;
+};
+
+type StepRow = {
+  idx: number;
+  step_type: number;
+  status: number;
+  step_payload: Uint8Array | null;
+};
+
+type CachedTranscript = {
+  mtimeMs: number;
+  messages: Message[];
+  events: SessionEvent[];
 };
 
 const SUMMARY_COLUMNS = `conversation_id, title, preview, step_count, last_modified_time, workspace_uris,
@@ -132,9 +147,274 @@ function looksLikeAntigravityDirectory(path: string): { root: string; summariesD
   }
 }
 
+function undecodableMessage(
+  conversationId: string,
+  row: StepRow,
+  error: string | undefined,
+  ordinal: number,
+): Message {
+  const messageId = `${conversationId}:${row.idx}`;
+  return {
+    id: messageId,
+    sessionId: conversationId,
+    ordinal,
+    createdAt: null,
+    updatedAt: null,
+    role: "system",
+    kind: "control",
+    parts: [
+      {
+        id: `${messageId}:undecodable`,
+        type: "control",
+        text: `[undecodable agy step ${row.idx} type ${row.step_type}: ${error ?? "unknown error"}]`,
+        raw: {
+          stepType: row.step_type,
+          status: row.status,
+          codec: antigravityPayloadCodec.id,
+          codecVersion: antigravityPayloadCodec.version,
+        },
+      },
+    ],
+    raw: { stepType: row.step_type, status: row.status, undecodable: true },
+  };
+}
+
+function userStepMessage(
+  conversationId: string,
+  row: StepRow,
+  decoded: AgyDecodedStep,
+  ordinal: number,
+): Message {
+  const messageId = `${conversationId}:${row.idx}`;
+  return {
+    id: messageId,
+    sessionId: conversationId,
+    ordinal,
+    createdAt: decoded.timestamp,
+    updatedAt: decoded.timestamp,
+    role: "user",
+    kind: "message",
+    parts: [
+      {
+        id: `${messageId}:user`,
+        type: "text",
+        text: decoded.text ?? "",
+        createdAt: decoded.timestamp,
+        updatedAt: decoded.timestamp,
+      },
+    ],
+    raw: decoded.raw,
+  };
+}
+
+function assistantStepMessage(
+  conversationId: string,
+  row: StepRow,
+  decoded: AgyDecodedStep,
+  ordinal: number,
+  toolParts: Map<string, ToolPart>,
+): Message {
+  const messageId = `${conversationId}:${row.idx}`;
+  const parts: Part[] = [];
+  if (decoded.reasoning) {
+    parts.push({
+      id: `${messageId}:reasoning`,
+      type: "reasoning",
+      text: decoded.reasoning,
+      createdAt: decoded.timestamp,
+      updatedAt: decoded.timestamp,
+    });
+  }
+  if (decoded.text) {
+    parts.push({
+      id: `${messageId}:text`,
+      type: "text",
+      text: decoded.text,
+      createdAt: decoded.timestamp,
+      updatedAt: decoded.timestamp,
+    });
+  }
+  for (const [index, call] of (decoded.toolCalls ?? []).entries()) {
+    const part: ToolPart = {
+      id: `${messageId}:tool:${index}`,
+      type: "tool",
+      callId: call.callId,
+      name: call.name,
+      input: call.input ?? {},
+      output: undefined,
+      status: "pending",
+      content: undefined,
+      executed: false,
+      state: { status: "pending", input: call.input ?? {} },
+      createdAt: decoded.timestamp,
+      updatedAt: decoded.timestamp,
+      raw: {
+        callId: call.callId,
+        name: call.name,
+        input: call.input,
+        stepType: decoded.stepType,
+      },
+    };
+    parts.push(part);
+    if (call.callId) toolParts.set(call.callId, part);
+  }
+  if (!parts.length) {
+    parts.push({
+      id: `${messageId}:text`,
+      type: "text",
+      text: decoded.text ?? "",
+      createdAt: decoded.timestamp,
+      updatedAt: decoded.timestamp,
+    });
+  }
+  return {
+    id: messageId,
+    sessionId: conversationId,
+    ordinal,
+    createdAt: decoded.timestamp,
+    updatedAt: decoded.timestamp,
+    role: "assistant",
+    kind: "message",
+    parts,
+    raw: decoded.raw,
+  };
+}
+
+function applyToolStep(
+  conversationId: string,
+  row: StepRow,
+  decoded: AgyDecodedStep,
+  ordinal: number,
+  toolParts: Map<string, ToolPart>,
+): Message | null {
+  const calls = decoded.toolCalls ?? [];
+  if (!calls.length) return null;
+  const messageId = `${conversationId}:${row.idx}`;
+  const unmatched: ToolPart[] = [];
+  for (const call of calls) {
+    const existing = call.callId ? toolParts.get(call.callId) : undefined;
+    const status = decoded.statusLabel;
+    if (existing) {
+      const state = existing.state && typeof existing.state === "object" ? existing.state : {};
+      existing.output = decoded.output;
+      existing.status = status;
+      existing.content = decoded.output;
+      existing.executed = true;
+      existing.state = {
+        ...state,
+        status,
+        output: decoded.output,
+        content: decoded.output,
+        title: decoded.action ?? decoded.summary ?? state.title,
+      };
+      if (decoded.summary) (existing as Record<string, unknown>).summary = decoded.summary;
+      if (decoded.action) (existing as Record<string, unknown>).action = decoded.action;
+    } else {
+      unmatched.push({
+        id: `${messageId}:tool:${unmatched.length}`,
+        type: "tool",
+        callId: call.callId,
+        name: call.name,
+        input: call.input ?? {},
+        output: decoded.output,
+        status,
+        content: decoded.output,
+        executed: true,
+        state: {
+          status,
+          input: call.input ?? {},
+          output: decoded.output,
+          content: decoded.output,
+          title: decoded.action ?? decoded.summary ?? undefined,
+        },
+        createdAt: decoded.timestamp,
+        updatedAt: decoded.timestamp,
+        raw: {
+          callId: call.callId,
+          name: call.name,
+          stepType: decoded.stepType,
+          status: decoded.status,
+        },
+      });
+    }
+  }
+  if (!unmatched.length) return null;
+  return {
+    id: messageId,
+    sessionId: conversationId,
+    ordinal,
+    createdAt: decoded.timestamp,
+    updatedAt: decoded.timestamp,
+    role: "tool",
+    kind: "message",
+    parts: unmatched,
+    raw: decoded.raw,
+  };
+}
+
+function decodeStepsWithEvents(
+  conversationId: string,
+  rows: StepRow[],
+): { messages: Message[]; events: SessionEvent[] } {
+  const messages: Message[] = [];
+  const events: SessionEvent[] = [];
+  const toolParts = new Map<string, ToolPart>();
+
+  for (const row of rows) {
+    const payload = row.step_payload ? new Uint8Array(row.step_payload) : null;
+    const decoded = antigravityPayloadCodec.decode(payload);
+    if (!decoded.ok) {
+      messages.push(undecodableMessage(conversationId, row, decoded.error, messages.length));
+      continue;
+    }
+    if (decoded.kind === "user") {
+      messages.push(userStepMessage(conversationId, row, decoded, messages.length));
+      continue;
+    }
+    if (decoded.kind === "assistant") {
+      messages.push(assistantStepMessage(conversationId, row, decoded, messages.length, toolParts));
+      continue;
+    }
+    if (decoded.kind === "tool") {
+      const msg = applyToolStep(conversationId, row, decoded, messages.length, toolParts);
+      if (msg) messages.push(msg);
+      continue;
+    }
+    if (decoded.kind === "control") {
+      events.push({
+        id: `${conversationId}:evt:${row.idx}`,
+        sessionId: conversationId,
+        ordinal: events.length,
+        kind: decoded.stepType !== null ? `step_${decoded.stepType}` : "control",
+        createdAt: decoded.timestamp,
+        data: decoded.raw ?? { stepType: row.step_type, status: row.status },
+        vendorMeta: {
+          idx: row.idx,
+          stepType: row.step_type,
+          status: row.status,
+          statusLabel: decoded.statusLabel,
+        },
+      });
+    }
+  }
+
+  messages.forEach((message, index) => {
+    message.ordinal = index;
+  });
+  return { messages, events };
+}
+
+function compareSummaryRows(a: SummaryRow, b: SummaryRow): number {
+  const ta = parseTimestamp(a.last_modified_time) ?? 0;
+  const tb = parseTimestamp(b.last_modified_time) ?? 0;
+  if (tb !== ta) return tb - ta;
+  return b.conversation_id.localeCompare(a.conversation_id);
+}
+
 export class AntigravityStore implements SessionStore {
   readonly id = "antigravity";
   readonly label = "Antigravity CLI";
+  readonly kind = "directory" as const;
   readonly source: SourceDescriptor;
   readonly capabilities: Capabilities = {
     read: true,
@@ -144,10 +424,10 @@ export class AntigravityStore implements SessionStore {
     subagents: true,
     toolCalls: true,
     images: false,
-    events: false,
+    events: true,
     vacuum: false,
     checkpoint: false,
-    live: false,
+    live: true,
   };
 
   private readonly root: string;
@@ -158,7 +438,7 @@ export class AntigravityStore implements SessionStore {
   private readonly summaryByIdStmt;
   private readonly subagentsStmt;
   private readonly ftsStmt;
-  private transcriptCache = new Map<string, { mtimeMs: number; messages: Message[] }>();
+  private transcriptCache = new Map<string, CachedTranscript>();
 
   constructor(source: SourceDescriptor) {
     this.source = source;
@@ -241,6 +521,7 @@ export class AntigravityStore implements SessionStore {
       id: row.conversation_id,
       projectId,
       parentId: row.parent_conversation_id?.trim() ? row.parent_conversation_id : null,
+      vendor: "antigravity",
       title,
       summary: row.preview?.trim() ? row.preview : null,
       directory,
@@ -323,46 +604,42 @@ export class AntigravityStore implements SessionStore {
     return projects.find((project) => project.id === id) ?? this.projectFromId(id);
   }
 
+  async listSessions(projectId?: string): Promise<Session[]> {
+    const rows = this.allSummariesStmt
+      .all()
+      .filter((row) => {
+        if (row.parent_conversation_id && row.parent_conversation_id.trim()) return false;
+        return projectId === undefined || projectIdFor(row) === projectId;
+      });
+    rows.sort(compareSummaryRows);
+    return rows.map((row) => this.mapSession(row));
+  }
+
   async listProjectSessions(projectId: string, query: SessionQuery): Promise<SessionPage> {
     const qRaw = (query.q ?? "").trim();
-    let rows: SummaryRow[];
-    if (qRaw) {
-      rows = this.performSearch(qRaw, query.scope ?? "all").filter(
-        (row) => projectIdFor(row) === projectId,
-      );
-    } else {
-      rows = this.allSummariesStmt
-        .all()
-        .filter(
-          (row) =>
-            projectIdFor(row) === projectId &&
-            (!row.parent_conversation_id || !row.parent_conversation_id.trim()),
-        );
-    }
-    rows.sort((a, b) => {
-      const ta = parseTimestamp(a.last_modified_time) ?? 0;
-      const tb = parseTimestamp(b.last_modified_time) ?? 0;
-      if (tb !== ta) return tb - ta;
-      return b.conversation_id.localeCompare(a.conversation_id);
-    });
-    const total = rows.length;
+    const rows = qRaw
+      ? this.performSearch(qRaw, query.scope ?? "all").filter(
+          (row) => projectIdFor(row) === projectId,
+        )
+      : this.allSummariesStmt
+          .all()
+          .filter(
+            (row) =>
+              projectIdFor(row) === projectId &&
+              (!row.parent_conversation_id || !row.parent_conversation_id.trim()),
+          );
+    rows.sort(compareSummaryRows);
     const pageRows = rows.slice(query.offset, query.offset + query.limit);
-    return { total, sessions: pageRows.map((row) => this.mapSession(row)) };
+    return { total: rows.length, sessions: pageRows.map((row) => this.mapSession(row)) };
   }
 
   async searchSessions(query: SessionQuery): Promise<SessionPage> {
     const qRaw = (query.q ?? "").trim();
     if (!qRaw) return { total: 0, sessions: [] };
     const rows = this.performSearch(qRaw, query.scope ?? "all");
-    rows.sort((a, b) => {
-      const ta = parseTimestamp(a.last_modified_time) ?? 0;
-      const tb = parseTimestamp(b.last_modified_time) ?? 0;
-      if (tb !== ta) return tb - ta;
-      return b.conversation_id.localeCompare(a.conversation_id);
-    });
-    const total = rows.length;
+    rows.sort(compareSummaryRows);
     const pageRows = rows.slice(query.offset, query.offset + query.limit);
-    return { total, sessions: pageRows.map((row) => this.mapSession(row, true)) };
+    return { total: rows.length, sessions: pageRows.map((row) => this.mapSession(row, true)) };
   }
 
   async getSession(sessionId: string): Promise<Session | null> {
@@ -380,6 +657,7 @@ export class AntigravityStore implements SessionStore {
       id: sessionId,
       projectId: "antigravity-default",
       parentId: null,
+      vendor: "antigravity",
       title: `Conversation ${sessionId.slice(0, 8)}`,
       summary: null,
       directory: null,
@@ -395,9 +673,13 @@ export class AntigravityStore implements SessionStore {
     return rows.map((row) => this.mapSession(row));
   }
 
-  async getTranscript(sessionId: string): Promise<Message[]> {
+  async getSubagents(sessionId: string): Promise<Session[]> {
+    return this.listSubagents(sessionId);
+  }
+
+  private loadCachedTranscript(sessionId: string): CachedTranscript {
     const dbPath = join(this.conversationsDir, `${sessionId}.db`);
-    if (!existsSync(dbPath)) return [];
+    if (!existsSync(dbPath)) return { mtimeMs: 0, messages: [], events: [] };
     let mtimeMs = 0;
     try {
       mtimeMs = statSync(dbPath).mtimeMs;
@@ -405,27 +687,22 @@ export class AntigravityStore implements SessionStore {
       /* ignore */
     }
     const cached = this.transcriptCache.get(sessionId);
-    if (cached && cached.mtimeMs === mtimeMs) return cached.messages;
+    if (cached && cached.mtimeMs === mtimeMs) return cached;
     let db: Database | null = null;
     try {
       db = new Database(dbPath, { readonly: true });
       db.exec("PRAGMA busy_timeout = 5000");
       const rows = db
-        .query<
-          {
-            idx: number;
-            step_type: number;
-            status: number;
-            step_payload: Uint8Array | null;
-          },
-          SQLQueryBindings[]
-        >("SELECT idx, step_type, status, step_payload FROM steps ORDER BY idx ASC")
+        .query<StepRow, SQLQueryBindings[]>(
+          "SELECT idx, step_type, status, step_payload FROM steps ORDER BY idx ASC",
+        )
         .all();
-      const messages = this.decodeSteps(sessionId, rows);
-      this.transcriptCache.set(sessionId, { mtimeMs, messages });
-      return messages;
+      const decoded = decodeStepsWithEvents(sessionId, rows);
+      const entry: CachedTranscript = { mtimeMs, ...decoded };
+      this.transcriptCache.set(sessionId, entry);
+      return entry;
     } catch {
-      return [];
+      return { mtimeMs: 0, messages: [], events: [] };
     } finally {
       try {
         db?.close();
@@ -435,218 +712,26 @@ export class AntigravityStore implements SessionStore {
     }
   }
 
-  private decodeSteps(
-    conversationId: string,
-    rows: Array<{
-      idx: number;
-      step_type: number;
-      status: number;
-      step_payload: Uint8Array | null;
-    }>,
-  ): Message[] {
-    const messages: Message[] = [];
-    const toolParts = new Map<string, ToolPart>();
+  async getTranscript(sessionId: string): Promise<Message[]> {
+    return this.loadCachedTranscript(sessionId).messages;
+  }
 
-    for (const row of rows) {
-      const payload = row.step_payload ? new Uint8Array(row.step_payload) : null;
-      const decoded = antigravityPayloadCodec.decode(payload);
-      const messageId = `${conversationId}:${row.idx}`;
-      if (!decoded.ok) {
-        messages.push({
-          id: messageId,
-          sessionId: conversationId,
-          ordinal: messages.length,
-          createdAt: null,
-          updatedAt: null,
-          role: "system",
-          kind: "control",
-          parts: [
-            {
-              id: `${messageId}:undecodable`,
-              type: "control",
-              text: `[undecodable agy step ${row.idx} type ${row.step_type}: ${decoded.error ?? "unknown error"}]`,
-              raw: {
-                stepType: row.step_type,
-                status: row.status,
-                codec: antigravityPayloadCodec.id,
-                codecVersion: antigravityPayloadCodec.version,
-              },
-            },
-          ],
-          raw: {
-            stepType: row.step_type,
-            status: row.status,
-            undecodable: true,
-          },
-        });
-        continue;
-      }
+  async listEvents(sessionId: string): Promise<SessionEvent[]> {
+    return this.loadCachedTranscript(sessionId).events;
+  }
 
-      if (decoded.kind === "user") {
-        messages.push({
-          id: messageId,
-          sessionId: conversationId,
-          ordinal: messages.length,
-          createdAt: decoded.timestamp,
-          updatedAt: decoded.timestamp,
-          role: "user",
-          kind: "message",
-          parts: [
-            {
-              id: `${messageId}:user`,
-              type: "text",
-              text: decoded.text ?? "",
-              createdAt: decoded.timestamp,
-              updatedAt: decoded.timestamp,
-            },
-          ],
-          raw: decoded.raw,
-        });
-        continue;
-      }
-
-      if (decoded.kind === "assistant") {
-        const parts: Part[] = [];
-        if (decoded.reasoning) {
-          parts.push({
-            id: `${messageId}:reasoning`,
-            type: "reasoning",
-            text: decoded.reasoning,
-            createdAt: decoded.timestamp,
-            updatedAt: decoded.timestamp,
-          });
-        }
-        if (decoded.text) {
-          parts.push({
-            id: `${messageId}:text`,
-            type: "text",
-            text: decoded.text,
-            createdAt: decoded.timestamp,
-            updatedAt: decoded.timestamp,
-          });
-        }
-        const calls = decoded.toolCalls ?? [];
-        calls.forEach((call, index) => {
-          const part: ToolPart = {
-            id: `${messageId}:tool:${index}`,
-            type: "tool",
-            callId: call.callId,
-            name: call.name,
-            input: call.input ?? {},
-            output: undefined,
-            status: "pending",
-            content: undefined,
-            executed: false,
-            state: { status: "pending", input: call.input ?? {} },
-            createdAt: decoded.timestamp,
-            updatedAt: decoded.timestamp,
-            raw: {
-              callId: call.callId,
-              name: call.name,
-              input: call.input,
-              stepType: decoded.stepType,
-            },
-          };
-          parts.push(part);
-          if (call.callId) toolParts.set(call.callId, part);
-        });
-        if (!parts.length) {
-          parts.push({
-            id: `${messageId}:text`,
-            type: "text",
-            text: decoded.text ?? "",
-            createdAt: decoded.timestamp,
-            updatedAt: decoded.timestamp,
-          });
-        }
-        messages.push({
-          id: messageId,
-          sessionId: conversationId,
-          ordinal: messages.length,
-          createdAt: decoded.timestamp,
-          updatedAt: decoded.timestamp,
-          role: "assistant",
-          kind: "message",
-          parts,
-          raw: decoded.raw,
-        });
-        continue;
-      }
-
-      if (decoded.kind === "tool") {
-        const calls = decoded.toolCalls ?? [];
-        if (!calls.length) {
-          continue;
-        }
-        const unmatched: ToolPart[] = [];
-        for (const call of calls) {
-          const existing = call.callId ? toolParts.get(call.callId) : undefined;
-          const status = decoded.statusLabel;
-          if (existing) {
-            const state =
-              existing.state && typeof existing.state === "object" ? existing.state : {};
-            existing.output = decoded.output;
-            existing.status = status;
-            existing.content = decoded.output;
-            existing.executed = true;
-            existing.state = {
-              ...state,
-              status,
-              output: decoded.output,
-              content: decoded.output,
-              title: decoded.action ?? decoded.summary ?? state.title,
-            };
-            if (decoded.summary) (existing as Record<string, unknown>).summary = decoded.summary;
-            if (decoded.action) (existing as Record<string, unknown>).action = decoded.action;
-          } else {
-            unmatched.push({
-              id: `${messageId}:tool:${unmatched.length}`,
-              type: "tool",
-              callId: call.callId,
-              name: call.name,
-              input: call.input ?? {},
-              output: decoded.output,
-              status,
-              content: decoded.output,
-              executed: true,
-              state: {
-                status,
-                input: call.input ?? {},
-                output: decoded.output,
-                content: decoded.output,
-                title: decoded.action ?? decoded.summary ?? undefined,
-              },
-              createdAt: decoded.timestamp,
-              updatedAt: decoded.timestamp,
-              raw: {
-                callId: call.callId,
-                name: call.name,
-                stepType: decoded.stepType,
-                status: decoded.status,
-              },
-            });
-          }
-        }
-        if (unmatched.length) {
-          messages.push({
-            id: messageId,
-            sessionId: conversationId,
-            ordinal: messages.length,
-            createdAt: decoded.timestamp,
-            updatedAt: decoded.timestamp,
-            role: "tool",
-            kind: "message",
-            parts: unmatched,
-            raw: decoded.raw,
-          });
-        }
-      }
-    }
-
-    messages.forEach((message, index) => {
-      message.ordinal = index;
-    });
-    return messages;
+  async getFullTranscript(sessionId: string): Promise<Transcript | null> {
+    const session = await this.getSession(sessionId);
+    if (!session) return null;
+    const cached = this.loadCachedTranscript(sessionId);
+    const subagents = await this.listSubagents(sessionId);
+    return {
+      session,
+      events: cached.events,
+      messages: cached.messages,
+      branches: session.branches ?? [],
+      subagents,
+    };
   }
 
   close(): void {
@@ -661,6 +746,7 @@ export class AntigravityStore implements SessionStore {
 export const antigravityAdapter: AdapterDefinition = {
   vendor: "antigravity",
   label: "Antigravity CLI",
+  kind: "directory",
   description: "Antigravity CLI conversation summaries SQLite + protobuf conversation DBs",
   aliases: ["agy", "antigravity-cli"],
   detect(source) {

@@ -11,10 +11,12 @@ import type {
   Project,
   Scope,
   Session,
+  SessionEvent,
   SessionPage,
   SessionQuery,
   SessionStore,
   SourceDescriptor,
+  Transcript,
 } from "../core/types";
 import { extractToolOutput, parseJSON, parseJsonValue, sanitizePartData } from "../core/util";
 import { hasTables } from "./opencode-v1";
@@ -220,11 +222,125 @@ function blocksFromContent(content: unknown, messageId: string, createdAt: numbe
   return parts;
 }
 
+function mapUserMessage(row: MessageRow, sessionId: string, ordinal: number): Message {
+  const data = parseJSON(row.data);
+  const createdAt = rowNumber(row.time_created);
+  const updatedAt = rowNumber(row.time_updated);
+  const text = userTextFromData(data);
+  const parts: Part[] = [];
+  if (text) {
+    parts.push({ id: `${row.id}:user`, type: "text", text, createdAt, updatedAt });
+  }
+  const files = Array.isArray(data?.files) ? data.files : [];
+  files.forEach((file, index) => {
+    if (typeof file === "string") {
+      parts.push({ id: `${row.id}:file:${index}`, type: "file", filename: file, raw: { url: file } });
+    } else if (file && typeof file === "object" && !Array.isArray(file)) {
+      const record = file as JsonObject;
+      parts.push({
+        ...record,
+        id: `${row.id}:file:${index}`,
+        type: "file",
+        filename:
+          typeof record.filename === "string"
+            ? record.filename
+            : typeof record.name === "string"
+              ? record.name
+              : "attachment",
+        mime: typeof record.mime === "string" ? record.mime : null,
+        raw: record,
+      });
+    }
+  });
+  if (!parts.length) {
+    parts.push({ id: `${row.id}:user`, type: "text", text: "", createdAt, updatedAt });
+  }
+  return {
+    id: row.id,
+    sessionId,
+    ordinal,
+    createdAt,
+    updatedAt,
+    role: "user",
+    kind: "message",
+    parts,
+    raw: data ?? undefined,
+  };
+}
+
+function mapAssistantMessage(
+  row: MessageRow,
+  sessionId: string,
+  ordinal: number,
+  partsByMessage: Map<string, Part[]>,
+): Message {
+  const data = parseJSON(row.data);
+  const createdAt = rowNumber(row.time_created);
+  const updatedAt = rowNumber(row.time_updated);
+  let parts = partsByMessage.get(row.id) ?? [];
+  if (!parts.length && data && Array.isArray(data.content)) {
+    parts = blocksFromContent(data.content, row.id, createdAt);
+  }
+  const modelObj =
+    data?.model && typeof data.model === "object" && !Array.isArray(data.model)
+      ? (data.model as JsonObject)
+      : null;
+  const modelId =
+    typeof modelObj?.id === "string"
+      ? modelObj.id
+      : typeof data?.modelID === "string"
+        ? data.modelID
+        : typeof data?.model === "string"
+          ? data.model
+          : null;
+  const providerId =
+    typeof modelObj?.providerID === "string"
+      ? modelObj.providerID
+      : typeof data?.providerID === "string"
+        ? data.providerID
+        : null;
+  const costValue = data?.cost;
+  let rawAssistant: JsonObject | undefined;
+  if (data) {
+    rawAssistant = { ...data };
+    delete rawAssistant.content;
+  }
+  return {
+    id: row.id,
+    sessionId,
+    ordinal,
+    createdAt,
+    updatedAt,
+    role: "assistant",
+    kind: "message",
+    modelId,
+    providerId,
+    agent: typeof data?.agent === "string" ? data.agent : null,
+    cost: typeof costValue === "number" ? costValue : null,
+    tokens: data?.tokens ?? null,
+    parts,
+    raw: rawAssistant,
+  };
+}
+
 export class OpenCodeV2Store implements SessionStore {
   readonly id = "opencode-v2";
   readonly label = "OpenCode (v2)";
+  readonly kind = "sqlite" as const;
   readonly source: SourceDescriptor;
-  readonly capabilities: Capabilities;
+  readonly capabilities: Capabilities = {
+    read: true,
+    write: false,
+    delete: false,
+    search: true,
+    subagents: true,
+    toolCalls: true,
+    images: false,
+    events: false,
+    vacuum: false,
+    checkpoint: false,
+    live: true,
+  };
 
   private readonly db: Database;
 
@@ -247,19 +363,6 @@ export class OpenCodeV2Store implements SessionStore {
       this.db.close();
       throw new StoreError(`OpenCode v2 schema not found in ${source.path}`, 400);
     }
-    this.capabilities = {
-      read: true,
-      write: false,
-      delete: false,
-      search: true,
-      subagents: true,
-      toolCalls: true,
-      images: false,
-      events: false,
-      vacuum: false,
-      checkpoint: false,
-      live: false,
-    };
   }
 
   private mapProject(row: ProjectRow): Project {
@@ -299,6 +402,7 @@ export class OpenCodeV2Store implements SessionStore {
       id: row.id,
       projectId: row.project_id ?? null,
       parentId: row.parent_id ?? null,
+      vendor: "opencode-v2",
       title: row.title,
       summary: row.summary ?? null,
       directory: row.directory,
@@ -329,6 +433,7 @@ export class OpenCodeV2Store implements SessionStore {
       id: row.id,
       projectId: row.project_id,
       parentId: row.parent_id,
+      vendor: "opencode-v2",
       title: row.title,
       summary: null,
       directory: row.directory,
@@ -372,6 +477,29 @@ export class OpenCodeV2Store implements SessionStore {
       )
       .get(id);
     return row ? this.mapProject(row) : null;
+  }
+
+  async listSessions(projectId?: string): Promise<Session[]> {
+    if (projectId !== undefined) {
+      const rows = this.db
+        .query<SessionRow, SQLQueryBindings[]>(
+          `SELECT id, project_id, parent_id, title, NULL as summary, directory, time_created, time_updated
+           FROM session_v2
+           WHERE project_id = ? AND parent_id IS NULL
+           ORDER BY time_updated DESC, id DESC`,
+        )
+        .all(projectId);
+      return rows.map((row) => this.mapSession(row));
+    }
+    const rows = this.db
+      .query<SessionRow, SQLQueryBindings[]>(
+        `SELECT id, project_id, parent_id, title, NULL as summary, directory, time_created, time_updated
+         FROM session_v2
+         WHERE parent_id IS NULL
+         ORDER BY time_updated DESC, id DESC`,
+      )
+      .all();
+    return rows.map((row) => this.mapSession(row));
   }
 
   private buildSearchSql(scope: Scope, global: boolean) {
@@ -521,113 +649,39 @@ export class OpenCodeV2Store implements SessionStore {
       if (list) list.push(part);
       else partsByMessage.set(row.message_id, [part]);
     }
+    return rows.map((row, ordinal) =>
+      row.type === "user"
+        ? mapUserMessage(row, sessionId, ordinal)
+        : mapAssistantMessage(row, sessionId, ordinal, partsByMessage),
+    );
+  }
 
-    const messages: Message[] = [];
-    for (const row of rows) {
-      const data = parseJSON(row.data);
-      const createdAt = rowNumber(row.time_created);
-      const updatedAt = rowNumber(row.time_updated);
-      if (row.type === "user") {
-        const text = userTextFromData(data);
-        const parts: Part[] = [];
-        if (text) {
-          parts.push({
-            id: `${row.id}:user`,
-            type: "text",
-            text,
-            createdAt,
-            updatedAt,
-          });
-        }
-        const files = Array.isArray(data?.files) ? data?.files : [];
-        files.forEach((file, index) => {
-          if (typeof file === "string") {
-            parts.push({
-              id: `${row.id}:file:${index}`,
-              type: "file",
-              filename: file,
-              raw: { url: file },
-            });
-          } else if (file && typeof file === "object" && !Array.isArray(file)) {
-            const record = file as JsonObject;
-            parts.push({
-              ...record,
-              id: `${row.id}:file:${index}`,
-              type: "file",
-              filename:
-                typeof record.filename === "string"
-                  ? record.filename
-                  : typeof record.name === "string"
-                    ? record.name
-                    : "attachment",
-              mime: typeof record.mime === "string" ? record.mime : null,
-              raw: record,
-            });
-          }
-        });
-        if (!parts.length) {
-          parts.push({ id: `${row.id}:user`, type: "text", text: "", createdAt, updatedAt });
-        }
-        messages.push({
+  async listEvents(sessionId: string): Promise<SessionEvent[]> {
+    try {
+      const rows = this.db
+        .query<MessageRow, SQLQueryBindings[]>(
+          `SELECT id, session_id, type, seq, time_created, time_updated, data
+           FROM session_message
+           WHERE session_id = ? AND type NOT IN ('user', 'assistant')
+           ORDER BY seq ASC, time_created ASC, id ASC`,
+        )
+        .all(sessionId);
+      return rows.map((row, index) => {
+        const parsedObj = parseJSON(row.data);
+        const data: JsonObject = parsedObj ?? { value: parseJsonValue(row.data) };
+        return {
           id: row.id,
           sessionId,
-          ordinal: messages.length,
-          createdAt,
-          updatedAt,
-          role: "user",
-          kind: "message",
-          parts,
-          raw: data ?? undefined,
-        });
-        continue;
-      }
-
-      let parts = partsByMessage.get(row.id) ?? [];
-      if (!parts.length && data && Array.isArray(data.content)) {
-        parts = blocksFromContent(data.content, row.id, createdAt);
-      }
-      const modelObj =
-        data?.model && typeof data.model === "object" && !Array.isArray(data.model)
-          ? (data.model as JsonObject)
-          : null;
-      const modelId =
-        typeof modelObj?.id === "string"
-          ? modelObj.id
-          : typeof data?.modelID === "string"
-            ? data.modelID
-            : typeof data?.model === "string"
-              ? data.model
-              : null;
-      const providerId =
-        typeof modelObj?.providerID === "string"
-          ? modelObj.providerID
-          : typeof data?.providerID === "string"
-            ? data.providerID
-            : null;
-      const costValue = data?.cost;
-      let rawAssistant: JsonObject | undefined;
-      if (data) {
-        rawAssistant = { ...data };
-        delete rawAssistant.content;
-      }
-      messages.push({
-        id: row.id,
-        sessionId,
-        ordinal: messages.length,
-        createdAt,
-        updatedAt,
-        role: "assistant",
-        kind: "message",
-        modelId,
-        providerId,
-        agent: typeof data?.agent === "string" ? data.agent : null,
-        cost: typeof costValue === "number" ? costValue : null,
-        tokens: data?.tokens ?? null,
-        parts,
-        raw: rawAssistant,
+          ordinal: rowNumber(row.seq) ?? index,
+          kind: row.type,
+          createdAt: rowNumber(row.time_created),
+          data,
+          vendorMeta: { seq: row.seq },
+        };
       });
+    } catch {
+      return [];
     }
-    return messages;
   }
 
   async listSubagents(sessionId: string): Promise<Session[]> {
@@ -640,6 +694,27 @@ export class OpenCodeV2Store implements SessionStore {
       )
       .all(sessionId);
     return rows.map((row) => this.mapSession(row));
+  }
+
+  async getSubagents(sessionId: string): Promise<Session[]> {
+    return this.listSubagents(sessionId);
+  }
+
+  async getFullTranscript(sessionId: string): Promise<Transcript | null> {
+    const session = await this.getSession(sessionId);
+    if (!session) return null;
+    const [events, messages, subagents] = await Promise.all([
+      this.listEvents(sessionId),
+      this.getTranscript(sessionId),
+      this.listSubagents(sessionId),
+    ]);
+    return {
+      session,
+      events,
+      messages,
+      branches: session.branches ?? [],
+      subagents,
+    };
   }
 
   close(): void {
@@ -671,6 +746,7 @@ function databaseHasV2(path: string): boolean {
 export const opencodeV2Adapter: AdapterDefinition = {
   vendor: "opencode-v2",
   label: "OpenCode (v2 schema)",
+  kind: "sqlite",
   description: "OpenCode SQLite database v2 tables (session_v2, session_message, session_part)",
   aliases: ["opencode-schema-v2", "v2"],
   detect(source) {

@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1798594346729,
+      "tag": "0000_mysterious_multiple_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1798594346730,
+      "tag": "0001_archive_management",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798602835516,
+      "tag": "0002_projects_pack_nullable",
+      "breakpoints": true
+    }
+  ]
+}

@@ -2,7 +2,15 @@ import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import type { AdapterDefinition, SourceDescriptor, SessionStore } from "./types";
+import type { ContainerCodec } from "./ports";
+import type {
+  AdapterDefinition,
+  MbsksaccContainer,
+  MbsksaccProfile,
+  PayloadCodec,
+  SessionStore,
+  SourceDescriptor,
+} from "./types";
 
 export class StoreError extends Error {
   status: number;
@@ -40,18 +48,15 @@ export class AdapterRegistry {
   }
 
   async detect(source: SourceDescriptor): Promise<AdapterDefinition | null> {
-    const ordered = Array.from(this.adapters.values());
-    const candidates: AdapterDefinition[] = [];
-    for (const def of ordered) {
+    for (const def of this.adapters.values()) {
       if (!def.detect) continue;
       try {
-        if (await def.detect(source)) candidates.push(def);
+        if (await def.detect(source)) return def;
       } catch {
-        /* detection failures are non-fatal */
+        // detection failures are non-fatal
       }
     }
-    if (!candidates.length) return null;
-    return candidates[0];
+    return null;
   }
 
   async open(options: {
@@ -60,7 +65,7 @@ export class AdapterRegistry {
     write?: boolean;
     options?: Record<string, unknown>;
   }): Promise<SessionStore> {
-    const { vendor, source, write = false, options: adapterOptions } = options;
+    const { vendor, source, options: adapterOptions } = options;
 
     if (!source) {
       throw new StoreError("A source is required", 400);
@@ -75,6 +80,14 @@ export class AdapterRegistry {
           400,
         );
       }
+    } else if (source.kind === "custom" && typeof source.adapter === "string") {
+      definition = this.find(source.adapter);
+      if (!definition) {
+        throw new StoreError(
+          `Unknown custom adapter "${source.adapter}". Available vendors: ${this.vendors().join(", ")}`,
+          400,
+        );
+      }
     } else {
       definition = (await this.detect(source)) ?? undefined;
       if (!definition) {
@@ -85,12 +98,53 @@ export class AdapterRegistry {
       }
     }
 
-    const store = await definition.open({
+    // Live vendor adapters are strictly read-only.
+    return await definition.open({
       source,
-      write,
+      write: false,
       options: adapterOptions,
     });
-    return store;
+  }
+}
+
+export class CodecRegistry {
+  private codecs = new Map<string, PayloadCodec<unknown, unknown>>();
+
+  register<Raw, Decoded>(codec: PayloadCodec<Raw, Decoded>): void {
+    this.codecs.set(codec.id.toLowerCase(), codec as PayloadCodec<unknown, unknown>);
+  }
+
+  get<Raw = unknown, Decoded = unknown>(id: string): PayloadCodec<Raw, Decoded> | undefined {
+    return this.codecs.get(id.toLowerCase()) as PayloadCodec<Raw, Decoded> | undefined;
+  }
+
+  list(): PayloadCodec<unknown, unknown>[] {
+    return Array.from(this.codecs.values());
+  }
+}
+
+export class ContainerRegistry {
+  private codecs: ContainerCodec[] = [];
+
+  register(codec: ContainerCodec): void {
+    this.codecs = this.codecs.filter((c) => c.id !== codec.id);
+    this.codecs.push(codec);
+  }
+
+  list(): ContainerCodec[] {
+    return [...this.codecs];
+  }
+
+  findByProfile(profile: MbsksaccProfile): ContainerCodec | undefined {
+    return this.codecs.find((c) => c.profile === profile);
+  }
+
+  findByContainer(container: MbsksaccContainer): ContainerCodec | undefined {
+    return this.codecs.find((c) => c.container === container);
+  }
+
+  detectByMagic(header: Uint8Array): ContainerCodec | undefined {
+    return this.codecs.find((c) => c.detect(header));
   }
 }
 
@@ -116,12 +170,10 @@ export async function loadExternalAdapters(
       if (
         exported &&
         typeof exported === "object" &&
-        typeof (exported as AdapterDefinition).vendor === "string"
+        typeof (exported as AdapterDefinition).vendor === "string" &&
+        typeof (exported as AdapterDefinition).open === "function"
       ) {
-        const definition = exported as AdapterDefinition;
-        if (typeof definition.open === "function") {
-          registry.register(definition);
-        }
+        registry.register(exported as AdapterDefinition);
       } else if (typeof imported.register === "function") {
         (imported.register as (registry: AdapterRegistry) => void)(registry);
       }

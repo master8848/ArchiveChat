@@ -20,18 +20,45 @@ const state = {
   sessionError: null,
   sessionData: null,
   messages: [],
+  events: [],
+  branches: [],
   messageOutlineCollapsed: false,
   sessionStack: [],
   exportMenuOpen: false,
+  includeSubagents: true,
   selectMode: false,
   selectedProjectIds: new Set(),
   selectedSessionIds: new Set(),
   pluginsOpen: false,
+  libraryOpen: false,
+  libraryLoading: false,
+  libraryError: null,
+  archives: { packs: [], stats: null },
+  sessionMeta: null,
+  cleanupPresets: [],
+  cleanupPreview: null,
+  cleanupError: null,
+  libraryTab: "packs",
+  movePreflight: null,
+  moveResult: null,
+  moveError: null,
+  jobs: [],
+  retention: { days: 7, records: [], packs: [] },
+  audits: [],
+  jobStream: null,
+
+  sources: [],
+  activeSourceId: null,
+  configWrite: false,
+  configCapabilities: {},
+  configLibrary: null,
   writeEnabled: false,
   editMode: false,
   capabilities: {},
   vendor: null,
   vendorLabel: null,
+
+  themePreference: "system",
   status: null,
 };
 
@@ -42,240 +69,51 @@ const el = {
   bulkBar: document.getElementById("bulk-bar"),
   statusToast: document.getElementById("status-toast"),
   modal: document.getElementById("modal-root"),
+  dropOverlay: document.getElementById("drop-overlay"),
 };
+
+const THEME_ORDER = ["system", "light", "dark"];
+const LEGACY_EXPORT_FORMATS = [
+  { id: "md", label: "Markdown (.md)", hint: "legacy" },
+  { id: "json", label: "JSON (.json)", hint: "legacy" },
+  { id: "html", label: "HTML (.html)", hint: "legacy" },
+];
 
 let projectsRequestId = 0;
 let sessionsRequestId = 0;
 let sessionRequestId = 0;
-let toolResultCounter = 0;
 let sessionsSearchDebounceTimer = null;
+let noticeTimer = null;
+let dragDepth = 0;
 
-function escapeHtml(str) {
-  return String(str ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
+function escapeHtml(value) {
+  return window.OCVTranscript?.escapeHtml?.(value) ?? String(value ?? "");
+}
+
+function parseTimestamp(value) {
+  return window.OCVTranscript?.parseTimestamp?.(value) ?? null;
+}
+
+function timeAgo(timestamp) {
+  return window.OCVTranscript?.timeAgo?.(timestamp) ?? "unknown";
+}
+
+function formatDate(timestamp) {
+  return window.OCVTranscript?.formatDate?.(timestamp) ?? "Unknown";
+}
+
+function shortDate(timestamp) {
+  return window.OCVTranscript?.shortDate?.(timestamp) ?? "";
+}
+
+function toDisplayString(value) {
+  return window.OCVTranscript?.toDisplayString?.(value) ?? String(value ?? "");
 }
 
 function truncate(str, len) {
   const value = String(str ?? "");
   if (value.length <= len) return value;
-  return value.slice(0, Math.max(0, len - 1)) + "…";
-}
-
-function timeAgo(timestamp) {
-  const ms = parseTimestamp(timestamp);
-  if (!ms) return "unknown";
-
-  const diff = Date.now() - ms;
-  if (diff < 0) return "just now";
-
-  const sec = Math.floor(diff / 1000);
-  if (sec < 45) return "just now";
-  if (sec < 3600) return Math.floor(sec / 60) + "m ago";
-  if (sec < 86400) return Math.floor(sec / 3600) + "h ago";
-  if (sec < 604800) return Math.floor(sec / 86400) + "d ago";
-  if (sec < 2592000) return Math.floor(sec / 604800) + "w ago";
-  if (sec < 31536000) return Math.floor(sec / 2592000) + "mo ago";
-  return Math.floor(sec / 31536000) + "y ago";
-}
-
-function formatDate(timestamp) {
-  const ms = parseTimestamp(timestamp);
-  if (!ms) return "Unknown";
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(new Date(ms));
-}
-
-function shortDate(timestamp) {
-  const ms = parseTimestamp(timestamp);
-  if (!ms) return "";
-  const d = new Date(ms);
-  const now = new Date();
-  const month = d.toLocaleString("en-US", { month: "short" });
-  const day = d.getDate();
-  if (d.getFullYear() !== now.getFullYear()) {
-    return `${month} ${day}, ${d.getFullYear()}`;
-  }
-  return `${month} ${day}`;
-}
-
-function renderMarkdownLite(text) {
-  const raw = String(text ?? "");
-  const placeholders = [];
-
-  function ph(html) {
-    const token = `@@PH_${placeholders.length}@@`;
-    placeholders.push(html);
-    return token;
-  }
-
-  let html = escapeHtml(raw);
-
-  // 1. Fenced code blocks → placeholders
-  html = html.replace(/```([\s\S]*?)```/g, (_, code) => {
-    const trimmed = String(code).replace(/^\n+|\n+$/g, "");
-    return ph(`<pre><code>${trimmed}</code></pre>`);
-  });
-
-  // 2. Tables → placeholders (before inline formatting)
-  const lines = html.split("\n");
-  const afterTables = [];
-  let i = 0;
-
-  while (i < lines.length) {
-    const line = lines[i];
-    if (/^\|(.+)\|$/.test(line.trim())) {
-      const tableLines = [];
-      let j = i;
-      while (j < lines.length && /^\|(.+)\|$/.test(lines[j].trim())) {
-        tableLines.push(lines[j].trim());
-        j++;
-      }
-      if (
-        tableLines.length >= 2 &&
-        /^\|[\s\-:| ]+\|$/.test(tableLines[1]) &&
-        tableLines[1].includes("---")
-      ) {
-        const sepCells = tableLines[1].split("|").slice(1, -1);
-        const aligns = sepCells.map((cell) => {
-          const t = cell.trim();
-          if (t.startsWith(":") && t.endsWith(":")) return "center";
-          if (t.endsWith(":")) return "right";
-          return "left";
-        });
-        const parseRow = (row) =>
-          row
-            .split("|")
-            .slice(1, -1)
-            .map((c) => c.trim());
-        const headerCells = parseRow(tableLines[0]);
-        let tbl = '<div class="md-table-wrap"><table class="md-table"><thead><tr>';
-        headerCells.forEach((cell, ci) => {
-          const a = aligns[ci] || "left";
-          tbl += `<th${a !== "left" ? ` style="text-align:${a}"` : ""}>${cell}</th>`;
-        });
-        tbl += "</tr></thead><tbody>";
-        for (let b = 2; b < tableLines.length; b++) {
-          const cells = parseRow(tableLines[b]);
-          tbl += "<tr>";
-          cells.forEach((cell, ci) => {
-            const a = aligns[ci] || "left";
-            tbl += `<td${a !== "left" ? ` style="text-align:${a}"` : ""}>${cell}</td>`;
-          });
-          tbl += "</tr>";
-        }
-        tbl += "</tbody></table></div>";
-        afterTables.push(ph(tbl));
-        i = j;
-        continue;
-      }
-    }
-    afterTables.push(line);
-    i++;
-  }
-
-  html = afterTables.join("\n");
-
-  // 3. Inline formatting
-  html = html.replace(/`([^`\n]+)`/g, "<code>$1</code>");
-  html = html.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
-  html = html.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, "<em>$1</em>");
-  html = html.replace(
-    /\[([^\]\n]+)\]\(([^)\n]+)\)/g,
-    '<a href="$2" target="_blank" rel="noopener">$1</a>',
-  );
-
-  // 4. Block-level elements
-  const lines2 = html.split("\n");
-  const result = [];
-  let li = 0;
-
-  while (li < lines2.length) {
-    const ln = lines2[li];
-
-    // Headers
-    const hm = ln.match(/^(#{1,6})\s+(.+)$/);
-    if (hm) {
-      const level = hm[1].length;
-      result.push(ph(`<h${level} class="md-h">${hm[2]}</h${level}>`));
-      li++;
-      continue;
-    }
-
-    // Horizontal rule (standalone --- or *** or ___)
-    if (/^(\-{3,}|\*{3,}|_{3,})$/.test(ln.trim()) && !ln.trim().startsWith("|")) {
-      result.push(ph('<hr class="md-hr">'));
-      li++;
-      continue;
-    }
-
-    // Blockquote (escaped > becomes &gt;)
-    if (/^&gt;\s?/.test(ln)) {
-      let bqHtml = "";
-      while (li < lines2.length && /^&gt;\s?/.test(lines2[li])) {
-        const content = lines2[li].replace(/^&gt;\s?/, "");
-        bqHtml += (bqHtml ? "<br>" : "") + content;
-        li++;
-      }
-      result.push(ph(`<blockquote class="md-blockquote">${bqHtml}</blockquote>`));
-      continue;
-    }
-
-    // Unordered list (- or * followed by space)
-    if (/^[\-\*]\s+/.test(ln.trim())) {
-      let listHtml = '<ul class="md-list">';
-      while (li < lines2.length && /^[\-\*]\s+/.test(lines2[li].trim())) {
-        const itemText = lines2[li].trim().replace(/^[\-\*]\s+/, "");
-        listHtml += `<li>${itemText}</li>`;
-        li++;
-      }
-      listHtml += "</ul>";
-      result.push(ph(listHtml));
-      continue;
-    }
-
-    // Ordered list (1. 2. etc.)
-    if (/^\d+\.\s+/.test(ln.trim())) {
-      let listHtml = '<ol class="md-list">';
-      while (li < lines2.length && /^\d+\.\s+/.test(lines2[li].trim())) {
-        const itemText = lines2[li].trim().replace(/^\d+\.\s+/, "");
-        listHtml += `<li>${itemText}</li>`;
-        li++;
-      }
-      listHtml += "</ol>";
-      result.push(ph(listHtml));
-      continue;
-    }
-
-    result.push(ln);
-    li++;
-  }
-
-  html = result.join("\n");
-
-  // 5. Remaining newlines → <br>
-  html = html.replace(/\n/g, "<br>");
-
-  // 6. Restore placeholders
-  html = html.replace(/@@PH_(\d+)@@/g, (_, idx) => placeholders[Number(idx)] || "");
-  return html;
-}
-
-function parseTimestamp(value) {
-  if (value === null || value === undefined || value === "") return null;
-  const asNumber = Number(value);
-  if (Number.isFinite(asNumber) && asNumber > 0) return asNumber;
-
-  const asDate = Date.parse(String(value));
-  return Number.isNaN(asDate) ? null : asDate;
+  return `${value.slice(0, Math.max(0, len - 1))}…`;
 }
 
 function pathBasename(path) {
@@ -285,77 +123,149 @@ function pathBasename(path) {
   return parts[parts.length - 1] || "Unknown";
 }
 
-function pathTail(path) {
-  const clean = String(path ?? "").trim();
-  if (!clean) return "Unknown";
-  const parts = clean.split(/[\\/]/).filter(Boolean);
-  if (parts.length <= 2) return parts.join("/") || "Unknown";
-  return `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
+function formatBytes(bytes) {
+  const num = Number(bytes);
+  if (!Number.isFinite(num) || num < 0) return "—";
+  if (num < 1024) return `${num} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = num / 1024;
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index += 1;
+  }
+  return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[index]}`;
 }
 
-function toDisplayString(value) {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function appendSourceParam(url) {
+  const sourceId = state.activeSourceId;
+  if (!sourceId || /[?&]source=/.test(url)) return url;
+  const scoped = /^\/api\/(projects|sessions|search|parts|assets|events|db|export)/;
+  if (!scoped.test(url)) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}source=${encodeURIComponent(sourceId)}`;
+}
+
+function activeSource() {
+  return (
+    state.sources.find((source) => String(source?.id ?? "") === String(state.activeSourceId ?? "")) ||
+    null
+  );
+}
+
+function applyActiveSourceState() {
+  const source = activeSource();
+  const sourceCaps =
+    source?.capabilities && typeof source.capabilities === "object" ? source.capabilities : null;
+  state.capabilities = { ...(sourceCaps || state.configCapabilities || {}) };
+  if (source) {
+    state.vendor = source.vendor ? String(source.vendor) : state.vendor;
+    state.vendorLabel = source.label ? String(source.label) : state.vendor;
+  }
+  const writable = source
+    ? sourceCaps?.write === true && !source.readOnly
+    : state.configCapabilities?.write !== false;
+  state.writeEnabled = Boolean(state.configWrite && writable);
+  if (!state.writeEnabled) state.editMode = false;
+}
+
+function storedThemePreference() {
   try {
-    return JSON.stringify(value, null, 2);
+    const raw = localStorage.getItem("ocv.theme");
+    return THEME_ORDER.includes(raw) ? raw : null;
   } catch {
-    return String(value);
+    return null;
   }
 }
 
-function normalizeToolStatus(status) {
-  const raw = String(status ?? "")
-    .trim()
-    .toLowerCase();
-  if (!raw) return "pending";
-  if (
-    raw === "completed" ||
-    raw === "complete" ||
-    raw === "success" ||
-    raw === "succeeded" ||
-    raw === "done"
-  ) {
-    return "completed";
+function resolveTheme(pref) {
+  if (pref === "light" || pref === "dark") return pref;
+  const prefersDark =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches;
+  return prefersDark ? "dark" : "light";
+}
+
+function updateThemeButtons() {
+  const pref = state.themePreference;
+  const icon = pref === "dark" ? "☾" : pref === "light" ? "☀" : "◐";
+  const label = pref === "dark" ? "Dark" : pref === "light" ? "Light" : "System";
+  for (const button of document.querySelectorAll('[data-action="cycle-theme"]')) {
+    button.textContent = icon;
+    button.title = `Theme: ${label} (click to change)`;
+    button.setAttribute("aria-label", `Theme: ${label}. Click to change theme.`);
   }
-  if (raw === "error" || raw === "failed" || raw === "failure") {
-    return "error";
+}
+
+function applyThemePreference(pref, options = {}) {
+  const next = THEME_ORDER.includes(pref) ? pref : "system";
+  const resolved = resolveTheme(next);
+  const root = document.documentElement;
+  root.dataset.theme = resolved;
+  root.dataset.themePreference = next;
+  root.style.colorScheme = resolved;
+  state.themePreference = next;
+  if (options.persist !== false) {
+    try {
+      localStorage.setItem("ocv.theme", next);
+    } catch {
+      /* storage unavailable */
+    }
   }
-  return "pending";
+  updateThemeButtons();
 }
 
-function hasContent(value) {
-  if (value === null || value === undefined) return false;
-  if (typeof value === "string") return value.trim().length > 0;
-  if (Array.isArray(value)) return value.length > 0;
-  if (typeof value === "object") return Object.keys(value).length > 0;
-  return true;
+function initTheme() {
+  const initial = storedThemePreference() || document.documentElement.dataset.themePreference || "system";
+  applyThemePreference(initial, { persist: false });
+  if (typeof window.matchMedia !== "function") return;
+  const media = window.matchMedia("(prefers-color-scheme: dark)");
+  const onChange = () => {
+    if (state.themePreference === "system") applyThemePreference("system", { persist: false });
+  };
+  if (typeof media.addEventListener === "function") media.addEventListener("change", onChange);
+  else if (typeof media.addListener === "function") media.addListener(onChange);
 }
 
-function formatDuration(start, end) {
-  const startMs = parseTimestamp(start);
-  const endMs = parseTimestamp(end);
-  if (startMs === null || endMs === null) return null;
-  const durationMs = endMs - startMs;
-  if (!Number.isFinite(durationMs) || durationMs < 0) return null;
-  if (durationMs < 1000) return `${Math.round(durationMs)}ms`;
-
-  const seconds = durationMs / 1000;
-  const fixed = seconds >= 10 ? seconds.toFixed(1) : seconds.toFixed(2);
-  return `${fixed.replace(/\.0+$/, "").replace(/(\.\d*?)0+$/, "$1")}s`;
+function cycleThemePreference() {
+  const index = THEME_ORDER.indexOf(state.themePreference);
+  const next = THEME_ORDER[(index + 1) % THEME_ORDER.length];
+  applyThemePreference(next);
 }
 
-function formatTokenValue(value) {
-  const num = Number(value);
-  return Number.isFinite(num) ? num.toLocaleString() : "?";
+function notify(message) {
+  state.status = { label: message, notice: true };
+  renderStatus();
+  if (noticeTimer) clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => {
+    noticeTimer = null;
+    if (state.status?.notice) {
+      state.status = null;
+      renderStatus();
+    }
+  }, 4200);
 }
 
-function safeColor(color) {
-  if (typeof color !== "string") return "#bbb";
-  const value = color.trim();
-  if (/^#([a-fA-F0-9]{3}|[a-fA-F0-9]{6})$/.test(value)) return value;
-  if (/^(rgb|hsl)a?\(/i.test(value)) return value;
-  return "#bbb";
+function renderStatus() {
+  if (!el.statusToast) return;
+  const status = state.status;
+  if (!status || (!status.label && status.current === undefined)) {
+    el.statusToast.hidden = true;
+    el.statusToast.innerHTML = "";
+    return;
+  }
+  const { label = "", current, total } = status;
+  let progressHtml = "";
+  if (typeof current === "number" && typeof total === "number" && total > 0) {
+    const pct = Math.max(0, Math.min(100, Math.round((current / total) * 100)));
+    progressHtml = `<div class="status-progress"><div class="status-progress-fill" style="width:${pct}%"></div></div><div class="status-count">${current} / ${total}</div>`;
+  }
+  el.statusToast.hidden = false;
+  el.statusToast.classList.toggle("is-notice", Boolean(status.notice));
+  el.statusToast.innerHTML = `<span class="status-spinner" aria-hidden="true"></span><div class="status-body"><div class="status-label">${escapeHtml(label || "Working…")}</div>${progressHtml}</div>`;
 }
 
 function firstArray(candidates) {
@@ -401,6 +311,14 @@ function extractMessages(payload) {
   ]);
 }
 
+function extractEvents(payload) {
+  return firstArray([payload?.events, payload?.data?.events, payload?.session?.events]);
+}
+
+function extractSubagents(payload) {
+  return firstArray([payload?.subagents, payload?.data?.subagents, payload?.session?.subagents]);
+}
+
 function normalizeProject(item, index) {
   const worktree = item?.worktree_path ?? item?.worktreePath ?? item?.worktree ?? item?.path ?? "";
   const id = String(
@@ -410,19 +328,11 @@ function normalizeProject(item, index) {
     raw: item,
     id,
     name:
-      item?.name ??
-      item?.project_name ??
-      item?.projectName ??
-      item?.title ??
-      pathBasename(worktree),
+      item?.name ?? item?.project_name ?? item?.projectName ?? item?.title ?? pathBasename(worktree),
     worktree,
     iconColor: item?.icon_color ?? item?.iconColor ?? null,
     updatedAt: parseTimestamp(
-      item?.time_updated ??
-        item?.updated_at ??
-        item?.updatedAt ??
-        item?.last_updated ??
-        item?.lastUpdate,
+      item?.time_updated ?? item?.updated_at ?? item?.updatedAt ?? item?.last_updated,
     ),
   };
 }
@@ -438,7 +348,7 @@ function normalizeSession(item, index) {
     item?.has_summary ??
     item?.hasSummary;
   const projectId = item?.project_id ?? item?.projectId ?? null;
-  const project = state.projects.find((p) => p.id === String(projectId));
+  const project = state.projects.find((entry) => entry.id === String(projectId));
   const projectWorktree =
     item?.project_worktree ?? item?.projectWorktree ?? project?.worktree ?? null;
   return {
@@ -456,21 +366,25 @@ function normalizeSession(item, index) {
         item?.created_at,
     ),
     hasSummary: Boolean(summaryValue),
+    starred: Boolean(item?.starred),
+    pinned: Boolean(item?.pinned),
+    tags: Array.isArray(item?.tags)
+      ? item.tags.filter((tag) => typeof tag === "string")
+      : [],
+    lifecycle: item?.lifecycle ?? null,
+    hidden: Boolean(item?.hidden),
+    trashed: Boolean(item?.trashed),
   };
 }
 
 function extractTokenCount(item) {
   const direct = item?.token_count ?? item?.tokenCount ?? item?.total_tokens ?? item?.totalTokens;
   if (typeof direct === "number" && Number.isFinite(direct)) return direct;
-
   const tokensObj = item?.tokens;
   if (tokensObj && typeof tokensObj === "object") {
     const total = tokensObj.total ?? tokensObj.total_tokens ?? tokensObj.totalTokens;
     if (typeof total === "number" && Number.isFinite(total)) return total;
-
-    const input = Number(
-      tokensObj.input ?? tokensObj.input_tokens ?? tokensObj.prompt_tokens ?? NaN,
-    );
+    const input = Number(tokensObj.input ?? tokensObj.input_tokens ?? tokensObj.prompt_tokens ?? NaN);
     const output = Number(
       tokensObj.output ?? tokensObj.output_tokens ?? tokensObj.completion_tokens ?? NaN,
     );
@@ -478,17 +392,13 @@ function extractTokenCount(item) {
       return (Number.isFinite(input) ? input : 0) + (Number.isFinite(output) ? output : 0);
     }
   }
-
   const inputTokens = Number(item?.input_tokens ?? item?.prompt_tokens ?? NaN);
   const outputTokens = Number(item?.output_tokens ?? item?.completion_tokens ?? NaN);
-  if (Number.isFinite(inputTokens) || Number.isFinite(outputTokens)) {
-    return (
-      (Number.isFinite(inputTokens) ? inputTokens : 0) +
-      (Number.isFinite(outputTokens) ? outputTokens : 0)
-    );
-  }
-
-  return null;
+  if (!Number.isFinite(inputTokens) && !Number.isFinite(outputTokens)) return null;
+  return (
+    (Number.isFinite(inputTokens) ? inputTokens : 0) +
+    (Number.isFinite(outputTokens) ? outputTokens : 0)
+  );
 }
 
 function normalizeMessageParts(item) {
@@ -500,12 +410,17 @@ function normalizeMessageParts(item) {
       return { type: "text", text: String(part ?? "") };
     });
   }
-
   if (typeof parts === "string") return [{ type: "text", text: parts }];
   if (item?.text) return [{ type: "text", text: item.text }];
-  if (item?.content && typeof item.content === "object")
+  if (item?.content && typeof item.content === "object") {
     return [{ type: "text", text: toDisplayString(item.content) }];
+  }
   return [];
+}
+
+function normalizeOrdinal(value) {
+  const num = Number(value);
+  return Number.isFinite(num) ? num : undefined;
 }
 
 function normalizeMessage(item, index) {
@@ -517,6 +432,7 @@ function normalizeMessage(item, index) {
       raw: item,
       _type: "subagent",
       id,
+      ordinal: normalizeOrdinal(item?.ordinal),
       title: item?.title ?? item?.name ?? "Subagent",
       summary: item?.summary ?? null,
       time_created: timeCreated,
@@ -529,12 +445,12 @@ function normalizeMessage(item, index) {
       parts: [],
     };
   }
-
   const role = String(item?.role ?? item?.author ?? "unknown").toLowerCase();
   return {
     raw: item,
     _type: "message",
     id: String(item?.id ?? item?.message_id ?? item?.messageId ?? `message-${index}`),
+    ordinal: normalizeOrdinal(item?.ordinal),
     role,
     model:
       item?.model ??
@@ -557,162 +473,222 @@ function normalizeMessage(item, index) {
   };
 }
 
-function formatCost(value) {
-  const num = Number(value);
-  if (!Number.isFinite(num)) return null;
-  return `$${num.toFixed(num < 0.01 ? 5 : 4)}`;
+function normalizeEvents(rawEvents) {
+  const list = Array.isArray(rawEvents) ? rawEvents : [];
+  return list
+    .map((event, index) => {
+      if (!event || typeof event !== "object") return null;
+      const ts = parseTimestamp(
+        event.time_created ?? event.createdAt ?? event.created_at ?? event.timestamp,
+      );
+      return {
+        ...event,
+        _type: "event",
+        id: String(event.id ?? `event-${index}`),
+        ordinal: normalizeOrdinal(event.ordinal),
+        time_created: ts ?? event.time_created ?? null,
+        timestamp: ts ?? null,
+      };
+    })
+    .filter(Boolean);
 }
 
-async function fetchJson(url) {
-  const response = await fetch(url);
-  const text = await response.text();
-
-  let payload = null;
-  if (text) {
-    try {
-      payload = JSON.parse(text);
-    } catch {
-      payload = text;
-    }
+function appendSubagentRefs(messages, subagents) {
+  const list = Array.isArray(subagents) ? subagents : [];
+  if (!list.length) return messages;
+  const existing = new Set(
+    messages.filter((item) => item?._type === "subagent").map((item) => String(item.id)),
+  );
+  const combined = [...messages];
+  let ordinal = combined.length;
+  for (const subagent of list) {
+    const id = String(subagent?.id ?? subagent?.session_id ?? subagent?.sessionId ?? "");
+    if (!id || existing.has(id)) continue;
+    existing.add(id);
+    combined.push({ ...subagent, _type: "subagent", id, ordinal: ordinal++ });
   }
-
-  if (!response.ok) {
-    const reason =
-      (payload && typeof payload === "object" && (payload.error || payload.message)) ||
-      (typeof payload === "string" && payload) ||
-      response.statusText ||
-      `HTTP ${response.status}`;
-    throw new Error(String(reason));
-  }
-
-  return payload;
+  return combined;
 }
 
 function getSelectedProject() {
-  return state.projects.find((p) => p.id === state.selectedProjectId) || null;
+  return state.projects.find((project) => project.id === state.selectedProjectId) || null;
 }
 
 function getSelectedSession() {
-  return state.sessions.find((s) => s.id === state.selectedSessionId) || null;
+  return state.sessions.find((session) => session.id === state.selectedSessionId) || null;
 }
 
 function hasBulkActions() {
   return (window.OCV?.listBulkActions?.() ?? []).length > 0;
 }
 
-function renderProjectsPanel() {
-  const plugins = window.OCV?.list?.() ?? [];
-  const header = `
-        <div class="panel-header">
-          <div>
-            <h2 class="panel-title">Projects</h2>
-            <div class="panel-subtitle">${state.projects.length} total · ${escapeHtml(state.vendorLabel || state.vendor || "local")}</div>
-          </div>
-          <div class="header-actions">
-            ${state.writeEnabled ? `<button class="header-btn ${state.editMode ? "active" : ""}" data-action="toggle-edit-mode"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path></svg>${state.editMode ? "Editing" : "Edit"}</button>` : ""}
-            ${state.writeEnabled && state.editMode && (state.capabilities.vacuum !== false || state.capabilities.checkpoint !== false) ? `<button class="header-btn" data-action="vacuum-db"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></svg>Reclaim</button>` : ""}
-            ${hasBulkActions() ? `<button class="header-btn ${state.selectMode ? "active" : ""}" data-action="toggle-select-mode"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><polyline points="9 12 12 15 22 5"></polyline></svg>${state.selectMode ? "Done" : "Select"}</button>` : ""}
-            <button class="header-btn ${state.pluginsOpen ? "active" : ""}" data-action="toggle-plugins"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v6"></path><path d="M12 12v6"></path><path d="M12 8a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"></path><path d="M12 14a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"></path><path d="M12 20a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"></path></svg>Plugins${plugins.length ? ` (${plugins.length})` : ""}</button>
-          </div>
-        </div>
-      `;
-
-  let body = "";
-  if (state.projectsLoading) {
-    body = `<div class="state">Loading...</div>`;
-  } else if (state.projectsError) {
-    body = `<div class="state error">${escapeHtml(state.projectsError)}</div>`;
-  } else if (!state.projects.length) {
-    body = `<div class="state">No projects found.</div>`;
-  } else {
-    body = state.projects
-      .map((project) => {
-        const selected = project.id === state.selectedProjectId ? "selected" : "";
-        const titleDate = project.updatedAt ? formatDate(project.updatedAt) : "Unknown";
-        const relativeTime = timeAgo(project.updatedAt);
-        const compactDate = shortDate(project.updatedAt);
-        const displayTime = compactDate ? `${compactDate} · ${relativeTime}` : relativeTime;
-        const inner = `
-                <div class="project-top">
-                  <span class="dot" style="background:${safeColor(project.iconColor)}"></span>
-                  <span class="project-name" title="${escapeHtml(project.name)}">${escapeHtml(project.name)}</span>
-                  <span class="project-time" title="${escapeHtml(titleDate)}">${escapeHtml(displayTime)}</span>
-                </div>
-                <div class="project-path" title="${escapeHtml(project.worktree || "")}">${escapeHtml(truncate(project.worktree || "(no worktree path)", 44))}</div>
-            `;
-
-        if (state.selectMode) {
-          const checked = state.selectedProjectIds.has(project.id);
-          return `
-                <div class="project-row selectable ${checked ? "checked" : ""}" data-action="toggle-project-select" data-project-id="${escapeHtml(project.id)}" role="checkbox" aria-checked="${checked}" tabindex="0">
-                  <span class="checkbox ${checked ? "checked" : ""}"></span>
-                  <div class="project-row-body">${inner}</div>
-                </div>
-              `;
-        }
-
-        return `
-              <button class="project-row ${selected}" data-action="select-project" data-project-id="${escapeHtml(project.id)}">
-                ${inner}
-              </button>
-            `;
-      })
-      .join("");
+function libraryPackCount() {
+  if (Array.isArray(state.archives.packs) && state.archives.packs.length > 0) {
+    return state.archives.packs.length;
   }
+  const configured = Number(state.configLibrary?.packs);
+  return Number.isFinite(configured) ? configured : null;
+}
 
-  el.projects.innerHTML = `${header}${buildSessionsToolbarHtml()}<div class="panel-body">${body}</div>`;
+function buildThemeButtonHtml() {
+  const pref = state.themePreference;
+  const icon = pref === "dark" ? "☾" : pref === "light" ? "☀" : "◐";
+  const label = pref === "dark" ? "Dark" : pref === "light" ? "Light" : "System";
+  return `<button class="header-btn theme-toggle" data-action="cycle-theme" title="Theme: ${escapeHtml(label)} (click to change)" aria-label="Theme: ${escapeHtml(label)}">${icon}</button>`;
+}
+
+function buildSourceSelectorHtml() {
+  const active = activeSource();
+  const options = state.sources.length
+    ? state.sources
+        .map((source) => {
+          const id = String(source?.id ?? "");
+          const parts = [source?.label || source?.vendor || id];
+          if (source?.kind === "library") parts.push("library");
+          if (source?.kind === "archive") parts.push("archive");
+          if (source?.available === false) parts.push("unavailable");
+          const selected = id === String(state.activeSourceId ?? "") ? " selected" : "";
+          const disabled = source?.available === false ? " disabled" : "";
+          return `<option value="${escapeHtml(id)}"${selected}${disabled}>${escapeHtml(parts.join(" · "))}</option>`;
+        })
+        .join("")
+    : `<option value="">No sources detected</option>`;
+  const dotClass = active?.available === false ? "unavailable" : active ? "available" : "";
+  const title = active?.error ? ` title="${escapeHtml(active.error)}"` : "";
+  return `<div class="source-selector-bar"><span class="source-dot ${dotClass}"${title}></span><select class="source-select" data-action="select-source" aria-label="Active source"${state.sources.length ? "" : " disabled"}>${options}</select></div>`;
+}
+
+function buildProjectsQuickActions() {
+  const plugins = window.OCV?.list?.() ?? [];
+  const packCount = libraryPackCount();
+  const libraryLabel = packCount !== null ? `Library (${packCount})` : "Library";
+  const canEdit = state.writeEnabled && state.editMode;
+  const canReclaim =
+    canEdit && (state.capabilities.vacuum !== false || state.capabilities.checkpoint !== false);
+  return `<div class="projects-quick-actions">
+    <button class="header-btn ${state.libraryOpen ? "active" : ""}" data-action="open-library">${escapeHtml(libraryLabel)}</button>
+    ${state.writeEnabled ? `<button class="header-btn ${state.editMode ? "active" : ""}" data-action="toggle-edit-mode">${state.editMode ? "Editing" : "Edit"}</button>` : ""}
+    ${canReclaim ? `<button class="header-btn" data-action="vacuum-db">Reclaim</button>` : ""}
+    ${hasBulkActions() ? `<button class="header-btn ${state.selectMode ? "active" : ""}" data-action="toggle-select-mode">${state.selectMode ? "Done" : "Select"}</button>` : ""}
+    <button class="header-btn ${state.pluginsOpen ? "active" : ""}" data-action="toggle-plugins">Plugins${plugins.length ? ` (${plugins.length})` : ""}</button>
+  </div>`;
+}
+
+function buildProjectsHeaderHtml() {
+  const readOnly = !state.writeEnabled || state.capabilities.write !== true;
+  const vendor = state.vendorLabel || state.vendor || "local";
+  return `<div class="panel-header">
+    <div class="projects-header-top">
+      <div style="min-width:0;">
+        <h2 class="panel-title">Projects</h2>
+        <div class="panel-subtitle">${state.projects.length} total · ${escapeHtml(vendor)}${readOnly ? ' <span class="ro-badge">read-only</span>' : ""}</div>
+      </div>
+      ${buildThemeButtonHtml()}
+    </div>
+    ${buildSourceSelectorHtml()}
+    ${buildProjectsQuickActions()}
+  </div>`;
+}
+
+function buildProjectRowInner(project) {
+  const titleDate = project.updatedAt ? formatDate(project.updatedAt) : "Unknown";
+  const relativeTime = timeAgo(project.updatedAt);
+  const compactDate = shortDate(project.updatedAt);
+  const displayTime = compactDate ? `${compactDate} · ${relativeTime}` : relativeTime;
+  return `<div class="project-top">
+      <span class="dot" style="background:${safeColor(project.iconColor)}"></span>
+      <span class="project-name" title="${escapeHtml(project.name)}">${escapeHtml(project.name)}</span>
+      <span class="project-time" title="${escapeHtml(titleDate)}">${escapeHtml(displayTime)}</span>
+    </div>
+    <div class="project-path" title="${escapeHtml(project.worktree || "")}">${escapeHtml(truncate(project.worktree || "(no worktree path)", 44))}</div>`;
+}
+
+function safeColor(color) {
+  if (typeof color !== "string") return "#bbb";
+  const value = color.trim();
+  if (/^#([a-fA-F0-9]{3}|[a-fA-F0-9]{6})$/.test(value)) return value;
+  return "#bbb";
+}
+
+function buildProjectRowHtml(project) {
+  const inner = buildProjectRowInner(project);
+  if (state.selectMode) {
+    const checked = state.selectedProjectIds.has(project.id);
+    return `<div class="project-row selectable ${checked ? "checked" : ""}" data-action="toggle-project-select" data-project-id="${escapeHtml(project.id)}" role="checkbox" aria-checked="${checked}" tabindex="0"><span class="checkbox ${checked ? "checked" : ""}"></span><div class="project-row-body">${inner}</div></div>`;
+  }
+  const selected = project.id === state.selectedProjectId ? "selected" : "";
+  return `<button class="project-row ${selected}" data-action="select-project" data-project-id="${escapeHtml(project.id)}">${inner}</button>`;
+}
+
+function buildProjectsBodyHtml() {
+  if (state.projectsLoading) return `<div class="state">Loading...</div>`;
+  if (state.projectsError) return `<div class="state error">${escapeHtml(state.projectsError)}</div>`;
+  if (!state.projects.length) return `<div class="state">No projects found.</div>`;
+  return state.projects.map(buildProjectRowHtml).join("");
+}
+
+function renderProjectsPanel() {
+  el.projects.innerHTML = `${buildProjectsHeaderHtml()}${buildSessionsToolbarHtml()}<div class="panel-body">${buildProjectsBodyHtml()}</div>`;
+  updateThemeButtons();
   renderBulkBar();
 }
 
 function buildSessionsHeaderHtml(projectName, subtitleText) {
-  return `
-        <div class="panel-header">
-          <div style="flex:1;min-width:0;">
-            <h2 class="panel-title">${escapeHtml(projectName)}</h2>
-            <div class="panel-subtitle">${escapeHtml(subtitleText)}</div>
-          </div>
-          ${hasBulkActions() && state.sessions.length ? `<div class="header-actions"><button class="header-btn ${state.selectMode ? "active" : ""}" data-action="toggle-select-mode">${state.selectMode ? "Done" : "Select"}</button></div>` : ""}
-        </div>
-      `;
+  return `<div class="panel-header"><div style="flex:1;min-width:0;"><h2 class="panel-title">${escapeHtml(projectName)}</h2><div class="panel-subtitle">${escapeHtml(subtitleText)}</div></div>${hasBulkActions() && state.sessions.length ? `<div class="header-actions"><button class="header-btn ${state.selectMode ? "active" : ""}" data-action="toggle-select-mode">${state.selectMode ? "Done" : "Select"}</button></div>` : ""}</div>`;
 }
 
 function buildSessionsToolbarHtml() {
   const scope = state.sessionsScope;
-  return `
-        <div class="sessions-toolbar">
-          <input
-            type="search"
-            class="sessions-search"
-            data-action="search-sessions"
-            aria-label="Search sessions across projects by keyword"
-            placeholder="Search all sessions..."
-            value="${escapeHtml(state.sessionsQuery)}"
-            autocomplete="off"
-            spellcheck="false" />
-          <select class="sessions-scope" data-action="scope-sessions" aria-label="Search scope">
-            <option value="all"${scope === "all" ? " selected" : ""}>All messages</option>
-            <option value="user"${scope === "user" ? " selected" : ""}>User input</option>
-            <option value="assistant"${scope === "assistant" ? " selected" : ""}>Model response</option>
-          </select>
-        </div>
-      `;
+  return `<div class="sessions-toolbar">
+    <input type="search" class="sessions-search" data-action="search-sessions" aria-label="Search sessions across projects by keyword" placeholder="Search all sessions..." value="${escapeHtml(state.sessionsQuery)}" autocomplete="off" spellcheck="false" />
+    <select class="sessions-scope" data-action="scope-sessions" aria-label="Search scope">
+      <option value="all"${scope === "all" ? " selected" : ""}>All messages</option>
+      <option value="user"${scope === "user" ? " selected" : ""}>User input</option>
+      <option value="assistant"${scope === "assistant" ? " selected" : ""}>Model response</option>
+    </select>
+  </div>`;
+}
+
+function buildSessionInnerHtml(session, isSearching) {
+  const time = session.updatedAt ? timeAgo(session.updatedAt) : "unknown";
+  const date = shortDate(session.updatedAt);
+  const displayTime = date ? `${date} · ${time}` : time;
+  const exact = session.updatedAt ? formatDate(session.updatedAt) : "Unknown";
+  const projectName =
+    session.projectName ||
+    (session.projectWorktree ? pathBasename(session.projectWorktree) : "Unknown project");
+  const projectPath = session.projectWorktree || "";
+  const projectContext = projectPath
+    ? `${projectName} · ${truncate(projectPath, 48)}`
+    : projectName;
+  const tags = Array.isArray(session.tags) ? session.tags : [];
+  const tagHtml = tags.length
+    ? `<div class="session-tags">${tags.slice(0, 4).map((tag) => `<span class="session-tag">${escapeHtml(tag)}</span>`).join("")}${tags.length > 4 ? `<span class="session-tag">+${tags.length - 4}</span>` : ""}</div>`
+    : "";
+  return `<p class="session-title" title="${escapeHtml(session.title || "Untitled")}">${escapeHtml(session.title || "Untitled")}</p>
+    ${isSearching ? `<div class="session-project-context" title="${escapeHtml(projectPath || projectName)}">${escapeHtml(projectContext)}</div>` : ""}
+    <div class="session-meta"><span title="${escapeHtml(exact)}">${escapeHtml(displayTime)}</span>${session.starred ? '<span class="badge" title="Starred">★</span>' : ""}${session.pinned ? '<span class="badge" title="Pinned">Pinned</span>' : ""}${session.hasSummary ? '<span class="badge">summarized</span>' : ""}</div>${tagHtml}`;
+}
+
+function buildSessionCardHtml(session, isSearching) {
+  const inner = buildSessionInnerHtml(session, isSearching);
+  if (state.selectMode) {
+    const checked = state.selectedSessionIds.has(session.id);
+    return `<div class="session-card selectable ${checked ? "checked" : ""}" data-action="toggle-session-select" data-session-id="${escapeHtml(session.id)}" role="checkbox" aria-checked="${checked}" tabindex="0"><span class="checkbox ${checked ? "checked" : ""}"></span><div class="session-card-body">${inner}</div></div>`;
+  }
+  const selected = session.id === state.selectedSessionId ? "selected" : "";
+  return `<button class="session-card ${selected}" data-action="select-session" data-session-id="${escapeHtml(session.id)}">${inner}</button>`;
 }
 
 function buildSessionsBodyHtml() {
   const isSearching = Boolean(state.sessionsQuery);
-
   if (!state.selectedProjectId && !isSearching) {
     return `<div class="state">Select a project or search all projects.</div>`;
   }
-
   if (state.sessionsLoading && state.sessions.length === 0) {
     return `<div class="state">Loading...</div>`;
   }
-
-  if (state.sessionsError) {
-    return `<div class="state error">${escapeHtml(state.sessionsError)}</div>`;
-  }
-
+  if (state.sessionsError) return `<div class="state error">${escapeHtml(state.sessionsError)}</div>`;
   if (!state.sessions.length) {
     if (state.sessionsQuery) {
       const scopeLabel =
@@ -725,58 +701,10 @@ function buildSessionsBodyHtml() {
     }
     return `<div class="state">No sessions found.</div>`;
   }
-
-  let body = state.sessions
-    .map((session) => {
-      const selected = session.id === state.selectedSessionId ? "selected" : "";
-      const time = session.updatedAt ? timeAgo(session.updatedAt) : "unknown";
-      const date = shortDate(session.updatedAt);
-      const displayTime = date ? `${date} · ${time}` : time;
-      const exact = session.updatedAt ? formatDate(session.updatedAt) : "Unknown";
-      const projectName =
-        session.projectName ||
-        (session.projectWorktree ? pathBasename(session.projectWorktree) : "Unknown project");
-      const projectPath = session.projectWorktree || "";
-      const projectContext = projectPath
-        ? `${projectName} · ${truncate(projectPath, 48)}`
-        : projectName;
-      const inner = `
-              <p class="session-title" title="${escapeHtml(session.title || "Untitled")}">${escapeHtml(session.title || "Untitled")}</p>
-              ${isSearching ? `<div class="session-project-context" title="${escapeHtml(projectPath || projectName)}">${escapeHtml(projectContext)}</div>` : ""}
-              <div class="session-meta">
-                <span title="${escapeHtml(exact)}">${escapeHtml(displayTime)}</span>
-                ${session.hasSummary ? '<span class="badge">summarized</span>' : ""}
-              </div>
-          `;
-
-      if (state.selectMode) {
-        const checked = state.selectedSessionIds.has(session.id);
-        return `
-              <div class="session-card selectable ${checked ? "checked" : ""}" data-action="toggle-session-select" data-session-id="${escapeHtml(session.id)}" role="checkbox" aria-checked="${checked}" tabindex="0">
-                <span class="checkbox ${checked ? "checked" : ""}"></span>
-                <div class="session-card-body">${inner}</div>
-              </div>
-            `;
-      }
-
-      return `
-            <button class="session-card ${selected}" data-action="select-session" data-session-id="${escapeHtml(session.id)}">
-              ${inner}
-            </button>
-          `;
-    })
-    .join("");
-
+  let body = state.sessions.map((session) => buildSessionCardHtml(session, isSearching)).join("");
   if (state.sessionsHasMore) {
-    body += `
-          <div class="load-more-wrap">
-            <button class="load-more-btn" data-action="load-more-sessions" ${state.sessionsLoadingMore ? "disabled" : ""}>
-              ${state.sessionsLoadingMore ? "Loading..." : "Load more"}
-            </button>
-          </div>
-        `;
+    body += `<div class="load-more-wrap"><button class="load-more-btn" data-action="load-more-sessions"${state.sessionsLoadingMore ? " disabled" : ""}>${state.sessionsLoadingMore ? "Loading..." : "Load more"}</button></div>`;
   }
-
   return body;
 }
 
@@ -792,65 +720,8 @@ function renderSessionsPanel() {
   const subtitleText = isSearching
     ? `${state.sessions.length}${totalLabel} matching sessions across projects`
     : `${state.sessions.length}${totalLabel} sessions`;
-  const existingToolbar = el.sessions.querySelector(".sessions-toolbar");
-  const existingBody = el.sessions.querySelector(".panel-body");
-  const existingSubtitle = el.sessions.querySelector(".panel-subtitle");
-  const existingTitle = el.sessions.querySelector(".panel-title");
-  const wantToolbar = false;
-  const hasToolbar = Boolean(existingToolbar);
-  const renderedProjectId = el.sessions.dataset.projectId || "";
-  const currentProjectId = state.selectedProjectId || "";
-  const headerSignature = `${state.selectMode}|${state.sessions.length}|${hasBulkActions()}`;
-  const renderedHeaderSignature = el.sessions.dataset.headerSignature || "";
-
-  if (
-    renderedProjectId === currentProjectId &&
-    hasToolbar === wantToolbar &&
-    renderedHeaderSignature === headerSignature &&
-    existingBody &&
-    existingSubtitle &&
-    existingTitle
-  ) {
-    existingTitle.textContent = projectName;
-    existingSubtitle.textContent = subtitleText;
-    existingBody.innerHTML = buildSessionsBodyHtml();
-    renderBulkBar();
-    return;
-  }
-
   el.sessions.innerHTML = `${buildSessionsHeaderHtml(projectName, subtitleText)}<div class="panel-body">${buildSessionsBodyHtml()}</div>`;
-  el.sessions.dataset.projectId = currentProjectId;
-  el.sessions.dataset.headerSignature = headerSignature;
   renderBulkBar();
-}
-
-function renderStatus() {
-  if (!el.statusToast) return;
-  const status = state.status;
-  if (!status || (!status.label && status.current === undefined)) {
-    el.statusToast.hidden = true;
-    el.statusToast.innerHTML = "";
-    return;
-  }
-
-  const { label = "", current, total } = status;
-  let progressHtml = "";
-  if (typeof current === "number" && typeof total === "number" && total > 0) {
-    const pct = Math.max(0, Math.min(100, Math.round((current / total) * 100)));
-    progressHtml = `
-          <div class="status-progress"><div class="status-progress-fill" style="width:${pct}%"></div></div>
-          <div class="status-count">${current} / ${total}</div>
-        `;
-  }
-
-  el.statusToast.hidden = false;
-  el.statusToast.innerHTML = `
-        <span class="status-spinner" aria-hidden="true"></span>
-        <div class="status-body">
-          <div class="status-label">${escapeHtml(label || "Working…")}</div>
-          ${progressHtml}
-        </div>
-      `;
 }
 
 function renderBulkBar() {
@@ -860,7 +731,6 @@ function renderBulkBar() {
     el.bulkBar.innerHTML = "";
     return;
   }
-
   const count = state.selectedProjectIds.size + state.selectedSessionIds.size;
   const allProjectsSelected =
     state.projects.length > 0 &&
@@ -868,7 +738,6 @@ function renderBulkBar() {
   const allSessionsSelected =
     state.sessions.length > 0 &&
     state.sessions.every((session) => state.selectedSessionIds.has(session.id));
-
   const buttons = (window.OCV?.listBulkActions?.() ?? [])
     .filter((action) => !action.write || (state.writeEnabled && state.editMode))
     .filter((action) => !action.danger || state.capabilities.delete !== false)
@@ -877,236 +746,696 @@ function renderBulkBar() {
         `<button class="bulk-btn ${action.danger ? "danger" : ""}" data-action="bulk-run" data-bulk-id="${escapeHtml(action.id)}">${escapeHtml(action.label)}</button>`,
     )
     .join("");
-
   el.bulkBar.hidden = false;
-  el.bulkBar.innerHTML = `
-        <span class="bulk-count">${count} selected</span>
-        <button class="bulk-btn ${allProjectsSelected ? "active" : ""}" data-action="bulk-select-all-projects"${state.projects.length === 0 ? " disabled" : ""}>All projects</button>
-        <button class="bulk-btn ${allSessionsSelected ? "active" : ""}" data-action="bulk-select-all-sessions"${state.sessions.length === 0 ? " disabled" : ""}>All sessions</button>
-        <button class="bulk-btn ghost" data-action="bulk-clear"${count === 0 ? " disabled" : ""}>Clear</button>
-        ${count > 0 ? buttons : ""}
-      `;
+  el.bulkBar.innerHTML = `<span class="bulk-count">${count} selected</span>
+    <button class="bulk-btn ${allProjectsSelected ? "active" : ""}" data-action="bulk-select-all-projects"${state.projects.length === 0 ? " disabled" : ""}>All projects</button>
+    <button class="bulk-btn ${allSessionsSelected ? "active" : ""}" data-action="bulk-select-all-sessions"${state.sessions.length === 0 ? " disabled" : ""}>All sessions</button>
+    <button class="bulk-btn ghost" data-action="bulk-clear"${count === 0 ? " disabled" : ""}>Clear</button>
+    ${count > 0 ? buttons : ""}`;
 }
 
-function renderPluginsDialog() {
-  if (!el.modal) return;
-  if (!state.pluginsOpen) {
-    el.modal.innerHTML = "";
-    return;
-  }
-
+function buildPluginsModalHtml() {
   const plugins = window.OCV?.list?.() ?? [];
   const rows = plugins.length
     ? plugins
         .map(
-          (plugin) => `
-                <label class="plugin-row">
-                  <input type="checkbox" data-action="toggle-plugin" data-plugin-id="${escapeHtml(plugin.id)}" ${plugin.enabled ? "checked" : ""} />
-                  <span class="plugin-info">
-                    <span class="plugin-name">${escapeHtml(plugin.name)}</span>
-                    ${plugin.description ? `<span class="plugin-desc">${escapeHtml(plugin.description)}</span>` : ""}
-                  </span>
-                </label>
-              `,
+          (plugin) =>
+            `<label class="plugin-row"><input type="checkbox" data-action="toggle-plugin" data-plugin-id="${escapeHtml(plugin.id)}"${plugin.enabled ? " checked" : ""} /><span class="plugin-info"><span class="plugin-name">${escapeHtml(plugin.name)}</span>${plugin.description ? `<span class="plugin-desc">${escapeHtml(plugin.description)}</span>` : ""}</span></label>`,
         )
         .join("")
     : `<div class="state">No plugins found in public/plugins/.</div>`;
-
-  el.modal.innerHTML = `
-        <div class="modal-overlay">
-          <div class="modal" role="dialog" aria-label="Plugins">
-            <div class="modal-header">
-              <h3>Plugins</h3>
-              <button class="header-btn" data-action="close-plugins">Close</button>
-            </div>
-            <div class="modal-body">${rows}</div>
-          </div>
-        </div>
-      `;
+  return `<div class="modal-overlay"><div class="modal" role="dialog" aria-label="Plugins"><div class="modal-header"><h3>Plugins</h3><button class="header-btn" data-action="close-plugins">Close</button></div><div class="modal-body">${rows}</div></div></div>`;
 }
 
-function renderToolResultPart(output) {
-  const full = toDisplayString(output);
-  if (full.length <= 2000) {
-    return `<pre>${escapeHtml(full || "(empty)")}</pre>`;
-  }
-
-  const shortId = `tool-short-${++toolResultCounter}`;
-  const fullId = `tool-full-${toolResultCounter}`;
-  const shortText = `${full.slice(0, 2000)}\n… (truncated)`;
-
-  return `
-        <pre id="${shortId}">${escapeHtml(shortText)}</pre>
-        <pre id="${fullId}" hidden>${escapeHtml(full)}</pre>
-        <button class="mini-btn" data-action="toggle-result" data-short-id="${shortId}" data-full-id="${fullId}" data-expanded="false">Show more</button>
-      `;
+function libraryStatsView(packs) {
+  const stats =
+    state.archives.stats && typeof state.archives.stats === "object" ? state.archives.stats : {};
+  const sum = (key) => packs.reduce((total, pack) => total + (Number(pack?.[key]) || 0), 0);
+  const packsCount = Number.isFinite(Number(stats.packs))
+    ? Number(stats.packs)
+    : Number.isFinite(Number(stats.packCount))
+      ? Number(stats.packCount)
+      : packs.length;
+  const sessions = Number.isFinite(Number(stats.sessions))
+    ? Number(stats.sessions)
+    : sum("sessionCount");
+  const assets = Number.isFinite(Number(stats.assets))
+    ? Number(stats.assets)
+    : sum("assetCount");
+  return { packs: packsCount, sessions, assets };
 }
 
-function renderMessagePart(part) {
-  const type = String(part?.type ?? "text").toLowerCase();
+function buildLibraryStatsHtml(packs) {
+  const stats = libraryStatsView(packs);
+  return `<div class="library-stats">
+    <div class="library-stat"><div class="library-stat-value">${stats.packs}</div><div class="library-stat-label">Packs</div></div>
+    <div class="library-stat"><div class="library-stat-value">${stats.sessions}</div><div class="library-stat-label">Sessions</div></div>
+    <div class="library-stat"><div class="library-stat-value">${stats.assets}</div><div class="library-stat-label">Assets</div></div>
+  </div>`;
+}
 
-  const pluginRenderer = window.OCV?.getPartRenderer?.(type);
-  if (pluginRenderer) {
-    try {
-      const html = pluginRenderer(part, { escapeHtml, toDisplayString, renderMarkdownLite });
-      if (html) return html;
-    } catch (error) {
-      console.error("OCV plugin part renderer failed:", error);
+function buildLibraryControlsHtml() {
+  return `<div class="library-controls">
+    <div class="library-control-box">
+      <div class="library-control-title">Import archive to Library</div>
+      <div class="library-control-desc">Pick a .mbsksacc file or drop one anywhere on the window. Archives are read-only and copied into the app-owned Library.</div>
+      <div><input id="library-file-input" class="file-input-hidden" type="file" data-action="library-file-input" accept=".mbsksacc" multiple /><button class="header-btn primary" data-action="library-pick-file">Choose .mbsksacc file…</button></div>
+    </div>
+    <div class="library-control-box">
+      <div class="library-control-title">Open archive in place</div>
+      <div class="library-control-desc">Open a local archive file or unpacked folder directly, without importing it.</div>
+      <div class="library-open-form"><input id="library-open-path-input" class="library-input" type="text" placeholder="/path/to/archive.mbsksacc" autocomplete="off" spellcheck="false" /><button class="header-btn" data-action="library-open-path">Open</button></div>
+    </div>
+  </div>`;
+}
+
+function buildPackCardHtml(pack) {
+  const profile = String(pack?.profile || "readable");
+  const badgeClass = profile === "compact" ? "compact" : "readable";
+  const vendors = Array.isArray(pack?.vendors) ? pack.vendors : [];
+  const vendorHtml = vendors
+    .map((vendor) => `<span class="vendor-chip">${escapeHtml(String(vendor))}</span>`)
+    .join("");
+  const importedAt = pack?.importedAt ? formatDate(pack.importedAt) : "Unknown";
+  const packId = String(pack?.id ?? "");
+  const canOpen = Boolean(findPackSource(packId));
+  return `<div class="pack-card">
+    <div class="pack-card-main">
+      <div class="pack-card-top"><span class="pack-name">${escapeHtml(pack?.filename || packId || "Archive")}</span><span class="pack-profile-badge ${badgeClass}">${escapeHtml(profile)}</span></div>
+      ${vendorHtml ? `<div class="pack-vendors">${vendorHtml}</div>` : ""}
+      <div class="pack-meta"><span>${pack?.projectCount ?? 0} projects</span><span>${pack?.sessionCount ?? 0} sessions</span><span>${pack?.messageCount ?? 0} messages</span><span>${formatBytes(pack?.byteSize)}</span><span>${escapeHtml(importedAt)}</span></div>
+    </div>
+    <div class="pack-actions">
+      ${canOpen ? `<button class="header-btn" data-action="library-open-pack" data-pack-id="${escapeHtml(packId)}">Open</button>` : ""}
+      <button class="header-btn danger" data-action="library-delete-pack" data-pack-id="${escapeHtml(packId)}">Delete</button>
+    </div>
+  </div>`;
+}
+
+function buildLibraryPackListHtml() {
+  if (state.libraryLoading && state.archives.packs.length === 0) {
+    return `<div class="state">Loading library…</div>`;
+  }
+  if (state.libraryError) return `<div class="state error">${escapeHtml(state.libraryError)}</div>`;
+  if (!state.archives.packs.length) {
+    return `<div class="state">No imported archives yet. Drop a .mbsksacc file anywhere or choose one above.</div>`;
+  }
+  return state.archives.packs.map(buildPackCardHtml).join("");
+}
+
+
+function buildCleanupRuleFields(prefix) {
+  const id = (name) => `${prefix}-${name}`;
+  return `<div class="form-grid">
+    <label class="form-field"><span>Tool calls</span>
+      <select id="${id("tool-mode")}" class="library-input">
+        <option value="keep_full">Keep full</option>
+        <option value="drop_output">Drop output</option>
+        <option value="summary_only">Summary only</option>
+        <option value="drop">Drop with placeholder</option>
+      </select>
+    </label>
+    <label class="form-field"><span>Reasoning</span>
+      <select id="${id("reasoning")}" class="library-input">
+        <option value="keep">Keep</option>
+        <option value="drop">Drop</option>
+      </select>
+    </label>
+    <label class="form-check"><input type="checkbox" id="${id("collapse")}" checked /> Collapse subagent transcript</label>
+    <label class="form-check"><input type="checkbox" id="${id("drop-events")}" checked /> Drop subagent events</label>
+    <label class="form-check"><input type="checkbox" id="${id("gc")}" checked /> GC unreferenced assets</label>
+  </div>`;
+}
+
+function readCleanupRuleFields(prefix) {
+  const value = (name, fallback) => {
+    const node = document.getElementById(`${prefix}-${name}`);
+    return node ? node.value : fallback;
+  };
+  const checked = (name, fallback = false) => {
+    const node = document.getElementById(`${prefix}-${name}`);
+    return node ? Boolean(node.checked) : fallback;
+  };
+  const rules = {
+    toolCalls: value("tool-mode", "keep_full"),
+    reasoning: value("reasoning", "keep"),
+    subagents: {
+      collapseTranscript: checked("collapse", true),
+      dropEvents: checked("drop-events", true),
+      reasoning: value("reasoning", "keep"),
+    },
+    assets: { gcUnreferenced: checked("gc", true) },
+  };
+  const preset = document.getElementById(`${prefix}-preset`);
+  if (preset && preset.value) return { rules, presetId: preset.value };
+  const ageRaw = document.getElementById(`${prefix}-age-days`);
+  const ageDays = ageRaw ? Number(ageRaw.value) : NaN;
+  if (Number.isFinite(ageDays) && ageDays > 0) {
+    rules.scope = { olderThanDays: ageDays };
+  }
+  return { rules };
+}
+
+function buildPresetSelectHtml(prefix, includeCustom = true) {
+  const options = state.cleanupPresets
+    .map(
+      (preset) =>
+        `<option value="${escapeHtml(preset.id)}">${escapeHtml(preset.name)}${preset.builtin ? "" : " (custom)"}</option>`,
+    )
+    .join("");
+  return `<select id="${prefix}-preset" class="library-input">
+    ${includeCustom ? '<option value="">Custom rules</option>' : ""}${options}
+  </select>`;
+}
+
+function buildCleanupTabHtml() {
+  const preview = state.cleanupPreview;
+  const previewHtml = preview
+    ? `<div class="preview-box">
+        <div><strong>Before:</strong> ${preview.before?.sessions ?? 0} sessions · ${preview.before?.messages ?? 0} messages · ${formatBytes(preview.before?.bytes)}</div>
+        <div><strong>After:</strong> ${preview.after?.sessions ?? 0} sessions · ${preview.after?.messages ?? 0} messages · ${formatBytes(preview.after?.bytes)}</div>
+        <div><strong>Removed:</strong> ${preview.removed?.toolCalls ?? 0} tool calls · ${preview.removed?.reasoning ?? 0} reasoning · ${preview.removed?.assets ?? 0} assets</div>
+        <div class="tiny-muted">${escapeHtml((preview.operations ?? []).join(", ") || "No transformations")}</div>
+      </div>`
+    : "";
+  const customPresets = state.cleanupPresets
+    .filter((preset) => !preset.builtin)
+    .map(
+      (preset) =>
+        `<span class="vendor-chip">${escapeHtml(preset.name)} v${preset.version}<button class="chip-remove" data-action="delete-cleanup-preset" data-preset-id="${escapeHtml(preset.id)}" title="Delete preset">×</button></span>`,
+    )
+    .join("");
+  const selected = state.selectedSessionId
+    ? `<label class="form-check"><input type="checkbox" id="cleanup-only-selected" checked /> Apply cleanup only to selected session</label>`
+    : "";
+  return `<div class="library-control-box">
+    <div class="library-control-title">Cleanup preset &amp; preview</div>
+    <div class="library-control-desc">Cleanup works on a copy. Vendor data and imported archives are never mutated.</div>
+    <div class="form-row"><span>Preset</span>${buildPresetSelectHtml("cleanup")}</div>
+    ${buildCleanupRuleFields("cleanup")}
+    ${selected}
+    ${state.cleanupError ? `<div class="state error">${escapeHtml(state.cleanupError)}</div>` : ""}
+    ${previewHtml}
+    <div class="form-actions">
+      <button class="header-btn" data-action="cleanup-preview">Preview cleanup</button>
+      <button class="header-btn primary" data-action="cleanup-apply-download">Download cleaned .mbsksacc</button>
+      <button class="header-btn" data-action="cleanup-apply-import">Import cleaned copy</button>
+    </div>
+  </div>
+  <div class="library-control-box">
+    <div class="library-control-title">Save reusable preset</div>
+    <div class="form-row"><input id="cleanup-preset-name" class="library-input" type="text" placeholder="Preset name" autocomplete="off" /></div>
+    <div class="form-actions"><button class="header-btn" data-action="save-cleanup-preset">Save current rules as preset</button>${customPresets}</div>
+  </div>`;
+}
+
+function buildMoveResultHtml() {
+  const result = state.moveResult;
+  if (!result) return state.moveError ? `<div class="state error">${escapeHtml(state.moveError)}</div>` : "";
+  const failed = (result.failed ?? []).map((item) => `${item.sessionId}: ${item.error}`).join("; ");
+  const skipped = (result.skipped ?? []).map((item) => `${item.sessionId} (${item.reason})`).join(", ");
+  return `<div class="preview-box">
+    <div><strong>Status:</strong> ${escapeHtml(result.status)}${result.error ? ` — ${escapeHtml(result.error)}` : ""}</div>
+    <div>Evicted: ${escapeHtml((result.evicted ?? []).join(", ") || "none")}</div>
+    ${failed ? `<div>Failed: ${escapeHtml(failed)}</div>` : ""}
+    ${skipped ? `<div>Skipped: ${escapeHtml(skipped)}</div>` : ""}
+    ${result.backupPackId ? `<div>Backup pack: ${escapeHtml(result.backupPackId)}${result.retentionUntil ? ` (retained until ${escapeHtml(result.retentionUntil)})` : ""}</div>` : ""}
+    ${result.targetPackId ? `<div>Library pack: ${escapeHtml(result.targetPackId)}</div>` : ""}
+  </div>`;
+}
+
+function buildMoveTabHtml() {
+  if (state.capabilities.evict !== true) {
+    return `<div class="library-control-box"><div class="library-control-title">Move / Evict unavailable</div><div class="library-control-desc">The active adapter does not support safe family-aware eviction. Use Export, Import/Copy or Cleanup instead; nothing will be deleted from the vendor source.</div></div>`;
+  }
+  const preflight = state.movePreflight;
+  const entries = Array.isArray(preflight?.entries) ? preflight.entries : [];
+  const preflightHtml = preflight
+    ? `<div class="preview-box">
+        <div><strong>Eligible:</strong> ${preflight.eligibleRoots?.length ?? 0} root session(s) · ${preflight.counts?.sessions ?? 0} total session(s) · ${preflight.counts?.messages ?? 0} messages</div>
+        ${preflight.skipped?.length ? `<div>Skipped: ${escapeHtml(preflight.skipped.map((item) => `${item.sessionId} (${item.reason})`).join(", "))}</div>` : ""}
+        <div class="tiny-muted">${escapeHtml(entries.map((entry) => `${entry.rootId}${entry.eligible ? " ✓" : ` ✕ ${entry.reason ?? "skipped"}`}`).join(" · "))}</div>
+      </div>`
+    : "";
+  const selectedOnly = state.selectedSessionId
+    ? `<label class="form-check"><input type="checkbox" id="move-only-selected" checked /> Only selected session (with its subagent tree)</label>`
+    : "";
+  return `<div class="library-control-box">
+    <div class="library-control-title">Move / Evict to Library</div>
+    <div class="library-control-desc">Stages a raw backup, imports a cleaned copy, verifies it, then deletes only the selected sessions from the vendor source. Active sessions are skipped and projects are never deleted.</div>
+    <div class="form-row"><span>Cleanup preset</span>${buildPresetSelectHtml("move")}</div>
+    ${buildCleanupRuleFields("move")}
+    ${selectedOnly}
+    <div class="form-grid">
+      <label class="form-field"><span>Older than (days, by last activity)</span><input id="move-age-days" class="library-input" type="number" min="0" placeholder="any" /></label>
+      <label class="form-field"><span>Backup retention (days)</span><input id="move-retention-days" class="library-input" type="number" min="1" value="7" /></label>
+    </div>
+    <label class="form-check"><input type="checkbox" id="move-skip-backup" /> Skip raw backup (irreversible)</label>
+    <label class="form-check"><input type="checkbox" id="move-confirm-irreversible" /> I understand skipping backup cannot be undone</label>
+    ${state.moveError ? `<div class="state error">${escapeHtml(state.moveError)}</div>` : ""}
+    ${preflightHtml}
+    ${buildMoveResultHtml()}
+    <div class="form-actions">
+      <button class="header-btn" data-action="move-preflight">Preflight policy</button>
+      <button class="header-btn danger" data-action="move-execute">Move / Evict…</button>
+    </div>
+  </div>`;
+}
+
+function buildJobsTabHtml() {
+  const jobs = Array.isArray(state.jobs) ? state.jobs : [];
+  const rows = jobs.length
+    ? jobs
+        .map((job) => {
+          const pct = job.total > 0 ? Math.min(100, Math.round((job.progress / job.total) * 100)) : 0;
+          const active = job.status === "queued" || job.status === "running";
+          return `<div class="job-row">
+            <div class="job-row-top"><span class="job-type">${escapeHtml(job.type)}</span><span class="job-status ${escapeHtml(job.status)}">${escapeHtml(job.status)}</span>${active ? `<button class="header-btn" data-action="cancel-job" data-job-id="${escapeHtml(job.id)}">Cancel</button>` : ""}</div>
+            <div class="job-message">${escapeHtml(job.message || "")} ${job.error ? `— ${escapeHtml(job.error)}` : ""}</div>
+            <div class="status-progress"><div class="status-progress-fill" style="width:${pct}%"></div></div>
+            <div class="tiny-muted">${escapeHtml(job.id)} · ${job.total ? `${job.progress}/${job.total}` : ""}</div>
+          </div>`;
+        })
+        .join("")
+    : `<div class="state">No jobs yet.</div>`;
+  return `<div class="library-control-box">
+    <div class="library-control-title">Job center</div>
+    <div class="library-control-desc">Long-running move/evict and import jobs stream progress over SSE.</div>
+    <div class="form-actions"><button class="header-btn" data-action="refresh-jobs">Refresh jobs</button></div>
+    <div class="library-pack-list">${rows}</div>
+  </div>`;
+}
+
+function buildRetentionTabHtml() {
+  const days = state.retention?.settings?.days ?? state.retention?.days ?? 7;
+  const packs = Array.isArray(state.retention?.packs) ? state.retention.packs : [];
+  const packRows = packs.length
+    ? packs
+        .map(
+          (pack) =>
+            `<div class="pack-card"><div class="pack-card-main"><div class="pack-card-top"><span class="pack-name">${escapeHtml(pack.filename || pack.id)}</span><span class="pack-profile-badge compact">${escapeHtml(pack.origin || "import")}</span></div><div class="pack-meta"><span>${escapeHtml(pack.id)}</span><span>${pack.retentionUntil ? `expires ${formatDate(pack.retentionUntil)}` : "no expiry"}</span></div></div></div>`,
+        )
+        .join("")
+    : `<div class="state">No backup packs are being retained.</div>`;
+  return `<div class="library-control-box">
+    <div class="library-control-title">Backup retention</div>
+    <div class="library-control-desc">Raw backup packs created by Move/Evict are kept for the configured retention window unless pinned by an audit.</div>
+    <div class="form-row"><span>Retention days</span><input id="retention-days-input" class="library-input" type="number" min="1" value="${Number(days) || 7}" /><button class="header-btn" data-action="save-retention">Save</button><button class="header-btn danger" data-action="cleanup-retention">Purge expired backups</button></div>
+    <div class="library-pack-list">${packRows}</div>
+  </div>
+  <div class="library-control-box">
+    <div class="library-control-title">Audit log</div>
+    ${(state.audits?.length ? state.audits : []).map((audit) => `<div class="job-row"><div class="job-row-top"><span class="job-type">${escapeHtml(audit.adapter)} · ${escapeHtml(audit.status)}</span><span class="tiny-muted">${escapeHtml(audit.id)}</span></div><div class="tiny-muted">${escapeHtml((audit.sessionIds ?? []).join(", "))}${audit.backupPackId ? ` · backup ${escapeHtml(audit.backupPackId)}` : ""}${audit.targetPackId ? ` · target ${escapeHtml(audit.targetPackId)}` : ""}${audit.error ? ` · ${escapeHtml(audit.error)}` : ""}</div></div>`).join("") || `<div class="state">No eviction audits yet.</div>`}
+  </div>`;
+}
+
+function buildLibraryTabsHtml() {
+  const tabs = [
+    ["packs", "Packs"],
+    ["cleanup", "Cleanup"],
+    ["move", "Move / Evict"],
+    ["jobs", "Jobs"],
+    ["retention", "Retention &amp; Audits"],
+  ];
+  return `<div class="modal-tabs">${tabs.map(([id, label]) => `<button class="tab-btn ${state.libraryTab === id ? "active" : ""}" data-action="library-tab" data-tab="${id}">${label}</button>`).join("")}</div>`;
+}
+
+async function loadCleanupPresets() {
+  try {
+    const payload = await fetchJson("/api/cleanup/presets");
+    state.cleanupPresets = Array.isArray(payload?.presets) ? payload.presets : [];
+  } catch {
+    state.cleanupPresets = [];
+  }
+}
+
+async function loadJobs() {
+  try {
+    const payload = await fetchJson("/api/jobs");
+    state.jobs = Array.isArray(payload?.jobs) ? payload.jobs : [];
+  } catch {
+    state.jobs = [];
+  }
+}
+
+async function loadRetention() {
+  try {
+    const payload = await fetchJson("/api/retention");
+    state.retention = {
+      settings: payload?.settings ?? { days: 7 },
+      records: Array.isArray(payload?.records) ? payload.records : [],
+      packs: Array.isArray(payload?.packs) ? payload.packs : [],
+    };
+  } catch {
+    /* keep defaults */
+  }
+}
+
+async function loadAudits() {
+  try {
+    const payload = await fetchJson("/api/audits");
+    state.audits = Array.isArray(payload?.audits) ? payload.audits : [];
+  } catch {
+    state.audits = [];
+  }
+}
+
+function ensureJobStream() {
+  if (state.jobStream || typeof EventSource !== "function") return;
+  try {
+    const stream = new EventSource("/api/jobs/events");
+    const onJob = (event) => {
+      try {
+        const payload = JSON.parse(event.data);
+        const job = payload?.job ?? payload;
+        if (!job?.id) return;
+        const index = state.jobs.findIndex((item) => item.id === job.id);
+        if (index >= 0) state.jobs[index] = job;
+        else state.jobs.unshift(job);
+        if (state.status?.jobId === job.id) {
+          state.status = { label: job.message || job.type, current: job.progress, total: job.total, jobId: job.id };
+          renderStatus();
+        }
+        if (state.libraryOpen && state.libraryTab === "jobs") renderModals();
+      } catch {
+        /* ignore malformed event */
+      }
+    };
+    stream.addEventListener("job", onJob);
+    stream.onmessage = onJob;
+    state.jobStream = stream;
+  } catch {
+    state.jobStream = null;
+  }
+}
+
+function selectedCleanupTarget() {
+  const body = {};
+  const preset = document.getElementById("cleanup-preset");
+  if (preset?.value) body.presetId = preset.value;
+  else body.rules = readCleanupRuleFields("cleanup").rules;
+  const onlySelected = document.getElementById("cleanup-only-selected");
+  if (state.selectedSessionId && (!onlySelected || onlySelected.checked)) {
+    body.sessionId = state.selectedSessionId;
+    body.sourceId = state.activeSourceId;
+  }
+  return body;
+}
+
+async function actionCleanupPreview() {
+  state.cleanupError = null;
+  try {
+    const payload = await fetchJson("/api/cleanup/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(selectedCleanupTarget()),
+    });
+    state.cleanupPreview = payload;
+    state.libraryTab = "cleanup";
+    renderModals();
+  } catch (error) {
+    state.cleanupError = errorMessage(error);
+    renderModals();
+  }
+}
+
+async function actionCleanupApply(mode) {
+  state.cleanupError = null;
+  try {
+    const body = selectedCleanupTarget();
+    notify("Applying cleanup…");
+    if (mode === "download") {
+      const response = await fetch("/api/cleanup/apply?download=1", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error(`Cleanup failed (HTTP ${response.status})`);
+      const blob = await response.blob();
+      downloadBlob(blob, "cleaned.mbsksacc", blob.type || "application/vnd.mbsksacc");
+      notify("Downloaded cleaned archive.");
+      return;
     }
+    const payload = await fetchJson("/api/cleanup/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, import: true }),
+    });
+    state.cleanupPreview = payload?.cleaned?.preview ?? state.cleanupPreview;
+    notify("Imported cleaned copy into library.");
+    await loadArchives();
+    await loadSources();
+    renderModals();
+  } catch (error) {
+    state.cleanupError = errorMessage(error);
+    renderModals();
   }
+}
 
-  if (type === "step-start" || type === "snapshot") {
-    return "";
+async function actionSaveCleanupPreset() {
+  const nameNode = document.getElementById("cleanup-preset-name");
+  const name = nameNode ? nameNode.value.trim() : "";
+  if (!name) {
+    state.cleanupError = "Preset name is required.";
+    renderModals();
+    return;
   }
-
-  if (type === "text") {
-    const text = part?.text ?? "";
-    return `<div class="part">${renderMarkdownLite(toDisplayString(text))}</div>`;
+  try {
+    const { rules } = readCleanupRuleFields("cleanup");
+    await fetchJson("/api/cleanup/presets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, rules }),
+    });
+    notify(`Saved cleanup preset: ${name}`);
+    await loadCleanupPresets();
+    renderModals();
+  } catch (error) {
+    state.cleanupError = errorMessage(error);
+    renderModals();
   }
+}
 
-  if (type === "reasoning") {
-    const text = part?.text ?? "";
-    return `
-          <div class="part">
-            <details>
-              <summary class="summary-reasoning">Reasoning</summary>
-              <pre>${escapeHtml(toDisplayString(text) || "(empty)")}</pre>
-            </details>
-          </div>
-        `;
+async function actionDeleteCleanupPreset(target) {
+  const id = target.dataset.presetId;
+  if (!id) return;
+  try {
+    await fetchJson(`/api/cleanup/presets/${encodeURIComponent(id)}`, { method: "DELETE" });
+    await loadCleanupPresets();
+    renderModals();
+  } catch (error) {
+    state.cleanupError = errorMessage(error);
+    renderModals();
   }
+}
 
-  if (type === "tool") {
-    const partId = part?.id;
-    const stateObj = part?.state && typeof part.state === "object" ? part.state : {};
-    const toolName = part?.name ?? part?.tool ?? "Unknown";
-    const statusClass = normalizeToolStatus(part?.status ?? stateObj?.status);
-    const title = stateObj?.title ?? part?.title;
-    const input = part?.input ?? stateObj?.input ?? {};
-    const output = part?.output ?? stateObj?.output ?? part?.content;
-    const duration = formatDuration(stateObj?.time?.start, stateObj?.time?.end);
-    let attachmentHtml = "";
+function selectedMoveInput() {
+  const body = { sourceId: state.activeSourceId };
+  const onlySelected = document.getElementById("move-only-selected");
+  if (state.selectedSessionId && (!onlySelected || onlySelected.checked)) {
+    body.sessionIds = [state.selectedSessionId];
+  }
+  const { rules, presetId } = readCleanupRuleFields("move");
+  if (presetId) body.presetId = presetId;
+  else body.rules = rules;
+  const ageNode = document.getElementById("move-age-days");
+  const age = ageNode ? Number(ageNode.value) : NaN;
+  if (Number.isFinite(age) && age > 0) {
+    body.rules = { ...(body.rules ?? {}), scope: { ...(rules.scope ?? {}), olderThanDays: age } };
+  }
+  const retentionNode = document.getElementById("move-retention-days");
+  const retention = retentionNode ? Number(retentionNode.value) : 7;
+  if (Number.isFinite(retention) && retention > 0) body.retentionDays = retention;
+  const skipNode = document.getElementById("move-skip-backup");
+  const confirmNode = document.getElementById("move-confirm-irreversible");
+  if (skipNode?.checked) {
+    body.skipBackup = true;
+    body.confirmIrreversible = Boolean(confirmNode?.checked);
+  }
+  return body;
+}
 
-    if (part?.hasAttachments && partId) {
-      attachmentHtml = `
-            <div style="margin-top:8px;">
-              <div class="tiny-muted">Attachment</div>
-              <img src="/api/parts/${encodeURIComponent(partId)}/image" loading="lazy" class="part-image" alt="Tool attachment" />
-            </div>
-          `;
+async function actionMovePreflight() {
+  state.moveError = null;
+  state.moveResult = null;
+  try {
+    const payload = await fetchJson("/api/move/preflight", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(selectedMoveInput()),
+    });
+    state.movePreflight = payload?.preflight ?? null;
+    state.libraryTab = "move";
+    renderModals();
+  } catch (error) {
+    state.moveError = errorMessage(error);
+    renderModals();
+  }
+}
+
+async function actionMoveExecute() {
+  const body = selectedMoveInput();
+  if (body.skipBackup && !body.confirmIrreversible) {
+    state.moveError = "Confirm the irreversible skip-backup checkbox first.";
+    renderModals();
+    return;
+  }
+  const count = state.movePreflight?.eligibleRoots?.length;
+  const ok = window.confirm(
+    `Move/Evict${count !== undefined ? ` ${count}` : ""} session tree(s) from ${state.vendorLabel || state.vendor || "the vendor source"}?\n\nA verified library copy is committed before vendor rows are deleted.${body.skipBackup ? "\n\nWARNING: raw backup is disabled for this irreversible move." : ""}`,
+  );
+  if (!ok) return;
+  state.moveError = null;
+  try {
+    notify("Running move/evict…");
+    const payload = await fetchJson("/api/move?async=1", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, async: true }),
+    });
+    const job = payload?.job;
+    if (job?.id) {
+      state.status = { label: "Move/evict queued", current: 0, total: job.total || 8, jobId: job.id };
+      renderStatus();
+      await loadJobs();
     }
-
-    return `
-          <div class="part">
-            <details>
-              <summary class="summary-tool">🔧 ${escapeHtml(String(toolName))}<span class="tool-status ${statusClass}">${escapeHtml(statusClass)}</span></summary>
-              ${title ? `<div class="tiny-muted" style="margin-top:6px;">${escapeHtml(String(title))}</div>` : ""}
-              <div class="tiny-muted" style="margin-top:6px;">Input</div>
-              <pre>${escapeHtml(toDisplayString(input) || "{}")}</pre>
-              ${hasContent(output) ? `<div class="tiny-muted" style="margin-top:8px;">Output</div>${renderToolResultPart(output)}` : ""}
-              ${duration ? `<div class="tiny-muted" style="margin-top:8px;">Execution time: ${escapeHtml(duration)}</div>` : ""}
-              ${attachmentHtml}
-            </details>
-          </div>
-        `;
+    renderModals();
+    await loadArchives();
+    renderProjectsPanel();
+  } catch (error) {
+    state.moveError = errorMessage(error);
+    renderModals();
   }
+}
 
-  if (type === "patch") {
-    const hash = String(part?.hash ?? "");
-    const shortHash = hash ? hash.slice(0, 7) : "unknown";
-    const files = Array.isArray(part?.files) ? part.files : [];
-    const fileList = files.map((file) => escapeHtml(pathTail(file))).join("<br>");
-
-    return `
-          <div class="part part-patch">
-            <div>📝 <strong>Patch</strong> <code>${escapeHtml(shortHash)}</code></div>
-            ${fileList ? `<div class="part-patch-files">${fileList}</div>` : ""}
-          </div>
-        `;
+async function actionCancelJob(target) {
+  const id = target.dataset.jobId;
+  if (!id) return;
+  try {
+    await fetchJson(`/api/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
+    await loadJobs();
+    renderModals();
+  } catch (error) {
+    notify(`Cancel failed: ${errorMessage(error)}`);
   }
+}
 
-  if (type === "file" || type === "attachment") {
-    const filename = part?.filename ?? "Attachment";
-    const mime = part?.mime ?? part?.mimeType ?? "unknown";
-    const hasImage = Boolean(part?.hasImage);
-    const isText = typeof mime === "string" && mime.toLowerCase().startsWith("text/");
-    const partId = part?.id;
-
-    let imageHtml = "";
-    if (hasImage && partId) {
-      imageHtml = `<img src="/api/parts/${encodeURIComponent(partId)}/image" loading="lazy" class="part-image" alt="${escapeHtml(String(filename))}" />`;
-    }
-
-    return `
-          <div class="part part-file-wrap">
-            <div class="part-file">
-              <span>📎</span>
-              <div>
-                <div>${escapeHtml(String(filename))}</div>
-                <div class="tiny-muted">${escapeHtml(String(mime))}${isText ? " · text file" : ""}</div>
-              </div>
-            </div>
-            ${imageHtml}
-          </div>
-        `;
+async function actionSaveRetention() {
+  const node = document.getElementById("retention-days-input");
+  const days = Number(node?.value);
+  if (!Number.isFinite(days) || days <= 0) return;
+  try {
+    await fetchJson("/api/retention", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ days }),
+    });
+    notify(`Backup retention set to ${Math.floor(days)} day(s).`);
+    await loadRetention();
+    renderModals();
+  } catch (error) {
+    notify(`Retention update failed: ${errorMessage(error)}`);
   }
+}
 
-  if (type === "agent") {
-    const nameRaw = String(part?.name ?? part?.source?.value ?? "agent");
-    const name = nameRaw.replace(/^@+/, "") || "agent";
-    return `<div class="part"><span class="part-agent">🤖 @${escapeHtml(name)}</span></div>`;
+async function actionCleanupRetention() {
+  const ok = window.confirm("Purge expired backup packs from the library? Target packs are kept.");
+  if (!ok) return;
+  try {
+    const payload = await fetchJson("/api/retention/cleanup", { method: "POST" });
+    notify(`Purged ${payload?.removed?.length ?? 0} expired backup pack(s).`);
+    await loadRetention();
+    await loadArchives();
+    renderModals();
+  } catch (error) {
+    notify(`Retention cleanup failed: ${errorMessage(error)}`);
   }
+}
 
-  if (type === "step-finish") {
-    const cost = formatCost(part?.cost);
-    const inputTokens = formatTokenValue(part?.tokens?.input);
-    const outputTokens = formatTokenValue(part?.tokens?.output);
-    return `
-          <div class="part part-step-finish">
-            <span>Step complete</span>
-            ${cost ? `<span>· ${escapeHtml(cost)}</span>` : ""}
-            <span>· ${escapeHtml(`${inputTokens}→${outputTokens} tokens`)}</span>
-          </div>
-        `;
+async function actionLibraryTab(target) {
+  const tab = target.dataset.tab || "packs";
+  state.libraryTab = tab;
+  if (tab === "packs" || tab === "retention") await loadAudits();
+  if (tab === "cleanup" || tab === "move") await loadCleanupPresets();
+  if (tab === "jobs") await loadJobs();
+  if (tab === "retention") await loadRetention();
+  renderModals();
+}
+
+function buildLibraryModalBodyHtml() {
+  if (state.libraryTab === "cleanup") return buildCleanupTabHtml();
+  if (state.libraryTab === "move") return buildMoveTabHtml();
+  if (state.libraryTab === "jobs") return buildJobsTabHtml();
+  if (state.libraryTab === "retention") return buildRetentionTabHtml();
+  const packs = state.archives.packs;
+  return `${buildLibraryStatsHtml(packs)}${buildLibraryControlsHtml()}<div class="library-pack-list">${buildLibraryPackListHtml()}</div>`;
+}
+
+function buildLibraryModalHtml() {
+  return `<div class="modal-overlay">
+    <div class="modal modal-wide" role="dialog" aria-label="Library and archives">
+      <div class="modal-header"><h3>Library &amp; Archives</h3><div class="header-actions"><a class="standalone-link" href="/standalone.html" target="_blank" rel="noopener noreferrer">Open standalone viewer</a><button class="header-btn" data-action="close-library">Close</button></div></div>
+      <div class="modal-body">
+        ${buildLibraryTabsHtml()}
+        ${buildLibraryModalBodyHtml()}
+      </div>
+      <div class="modal-footer"><span class="tiny-muted">Deleting a pack only removes it from the App Library. Original archives are untouched.</span></div>
+    </div>
+  </div>`;
+}
+
+function renderModals() {
+  if (!el.modal) return;
+  if (state.libraryOpen) {
+    el.modal.innerHTML = buildLibraryModalHtml();
+    return;
   }
-
-  if (type === "compaction") {
-    const summary = part?.summary ?? part?.text;
-    return `<div class="part part-compaction">── context compacted ──${summary ? `<details><summary class="summary-reasoning">Summary</summary><pre>${escapeHtml(toDisplayString(summary))}</pre></details>` : ""}</div>`;
+  if (state.pluginsOpen) {
+    el.modal.innerHTML = buildPluginsModalHtml();
+    return;
   }
+  el.modal.innerHTML = "";
+}
 
-  if (type === "retry") {
-    return `<div class="part part-retry">⟳ Retried</div>`;
-  }
-
-  const text = part?.text ?? part?.content ?? part?.value;
-  if (typeof text === "string" && text.trim()) {
-    return `<div class="part">${renderMarkdownLite(toDisplayString(text))}</div>`;
-  }
-
-  return `<div class="part"><pre>${escapeHtml(toDisplayString(part) || "(empty)")}</pre></div>`;
+function transcriptOptions() {
+  return {
+    searchQuery: state.sessionsQuery || "",
+    getPartRenderer: (type) => window.OCV?.getPartRenderer?.(type) ?? null,
+    resolveAssetUrl: (assetRef, part) => {
+      const ref = String(assetRef ?? "");
+      if (/^data:/.test(ref)) return ref;
+      if (/^[a-f0-9]{64}$/i.test(ref)) {
+        return appendSourceParam(`/api/assets/${encodeURIComponent(ref)}`);
+      }
+      const sha = part?.sha256 ?? part?.assetId ?? part?.asset_id;
+      if (typeof sha === "string" && /^[a-f0-9]{64}$/i.test(sha)) {
+        return appendSourceParam(`/api/assets/${encodeURIComponent(sha)}`);
+      }
+      if (part?.id) return appendSourceParam(`/api/parts/${encodeURIComponent(part.id)}/image`);
+      return null;
+    },
+    getPartImageUrl: (part) => {
+      const sha = part?.sha256 ?? part?.assetId ?? part?.asset_id;
+      if (typeof sha === "string" && /^[a-f0-9]{64}$/i.test(sha)) {
+        return appendSourceParam(`/api/assets/${encodeURIComponent(sha)}`);
+      }
+      if (part?.hasImage && part?.id) {
+        return appendSourceParam(`/api/parts/${encodeURIComponent(part.id)}/image`);
+      }
+      return null;
+    },
+  };
 }
 
 function renderSubagentCard(entry) {
-  const title = entry.title || entry.id || "Subagent";
-  const time = entry.time_created ? formatDate(entry.time_created) : "";
-  const ago = entry.time_created ? timeAgo(entry.time_created) : "";
-  const timeLabel = [time, ago].filter(Boolean).join(" · ");
-
-  return `
-        <div class="subagent-card" data-action="navigate-subagent" data-session-id="${escapeHtml(entry.id)}">
-          <div class="subagent-card-icon">🤖</div>
-          <div class="subagent-card-content">
-            <div class="subagent-card-title">${escapeHtml(title)}</div>
-            <div class="subagent-card-time">${escapeHtml(timeLabel || "Unknown")}</div>
-          </div>
-          <div class="subagent-card-arrow">→</div>
-        </div>
-      `;
+  if (window.OCVTranscript?.renderSubagentCard) {
+    return window.OCVTranscript.renderSubagentCard(entry);
+  }
+  return `<div class="subagent-card" data-action="navigate-subagent" data-session-id="${escapeHtml(entry?.id ?? "")}"><div class="subagent-card-content"><div class="subagent-card-title">${escapeHtml(entry?.title || entry?.id || "Subagent")}</div></div></div>`;
 }
 
 function messageDomId(messageId) {
-  return `message-${String(messageId ?? "").replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+  return window.OCVTranscript?.messageDomId?.(messageId) ?? `message-${String(messageId ?? "").replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 }
 
 function getMessagePreview(message) {
@@ -1118,14 +1447,12 @@ function getMessagePreview(message) {
       .trim();
     if (text) return truncate(text, 86);
   }
-
   for (const part of message?.parts ?? []) {
     const text = toDisplayString(part?.text ?? part?.content ?? part?.value)
       .replace(/\s+/g, " ")
       .trim();
     if (text) return truncate(text, 86);
   }
-
   return "(empty user input)";
 }
 
@@ -1146,113 +1473,93 @@ function renderMessageOutline() {
           const time = message.timestamp
             ? shortDate(message.timestamp) || timeAgo(message.timestamp)
             : "";
-          return `
-            <button class="message-outline-item" data-action="scroll-message" data-message-id="${escapeHtml(message.id)}" title="${escapeHtml(label)}">
-              <div class="message-outline-item-title">${escapeHtml(label)}</div>
-              <div class="message-outline-item-time">${escapeHtml(time || `Input ${index + 1}`)}</div>
-            </button>
-          `;
+          return `<button class="message-outline-item" data-action="scroll-message" data-message-id="${escapeHtml(message.id)}" title="${escapeHtml(label)}"><div class="message-outline-item-title">${escapeHtml(label)}</div><div class="message-outline-item-time">${escapeHtml(time || `Input ${index + 1}`)}</div></button>`;
         })
         .join("")
     : `<div class="message-outline-empty">No user inputs in this session.</div>`;
-
-  return `
-        <aside class="message-outline ${collapsed ? "collapsed" : ""}" aria-label="User input navigation">
-          <div class="message-outline-header">
-            <div class="message-outline-title" title="${escapeHtml(title)}">${escapeHtml(title)}</div>
-            <button class="message-outline-toggle" data-action="toggle-message-outline" aria-label="${collapsed ? "Expand user input navigation" : "Collapse user input navigation"}">${collapsed ? "‹" : "›"}</button>
-          </div>
-          <div class="message-outline-list">${items}</div>
-        </aside>
-      `;
+  return `<aside class="message-outline ${collapsed ? "collapsed" : ""}" aria-label="User input navigation">
+    <div class="message-outline-header">
+      <div class="message-outline-title" title="${escapeHtml(title)}">${escapeHtml(title)}</div>
+      <button class="message-outline-toggle" data-action="toggle-message-outline" aria-label="${collapsed ? "Expand user input navigation" : "Collapse user input navigation"}">${collapsed ? "‹" : "›"}</button>
+    </div>
+    <div class="message-outline-list">${items}</div>
+  </aside>`;
 }
 
-function renderMessage(message) {
-  if (message?._type === "subagent") {
-    return renderSubagentCard(message);
-  }
+function buildExportItemHtml(format) {
+  const profileAttr = format.profile ? ` data-profile="${escapeHtml(format.profile)}"` : "";
+  const pluginAttr = format.plugin ? ' data-plugin="true"' : "";
+  const hint = format.hint ? `<span class="export-menu-hint">${escapeHtml(format.hint)}</span>` : "";
+  return `<button class="export-menu-item" data-action="export-session" data-format="${escapeHtml(format.id)}"${profileAttr}${pluginAttr}><span>${escapeHtml(format.label)}</span>${hint}</button>`;
+}
 
-  const roleClass =
-    message.role === "user"
-      ? "role-user"
-      : message.role === "assistant"
-        ? "role-assistant"
-        : "role-other";
-
-  const roleLabel = message.role
-    ? message.role.charAt(0).toUpperCase() + message.role.slice(1)
-    : "Unknown";
-  const timeLabel = message.timestamp ? formatDate(message.timestamp) : "Unknown time";
-  const meta = [
-    `<span class="pill">${escapeHtml(roleLabel)}</span>`,
-    `<span>${escapeHtml(timeLabel)}</span>`,
+function buildExportMenuItemsHtml() {
+  const archiveFormats = [
+    { id: "mbsksacc", profile: "readable", label: ".mbsksacc (Readable)", hint: "zip" },
+    { id: "mbsksacc", profile: "compact", label: ".mbsksacc (Compact)", hint: "tar.xz" },
   ];
+  const pluginFormats = (window.OCV?.listExportFormats?.() ?? []).map((format) => ({
+    id: format.id,
+    label: format.label || format.id,
+    hint: "plugin",
+    plugin: true,
+  }));
+  const archiveHtml = archiveFormats.map(buildExportItemHtml).join("");
+  const legacyHtml = LEGACY_EXPORT_FORMATS.map(buildExportItemHtml).join("");
+  const pluginHtml = pluginFormats.length
+    ? `<div class="export-menu-divider"></div><div class="export-menu-section">Plugins</div>${pluginFormats.map(buildExportItemHtml).join("")}`
+    : "";
+  return `<div class="export-menu-section">Canonical archive</div>${archiveHtml}<div class="export-menu-divider"></div><div class="export-menu-section">Legacy formats</div>${legacyHtml}${pluginHtml}<div class="export-menu-divider"></div><label class="export-menu-check"><input type="checkbox" data-action="toggle-include-subagents"${state.includeSubagents ? " checked" : ""} /> Include subagents</label>`;
+}
 
-  if (message.role === "assistant" && message.model) {
-    meta.splice(1, 0, `<span class="pill">${escapeHtml(message.model)}</span>`);
-  }
+function buildExportMenuHtml() {
+  return `<div class="export-menu-wrap"><button class="header-btn" data-action="toggle-export-menu" aria-haspopup="true" aria-expanded="${state.exportMenuOpen}">Export ▾</button>${state.exportMenuOpen ? `<div class="export-menu">${buildExportMenuItemsHtml()}</div>` : ""}</div>`;
+}
 
-  const cost = formatCost(message.cost);
-  if (message.role === "assistant" && cost) {
-    meta.push(`<span class="pill">cost ${escapeHtml(cost)}</span>`);
-  }
-
-  if (message.role === "assistant" && typeof message.tokens === "number") {
-    meta.push(`<span class="pill">${message.tokens.toLocaleString()} tokens</span>`);
-  }
-
-  const renderedParts = message.parts.map((part) => renderMessagePart(part)).filter(Boolean);
-  const parts = renderedParts.length
-    ? renderedParts.join("")
-    : `<div class="part tiny-muted">(no message content)</div>`;
-
-  return `
-        <article class="message ${roleClass}" id="${escapeHtml(messageDomId(message.id))}" data-message-id="${escapeHtml(message.id)}">
-          <div class="message-meta">${meta.join("")}</div>
-          ${parts}
-        </article>
-      `;
+function buildMetaActionsHtml() {
+  if (!state.configLibrary || state.configLibrary.available === false) return "";
+  const meta = state.sessionMeta;
+  const trashed = Boolean(meta?.trashed);
+  const starred = Boolean(meta?.starred);
+  const pinned = Boolean(meta?.pinned);
+  const tags = Array.isArray(meta?.tags) ? meta.tags : [];
+  return `<button class="header-btn" data-action="toggle-star" title="Star session">${starred ? "★" : "☆"}</button>
+    <button class="header-btn ${pinned ? "active" : ""}" data-action="toggle-pin">Pin</button>
+    <button class="header-btn" data-action="edit-tags" title="Edit tags">Tags${tags.length ? ` (${tags.length})` : ""}</button>
+    <button class="header-btn" data-action="toggle-hide">${meta?.hidden ? "Unhide" : "Hide"}</button>
+    ${trashed ? `<button class="header-btn" data-action="restore-session">Restore</button><button class="header-btn danger" data-action="purge-session">Purge</button>` : `<button class="header-btn danger" data-action="trash-session">Trash</button>`}`;
 }
 
 function buildHeaderActions() {
   if (!state.selectedSessionId || state.sessionLoading || state.sessionError) return "";
-
-  const formats = [
-    { id: "md", label: "Markdown (.md)" },
-    { id: "json", label: "JSON (.json)" },
-    { id: "html", label: "HTML (.html)" },
-  ];
-  for (const format of window.OCV?.listExportFormats?.() ?? []) {
-    formats.push({ id: format.id, label: format.label || format.id, plugin: true });
-  }
-
-  const formatButtons = formats
-    .map((format) => {
-      const pluginFlag = format.plugin ? ' data-plugin="true"' : "";
-      return `<button class="export-menu-item" data-action="export-session" data-format="${escapeHtml(format.id)}"${pluginFlag}>${escapeHtml(format.label)}</button>`;
-    })
-    .join("");
-
-  const exportMenu = `
-        <div class="export-menu-wrap">
-          <button class="header-btn" data-action="toggle-export-menu" aria-haspopup="true" aria-expanded="${state.exportMenuOpen}">Export ▾</button>
-          ${state.exportMenuOpen ? `<div class="export-menu">${formatButtons}</div>` : ""}
-        </div>
-      `;
-
   const pluginActions = (window.OCV?.listSessionActions?.() ?? [])
     .map(
       (action) =>
         `<button class="header-btn" data-action="plugin-session-action" data-action-id="${escapeHtml(action.id)}">${escapeHtml(action.label)}</button>`,
     )
     .join("");
-
   const editActions =
     state.writeEnabled && state.editMode && state.capabilities.delete !== false
       ? `<button class="header-btn danger" data-action="delete-session">Delete</button>`
       : "";
+  return `<div class="header-actions">${buildMetaActionsHtml()}${editActions}${pluginActions}${buildExportMenuHtml()}</div>`;
+}
 
-  return `<div class="header-actions">${editActions}${pluginActions}${exportMenu}</div>`;
+function buildMessagesBodyHtml() {
+  if (!state.selectedSessionId) return `<div class="state">Select a session.</div>`;
+  if (state.sessionLoading) return `<div class="state">Loading...</div>`;
+  if (state.sessionError) return `<div class="state error">${escapeHtml(state.sessionError)}</div>`;
+  if (!state.messages.length && !state.events.length) {
+    return `<div class="state">No messages for this session.</div>`;
+  }
+  if (!window.OCVTranscript?.renderTranscript) {
+    return `<div class="messages">${state.messages.map(renderSubagentCard).join("")}</div>`;
+  }
+  return window.OCVTranscript.renderTranscript(
+    null,
+    { messages: state.messages, events: state.events, branches: state.branches },
+    transcriptOptions(),
+  );
 }
 
 function renderMessagesPanel() {
@@ -1262,41 +1569,12 @@ function renderMessagesPanel() {
   const subtitle = state.selectedSessionId
     ? `${state.messages.length} messages${sessionUpdatedAt ? ` · updated ${timeAgo(sessionUpdatedAt)}` : ""}`
     : "";
-
   const backBtn =
     state.sessionStack.length > 0
       ? '<button class="back-btn" data-action="navigate-back">← Back</button>'
       : "";
-
-  const header = `
-        <div class="panel-header">
-          <div style="flex:1;min-width:0;">
-            <h2 class="panel-title">${escapeHtml(title || "Session")}</h2>
-            <div class="panel-subtitle">${escapeHtml(subtitle)}</div>
-          </div>
-          ${buildHeaderActions()}
-          ${backBtn}
-        </div>
-      `;
-
-  let body = "";
-  if (!state.selectedSessionId) {
-    body = `<div class="state">Select a session.</div>`;
-  } else if (state.sessionLoading) {
-    body = `<div class="state">Loading...</div>`;
-  } else if (state.sessionError) {
-    body = `<div class="state error">${escapeHtml(state.sessionError)}</div>`;
-  } else {
-    const messagesHtml = state.messages.length
-      ? state.messages
-          .map((message) =>
-            message?._type === "subagent" ? renderSubagentCard(message) : renderMessage(message),
-          )
-          .join("")
-      : `<div class="state">No messages for this session.</div>`;
-    body = `<div class="messages">${messagesHtml}</div>`;
-  }
-
+  const header = `<div class="panel-header"><div style="flex:1;min-width:0;"><h2 class="panel-title">${escapeHtml(title || "Session")}</h2><div class="panel-subtitle">${escapeHtml(subtitle)}</div></div>${buildHeaderActions()}${backBtn}</div>`;
+  const body = state.selectedSessionId ? buildMessagesBodyHtml() : `<div class="state">Select a session.</div>`;
   const outline =
     state.selectedSessionId && !state.sessionLoading && !state.sessionError
       ? renderMessageOutline()
@@ -1319,10 +1597,81 @@ function extractHasMore(payload, loadedCount, pageSize, receivedCount, totalCoun
     payload?.pagination?.hasMore ??
     payload?.meta?.has_more ??
     payload?.meta?.hasMore;
-
   if (typeof explicit === "boolean") return explicit;
   if (totalCount !== null) return loadedCount < totalCount;
   return receivedCount === pageSize;
+}
+
+async function fetchJson(url, options) {
+  const response = await fetch(url, options);
+  const text = await response.text();
+  let payload = null;
+  if (text) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      payload = text;
+    }
+  }
+  if (!response.ok) {
+    const reason =
+      (payload && typeof payload === "object" && (payload.error || payload.message)) ||
+      (typeof payload === "string" && payload) ||
+      response.statusText ||
+      `HTTP ${response.status}`;
+    throw new Error(String(reason));
+  }
+  return payload;
+}
+
+async function loadConfig() {
+  try {
+    const config = await fetchJson("/api/config");
+    state.configCapabilities =
+      config?.capabilities && typeof config.capabilities === "object"
+        ? config.capabilities
+        : {};
+    state.configWrite = Boolean(config?.write);
+    state.configLibrary =
+      config?.library && typeof config.library === "object" ? config.library : null;
+    state.vendor = config?.vendor ? String(config.vendor) : null;
+    state.vendorLabel = config?.label ? String(config.label) : state.vendor;
+    if (Array.isArray(config?.sources)) state.sources = config.sources;
+    if (config?.sourceId) state.activeSourceId = String(config.sourceId);
+    if (!storedThemePreference() && THEME_ORDER.includes(config?.theme)) {
+      applyThemePreference(config.theme, { persist: false });
+    }
+    applyActiveSourceState();
+  } catch {
+    state.configCapabilities = {};
+    state.configWrite = false;
+    state.writeEnabled = false;
+    applyActiveSourceState();
+  }
+}
+
+async function loadSources() {
+  try {
+    const payload = await fetchJson("/api/sources");
+    if (Array.isArray(payload?.sources)) state.sources = payload.sources;
+    if (!state.activeSourceId && payload?.activeSourceId) {
+      state.activeSourceId = String(payload.activeSourceId);
+    }
+    const activeExists = state.sources.some(
+      (source) => String(source?.id ?? "") === String(state.activeSourceId ?? ""),
+    );
+    if (!activeExists) {
+      const fallback = payload?.activeSourceId
+        ? String(payload.activeSourceId)
+        : state.sources[0]?.id
+          ? String(state.sources[0].id)
+          : null;
+      state.activeSourceId = fallback;
+    }
+    applyActiveSourceState();
+  } catch (error) {
+    console.warn("Failed to load sources:", error);
+  }
 }
 
 async function loadProjects() {
@@ -1330,16 +1679,13 @@ async function loadProjects() {
   state.projectsLoading = true;
   state.projectsError = null;
   renderProjectsPanel();
-
   try {
-    const payload = await fetchJson("/api/projects");
+    const payload = await fetchJson(appendSourceParam("/api/projects"));
     if (requestId !== projectsRequestId) return;
-
-    const projects = extractProjects(payload).map((item, index) => normalizeProject(item, index));
-    state.projects = projects;
+    state.projects = extractProjects(payload).map((item, index) => normalizeProject(item, index));
   } catch (error) {
     if (requestId !== projectsRequestId) return;
-    state.projectsError = error instanceof Error ? error.message : String(error);
+    state.projectsError = errorMessage(error);
   } finally {
     if (requestId === projectsRequestId) {
       state.projectsLoading = false;
@@ -1366,7 +1712,6 @@ async function loadSessions({ reset = false } = {}) {
     }
     return;
   }
-
   if (reset) {
     state.sessionsLoading = true;
     state.sessionsError = null;
@@ -1377,25 +1722,20 @@ async function loadSessions({ reset = false } = {}) {
     if (state.sessionsLoadingMore || !state.sessionsHasMore) return;
     state.sessionsLoadingMore = true;
   }
-
   renderSessionsPanel();
-
   const projectId = state.selectedProjectId;
   const nextPage = reset ? 1 : state.sessionsPage + 1;
   const requestId = ++sessionsRequestId;
-
   try {
-    const params = new URLSearchParams({
-      page: String(nextPage),
-      limit: String(state.sessionsLimit),
-    });
+    const params = new URLSearchParams({ page: String(nextPage), limit: String(state.sessionsLimit) });
     if (requestQuery) params.set("q", requestQuery);
-    if (requestScope && requestScope !== "all") {
-      params.set("scope", requestScope);
-    }
-    const url = isGlobalSearch
-      ? `/api/sessions/search?${params.toString()}`
-      : `/api/projects/${encodeURIComponent(projectId)}/sessions?${params.toString()}`;
+    if (requestScope && requestScope !== "all") params.set("scope", requestScope);
+    const base = isGlobalSearch
+      ? state.activeSourceId === "all"
+        ? "/api/search"
+        : "/api/sessions/search"
+      : `/api/projects/${encodeURIComponent(projectId)}/sessions`;
+    const url = appendSourceParam(`${base}?${params.toString()}`);
     const payload = await fetchJson(url);
     if (
       requestId !== sessionsRequestId ||
@@ -1404,9 +1744,7 @@ async function loadSessions({ reset = false } = {}) {
       requestScope !== state.sessionsScope
     )
       return;
-
     const incoming = extractSessions(payload).map((item, index) => normalizeSession(item, index));
-
     if (reset) {
       state.sessions = incoming;
     } else {
@@ -1414,7 +1752,6 @@ async function loadSessions({ reset = false } = {}) {
       for (const item of incoming) byId.set(item.id, item);
       state.sessions = Array.from(byId.values());
     }
-
     state.sessionsTotal = extractTotal(payload);
     state.sessionsHasMore = extractHasMore(
       payload,
@@ -1432,7 +1769,7 @@ async function loadSessions({ reset = false } = {}) {
       requestScope !== state.sessionsScope
     )
       return;
-    state.sessionsError = error instanceof Error ? error.message : String(error);
+    state.sessionsError = errorMessage(error);
   } finally {
     if (
       requestId === sessionsRequestId &&
@@ -1447,23 +1784,48 @@ async function loadSessions({ reset = false } = {}) {
   }
 }
 
+function extractBranches(sessionPayload, sessionObject) {
+  const raw = firstArray([
+    sessionPayload?.branches,
+    sessionObject?.branches,
+    sessionPayload?.data?.branches,
+  ]);
+  return raw.map((branch, index) => ({
+    ...branch,
+    id: String(branch?.id ?? branch?.name ?? `branch-${index}`),
+    label: branch?.label ?? branch?.name ?? branch?.id ?? `Branch ${index + 1}`,
+  }));
+}
+
+async function loadSessionMetadata(sessionId) {
+  state.sessionMeta = null;
+  try {
+    const payload = await fetchJson(appendSourceParam(`/api/sessions/${encodeURIComponent(sessionId)}/metadata`));
+    if (state.selectedSessionId !== sessionId) return;
+    state.sessionMeta = payload?.metadata ?? null;
+  } catch {
+    if (state.selectedSessionId === sessionId) state.sessionMeta = null;
+  }
+  if (state.selectedSessionId === sessionId) renderMessagesPanel();
+}
+
 async function loadSession(sessionId) {
   state.selectedSessionId = sessionId;
   state.sessionLoading = true;
   state.sessionError = null;
   state.sessionData = null;
+  state.sessionMeta = null;
   state.messages = [];
+  state.events = [];
+  state.branches = [];
   renderSessionsPanel();
   renderMessagesPanel();
-
+  void loadSessionMetadata(sessionId);
   const requestId = ++sessionRequestId;
-
   try {
-    const sessionPayload = await fetchJson(`/api/sessions/${encodeURIComponent(sessionId)}`);
+    const payload = await fetchJson(appendSourceParam(`/api/sessions/${encodeURIComponent(sessionId)}`));
     if (requestId !== sessionRequestId || state.selectedSessionId !== sessionId) return;
-
-    const sessionObject =
-      sessionPayload?.session ?? sessionPayload?.data?.session ?? sessionPayload;
+    const sessionObject = payload?.session ?? payload?.data?.session ?? payload;
     const selectedSession = getSelectedSession();
     state.sessionData = {
       id: String(sessionObject?.id ?? sessionObject?.session_id ?? sessionId),
@@ -1476,13 +1838,14 @@ async function loadSession(sessionId) {
           sessionObject?.created_at,
       ),
     };
-
-    state.messages = extractMessages(sessionPayload).map((item, index) =>
-      normalizeMessage(item, index),
-    );
+    const rawMessages = extractMessages(payload);
+    const withSubagents = appendSubagentRefs(rawMessages, extractSubagents(payload));
+    state.messages = withSubagents.map((item, index) => normalizeMessage(item, index));
+    state.events = normalizeEvents(extractEvents(payload));
+    state.branches = extractBranches(payload, sessionObject);
   } catch (error) {
     if (requestId !== sessionRequestId || state.selectedSessionId !== sessionId) return;
-    state.sessionError = error instanceof Error ? error.message : String(error);
+    state.sessionError = errorMessage(error);
   } finally {
     if (requestId === sessionRequestId && state.selectedSessionId === sessionId) {
       state.sessionLoading = false;
@@ -1494,14 +1857,14 @@ async function loadSession(sessionId) {
 function downloadBlob(content, filename, mime) {
   const blob =
     content instanceof Blob ? content : new Blob([content], { type: mime || "text/plain" });
-  const url = URL.createObjectURL(blob);
+  const objectUrl = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
-  anchor.href = url;
+  anchor.href = objectUrl;
   anchor.download = filename;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
 
 function sessionExportBaseName() {
@@ -1514,28 +1877,46 @@ function sessionExportBaseName() {
   return slug || "session";
 }
 
-async function exportSession(format, isPlugin) {
+function exportExtension(format, isPlugin, plugin) {
+  if (isPlugin) return plugin?.extension || "txt";
+  if (format === "mbsksacc") return "mbsksacc";
+  if (format === "json") return "json";
+  if (format === "html") return "html";
+  return "md";
+}
+
+async function exportPluginSession(format, base) {
+  const plugin = (window.OCV?.listExportFormats?.() ?? []).find((item) => item.id === format);
+  if (!plugin) return;
+  const content = plugin.build({ session: state.sessionData, messages: state.messages, state });
+  downloadBlob(
+    content,
+    `${base}.${exportExtension(format, true, plugin)}`,
+    plugin.mime || "text/plain",
+  );
+}
+
+async function exportSession(format, options = {}) {
   if (!state.selectedSessionId || !format) return;
   const base = sessionExportBaseName();
-
   try {
-    if (isPlugin) {
-      const plugin = (window.OCV?.listExportFormats?.() ?? []).find((item) => item.id === format);
-      if (!plugin) return;
-      const content = plugin.build({ session: state.sessionData, messages: state.messages, state });
-      downloadBlob(content, `${base}.${plugin.extension || "txt"}`, plugin.mime || "text/plain");
+    if (options.isPlugin) {
+      await exportPluginSession(format, base);
       return;
     }
-
-    const url = `/api/sessions/${encodeURIComponent(state.selectedSessionId)}/export?format=${encodeURIComponent(format)}`;
+    const params = new URLSearchParams({ format });
+    if (format === "mbsksacc") params.set("profile", options.profile || "readable");
+    params.set("includeSubagents", String(state.includeSubagents));
+    const url = appendSourceParam(
+      `/api/sessions/${encodeURIComponent(state.selectedSessionId)}/export?${params.toString()}`,
+    );
     const response = await fetch(url);
     if (!response.ok) throw new Error(`Export failed (HTTP ${response.status})`);
     const blob = await response.blob();
-    const extension = format === "json" ? "json" : format === "html" ? "html" : "md";
-    downloadBlob(blob, `${base}.${extension}`, blob.type);
+    downloadBlob(blob, `${base}.${exportExtension(format, false)}`, blob.type);
   } catch (error) {
     console.error("Export failed:", error);
-    alert(`Export failed: ${error instanceof Error ? error.message : String(error)}`);
+    notify(`Export failed: ${errorMessage(error)}`);
   } finally {
     if (state.exportMenuOpen) {
       state.exportMenuOpen = false;
@@ -1560,6 +1941,8 @@ function clearSelectedSession() {
   state.sessionError = null;
   state.sessionData = null;
   state.messages = [];
+  state.events = [];
+  state.branches = [];
   state.sessionStack = [];
   renderSessionsPanel();
   renderMessagesPanel();
@@ -1585,6 +1968,53 @@ function clearSelectedProject() {
   renderSessionsPanel();
 }
 
+function resetWorkspaceForSource() {
+  if (sessionsSearchDebounceTimer) {
+    clearTimeout(sessionsSearchDebounceTimer);
+    sessionsSearchDebounceTimer = null;
+  }
+  state.projects = [];
+  state.projectsError = null;
+  state.selectedProjectId = null;
+  state.sessions = [];
+  state.sessionsLoading = false;
+  state.sessionsLoadingMore = false;
+  state.sessionsError = null;
+  state.sessionsPage = 1;
+  state.sessionsHasMore = false;
+  state.sessionsTotal = null;
+  state.sessionsQuery = "";
+  state.sessionsScope = "all";
+  state.selectedSessionId = null;
+  state.sessionLoading = false;
+  state.sessionError = null;
+  state.sessionData = null;
+  state.messages = [];
+  state.events = [];
+  state.branches = [];
+  state.sessionStack = [];
+  state.selectMode = false;
+  state.selectedProjectIds.clear();
+  state.selectedSessionIds.clear();
+  state.exportMenuOpen = false;
+}
+
+async function switchSource(sourceId) {
+  const nextId = sourceId ? String(sourceId) : null;
+  if (nextId && nextId === String(state.activeSourceId ?? "")) {
+    renderProjectsPanel();
+    return;
+  }
+  state.activeSourceId = nextId;
+  applyActiveSourceState();
+  resetWorkspaceForSource();
+  renderProjectsPanel();
+  renderSessionsPanel();
+  renderMessagesPanel();
+  renderBulkBar();
+  await loadProjects();
+}
+
 function getMessagesScrollTop() {
   const panelBody = el.messages.querySelector(".panel-body");
   return panelBody ? panelBody.scrollTop : 0;
@@ -1605,210 +2035,487 @@ async function navigateBack() {
   restoreMessagesScrollTop(previous.scrollTop);
 }
 
-async function onAction(action, target) {
-  if (action === "select-project") {
-    const projectId = target.dataset.projectId;
-    if (!projectId || projectId === state.selectedProjectId) return;
-
-    if (sessionsSearchDebounceTimer) {
-      clearTimeout(sessionsSearchDebounceTimer);
-      sessionsSearchDebounceTimer = null;
-    }
-    state.selectedProjectId = projectId;
-    state.sessions = [];
-    state.sessionsError = null;
-    state.sessionsHasMore = false;
-    state.sessionsQuery = "";
-    state.sessionsScope = "all";
-    clearSelectedSession();
-    renderProjectsPanel();
-    renderSessionsPanel();
-    loadSessions({ reset: true });
-    return;
-  }
-
-  if (action === "select-session") {
-    const sessionId = target.dataset.sessionId;
-    if (!sessionId) return;
-    state.sessionStack = [];
-    await loadSession(sessionId);
-    return;
-  }
-
-  if (action === "navigate-subagent") {
-    const sessionId = target.dataset.sessionId;
-    if (!sessionId || !state.selectedSessionId || sessionId === state.selectedSessionId) return;
-
-    state.sessionStack.push({
-      sessionId: state.selectedSessionId,
-      scrollTop: getMessagesScrollTop(),
+function findPackSource(packId) {
+  const pack = state.archives.packs.find((item) => String(item?.id ?? "") === String(packId));
+  const direct =
+    state.sources.find(
+      (source) =>
+        String(source?.packId ?? source?.pack_id ?? "") === String(packId) ||
+        String(source?.id ?? "") === `pack:${packId}` ||
+        String(source?.id ?? "") === `library:${packId}`,
+    ) ||
+    state.sources.find((source) => {
+      if (source?.kind !== "archive") return false;
+      const haystack = `${source?.id ?? ""} ${source?.label ?? ""} ${source?.path ?? ""}`;
+      return (
+        haystack.includes(String(packId)) ||
+        Boolean(pack?.filename && haystack.includes(String(pack.filename)))
+      );
     });
+  return direct || state.sources.find((source) => source?.kind === "library") || null;
+}
 
-    await loadSession(sessionId);
-    return;
-  }
-
-  if (action === "navigate-back") {
-    if (!state.sessionStack.length) return;
-    await navigateBack();
-    return;
-  }
-
-  if (action === "load-more-sessions") {
-    loadSessions({ reset: false });
-    return;
-  }
-
-  if (action === "toggle-result") {
-    const shortEl = document.getElementById(target.dataset.shortId || "");
-    const fullEl = document.getElementById(target.dataset.fullId || "");
-    if (!shortEl || !fullEl) return;
-
-    const expanded = target.dataset.expanded === "true";
-    if (expanded) {
-      shortEl.hidden = false;
-      fullEl.hidden = true;
-      target.dataset.expanded = "false";
-      target.textContent = "Show more";
-    } else {
-      shortEl.hidden = true;
-      fullEl.hidden = false;
-      target.dataset.expanded = "true";
-      target.textContent = "Show less";
+async function loadArchives() {
+  state.libraryLoading = true;
+  state.libraryError = null;
+  if (state.libraryOpen) renderModals();
+  try {
+    const payload = await fetchJson("/api/archives");
+    state.archives = {
+      packs: Array.isArray(payload?.packs) ? payload.packs : [],
+      stats: payload?.stats && typeof payload.stats === "object" ? payload.stats : null,
+    };
+  } catch (error) {
+    state.libraryError = errorMessage(error);
+  } finally {
+    state.libraryLoading = false;
+    if (state.libraryOpen) {
+      renderModals();
+      renderProjectsPanel();
     }
+  }
+}
+
+async function importArchiveFile(file) {
+  if (!file) return;
+  try {
+    notify(`Importing ${file.name}…`);
+    const form = new FormData();
+    form.append("file", file, file.name);
+    const payload = await fetchJson("/api/archives/import", { method: "POST", body: form });
+    const pack = payload?.pack;
+    const name = pack?.filename || file.name;
+    notify(payload?.deduplicated ? `Archive already in library: ${name}` : `Imported archive: ${name}`);
+    await loadSources();
+    if (state.libraryOpen) await loadArchives();
+    renderProjectsPanel();
+  } catch (error) {
+    const message = errorMessage(error);
+    notify(`Import failed: ${message}`);
+    if (state.libraryOpen) {
+      state.libraryError = message;
+      renderModals();
+    }
+  }
+}
+
+async function importArchiveFiles(fileList) {
+  const files = Array.from(fileList ?? []).filter(Boolean);
+  for (const file of files) await importArchiveFile(file);
+}
+
+async function openArchivePath(rawPath) {
+  const path = String(rawPath ?? "").trim();
+  if (!path) {
+    state.libraryError = "Enter an archive file or unpacked folder path.";
+    renderModals();
     return;
   }
+  try {
+    notify("Opening archive…");
+    const payload = await fetchJson("/api/sources/open", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path }),
+    });
+    const source = payload?.source;
+    if (!source?.id) throw new Error("Server did not return a source registration");
+    const id = String(source.id);
+    const index = state.sources.findIndex((item) => String(item?.id ?? "") === id);
+    if (index >= 0) state.sources[index] = source;
+    else state.sources.push(source);
+    state.libraryOpen = false;
+    state.libraryError = null;
+    renderModals();
+    await switchSource(id);
+  } catch (error) {
+    state.libraryError = errorMessage(error);
+    if (state.libraryOpen) renderModals();
+    else notify(`Open failed: ${state.libraryError}`);
+  }
+}
 
-  if (action === "toggle-message-outline") {
+function eventHasFiles(event) {
+  const dt = event.dataTransfer;
+  if (!dt) return false;
+  if (dt.files && dt.files.length > 0) return true;
+  return Array.from(dt.types || []).includes("Files");
+}
+
+function setDropOverlayVisible(visible) {
+  if (!el.dropOverlay) return;
+  el.dropOverlay.hidden = !visible;
+}
+
+async function actionSelectProject(target) {
+  const projectId = target.dataset.projectId;
+  if (!projectId || projectId === state.selectedProjectId) return;
+  if (sessionsSearchDebounceTimer) {
+    clearTimeout(sessionsSearchDebounceTimer);
+    sessionsSearchDebounceTimer = null;
+  }
+  state.selectedProjectId = projectId;
+  state.sessions = [];
+  state.sessionsError = null;
+  state.sessionsHasMore = false;
+  state.sessionsQuery = "";
+  state.sessionsScope = "all";
+  clearSelectedSession();
+  renderProjectsPanel();
+  renderSessionsPanel();
+  await loadSessions({ reset: true });
+}
+
+async function actionSelectSession(target) {
+  const sessionId = target.dataset.sessionId;
+  if (!sessionId) return;
+  state.sessionStack = [];
+  await loadSession(sessionId);
+}
+
+async function actionNavigateSubagent(target) {
+  const sessionId = target.dataset.sessionId;
+  if (!sessionId || !state.selectedSessionId || sessionId === state.selectedSessionId) return;
+  state.sessionStack.push({ sessionId: state.selectedSessionId, scrollTop: getMessagesScrollTop() });
+  await loadSession(sessionId);
+}
+
+async function actionToggleResult(target) {
+  const shortEl = document.getElementById(target.dataset.shortId || "");
+  const fullEl = document.getElementById(target.dataset.fullId || "");
+  if (!shortEl || !fullEl) return;
+  const expanded = target.dataset.expanded === "true";
+  shortEl.hidden = !expanded;
+  fullEl.hidden = expanded;
+  target.dataset.expanded = expanded ? "false" : "true";
+  target.textContent = expanded ? "Show more" : "Show less";
+}
+
+async function actionExportSession(target) {
+  state.exportMenuOpen = false;
+  await exportSession(target.dataset.format, {
+    profile: target.dataset.profile,
+    isPlugin: target.dataset.plugin === "true",
+  });
+}
+
+async function patchSessionMetadata(patch, notifyLabel) {
+  const sessionId = state.selectedSessionId;
+  if (!sessionId) return null;
+  try {
+    const payload = await fetchJson(
+      appendSourceParam(`/api/sessions/${encodeURIComponent(sessionId)}/metadata`),
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      },
+    );
+    state.sessionMeta = payload?.metadata ?? state.sessionMeta;
+    if (notifyLabel) notify(notifyLabel);
+    renderSessionsPanel();
+    renderMessagesPanel();
+    return state.sessionMeta;
+  } catch (error) {
+    notify(`Update failed: ${errorMessage(error)}`);
+    return null;
+  }
+}
+
+async function actionToggleSessionMeta(field, label) {
+  const meta = state.sessionMeta ?? {};
+  await patchSessionMetadata(
+    { [field]: !meta[field] },
+    `${label}: ${meta[field] ? "off" : "on"}`,
+  );
+}
+
+async function actionEditTags() {
+  const current = Array.isArray(state.sessionMeta?.tags) ? state.sessionMeta.tags : [];
+  const raw = window.prompt("Tags (comma separated)", current.join(", "));
+  if (raw === null) return;
+  const tags = raw
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+  await patchSessionMetadata({ tags }, "Tags updated.");
+}
+
+async function actionTrashSession() {
+  const sessionId = state.selectedSessionId;
+  if (!sessionId) return;
+  const ok = window.confirm("Move this session to Trash? You can restore it later; data is not purged.");
+  if (!ok) return;
+  try {
+    const payload = await fetchJson(
+      appendSourceParam(`/api/sessions/${encodeURIComponent(sessionId)}/trash`),
+      { method: "POST" },
+    );
+    state.sessionMeta = payload?.metadata ?? state.sessionMeta;
+    notify("Moved to Trash.");
+    await loadSessions({ reset: true });
+    renderMessagesPanel();
+  } catch (error) {
+    notify(`Trash failed: ${errorMessage(error)}`);
+  }
+}
+
+async function actionRestoreSession() {
+  const sessionId = state.selectedSessionId;
+  if (!sessionId) return;
+  try {
+    const payload = await fetchJson(
+      appendSourceParam(`/api/sessions/${encodeURIComponent(sessionId)}/restore`),
+      { method: "POST" },
+    );
+    state.sessionMeta = payload?.metadata ?? state.sessionMeta;
+    notify("Session restored.");
+    await loadSessions({ reset: true });
+    renderMessagesPanel();
+  } catch (error) {
+    notify(`Restore failed: ${errorMessage(error)}`);
+  }
+}
+
+async function actionPurgeSession() {
+  const sessionId = state.selectedSessionId;
+  if (!sessionId) return;
+  const ok = window.confirm(
+    "Purge this session permanently? It is removed from library views and cannot be restored.",
+  );
+  if (!ok) return;
+  try {
+    await fetchJson(appendSourceParam(`/api/sessions/${encodeURIComponent(sessionId)}/purge`), {
+      method: "POST",
+    });
+    notify("Session purged.");
+    clearSelectedSession();
+    await loadSessions({ reset: true });
+  } catch (error) {
+    notify(`Purge failed: ${errorMessage(error)}`);
+  }
+}
+
+async function actionDeleteSession() {
+  if (!state.writeEnabled || state.capabilities.delete === false) return;
+  const sessionId = state.selectedSessionId;
+  if (!sessionId) return;
+  const title = state.sessionData?.title || getSelectedSession()?.title || sessionId;
+  const ok = window.confirm(`Delete session "${title}"? This cannot be undone.`);
+  if (!ok) return;
+  try {
+    window.OCV?.host?.setStatus?.("Deleting session…");
+    await window.OCV.host.api.deleteSession(sessionId);
+    clearSelectedSession();
+    await loadSessions({ reset: true });
+  } catch (error) {
+    console.error("Delete session failed:", error);
+    notify(`Delete failed: ${errorMessage(error)}`);
+  } finally {
+    window.OCV?.host?.clearStatus?.();
+  }
+}
+
+async function promptPurgeEvents() {
+  if (state.capabilities.events === false) return { aggregates: 0, events: 0 };
+  const events = await window.OCV.host.eventLogInfo();
+  if (!events.available || events.orphanedAggregates <= 0) return { aggregates: 0, events: 0 };
+  const ok = window.confirm(
+    `The event log holds ${events.events.toLocaleString()} rows across ${events.aggregates.toLocaleString()} aggregates.\n\n` +
+      `${events.orphanedAggregates.toLocaleString()} aggregate(s) (~${events.orphanedEvents.toLocaleString()} rows) belong to deleted sessions.\n\nPurge them before reclaiming space?`,
+  );
+  if (!ok) return { aggregates: 0, events: 0 };
+  window.OCV.host.setStatus("Purging orphaned event log…");
+  return await window.OCV.host.purgeEvents();
+}
+
+async function reclaimVacuum(info, startSize) {
+  const mb = (bytes) => (bytes / (1024 * 1024)).toFixed(1);
+  let reclaimed = 0;
+  if (info.freelistPages <= 0 || state.capabilities.vacuum === false) return reclaimed;
+  if (info.autoVacuum === 0) {
+    const ok = window.confirm(
+      `Reclaim about ${mb(info.reclaimableBytes)} MB?\n\nThe database is not in incremental mode, so the first pass is a one-time full rewrite.`,
+    );
+    if (!ok) return reclaimed;
+    window.OCV.host.setStatus("One-time conversion (full rewrite)…");
+    const converted = await window.OCV.host.vacuum("convert");
+    return Math.max(0, startSize - converted.info.size);
+  }
+  const total = info.reclaimableBytes || 1;
+  let lastSize = startSize;
+  for (let step = 0; step < 5000; step += 1) {
+    window.OCV.host.setProgress(Math.max(0, startSize - lastSize), total, "Reclaiming ~200 MB…");
+    const result = await window.OCV.host.vacuum("step", 200);
+    const current = result.info;
+    lastSize = current.size;
+    if (current.freelistPages === 0 || current.size >= lastSize) break;
+  }
+  reclaimed = Math.max(0, startSize - lastSize);
+  return reclaimed;
+}
+
+async function actionVacuumDb() {
+  if (!state.writeEnabled) return;
+  const mb = (bytes) => (bytes / (1024 * 1024)).toFixed(1);
+  try {
+    const startSize = (await window.OCV.host.dbInfo()).size;
+    const purged = await promptPurgeEvents();
+    const info = await window.OCV.host.dbInfo();
+    const startWal = info.walSize;
+    const reclaimed = await reclaimVacuum(info, startSize);
+    window.OCV.host.setStatus("Checkpointing WAL…");
+    const checkpoint =
+      state.capabilities.checkpoint !== false
+        ? await window.OCV.host.checkpoint()
+        : { walSize: 0 };
+    const finalInfo = await window.OCV.host.dbInfo();
+    const purgeLine = purged.events
+      ? `Purged ${purged.events.toLocaleString()} event rows from ${purged.aggregates.toLocaleString()} aggregate(s).\n`
+      : "";
+    notify(
+      `${purgeLine}Done. Database: ${mb(startSize)} MB → ${mb(finalInfo.size)} MB (reclaimed ${mb(reclaimed)} MB) · WAL: ${mb(startWal)} MB → ${mb(checkpoint.walSize)} MB`,
+    );
+  } catch (error) {
+    notify(`Reclaim failed: ${errorMessage(error)}`);
+  } finally {
+    window.OCV.host.clearStatus();
+  }
+}
+
+async function actionBulkRun(target) {
+  const actionDef = (window.OCV?.listBulkActions?.() ?? []).find(
+    (item) => item.id === target.dataset.bulkId,
+  );
+  if (!actionDef) return;
+  if (actionDef.write && !(state.writeEnabled && state.editMode)) return;
+  if (actionDef.danger && state.capabilities.delete === false) return;
+  try {
+    await actionDef.handler({
+      projectIds: [...state.selectedProjectIds],
+      sessionIds: [...state.selectedSessionIds],
+      host: window.OCV?.host,
+    });
+  } catch (error) {
+    console.error("Bulk action failed:", error);
+    notify(`Action failed: ${errorMessage(error)}`);
+  }
+}
+
+async function actionOpenLibrary() {
+  state.libraryOpen = true;
+  state.pluginsOpen = false;
+  renderModals();
+  renderProjectsPanel();
+  ensureJobStream();
+  await Promise.all([
+    loadArchives(),
+    loadCleanupPresets(),
+    loadJobs(),
+    loadRetention(),
+    loadAudits(),
+  ]);
+  if (state.libraryOpen) renderModals();
+}
+
+async function actionLibraryOpenPath() {
+  const input = document.getElementById("library-open-path-input");
+  await openArchivePath(input ? input.value : "");
+}
+
+async function actionLibraryOpenPack(target) {
+  const packId = target.dataset.packId || "";
+  let source = findPackSource(packId);
+  if (!source || String(source.id ?? "") === String(state.activeSourceId ?? "")) {
+    await loadSources();
+    source = findPackSource(packId);
+  }
+  if (!source) {
+    notify("No source registration found for this pack.");
+    return;
+  }
+  state.libraryOpen = false;
+  renderModals();
+  if (String(source.id ?? "") !== String(state.activeSourceId ?? "")) {
+    await switchSource(String(source.id));
+  } else {
+    renderProjectsPanel();
+  }
+}
+
+async function actionLibraryDeletePack(target) {
+  const packId = target.dataset.packId;
+  if (!packId) return;
+  const pack = state.archives.packs.find((item) => String(item?.id ?? "") === String(packId));
+  const name = pack?.filename || packId;
+  const ok = window.confirm(
+    `Delete "${name}" from the App Library?\n\nThis only removes the imported copy from the library; the original archive file is untouched.`,
+  );
+  if (!ok) return;
+  try {
+    const response = await fetch(`/api/archives/${encodeURIComponent(packId)}`, {
+      method: "DELETE",
+    });
+    if (!response.ok) throw new Error(`Delete failed (HTTP ${response.status})`);
+    notify(`Removed from library: ${name}`);
+    await loadSources();
+    await loadArchives();
+    renderProjectsPanel();
+  } catch (error) {
+    state.libraryError = errorMessage(error);
+    renderModals();
+  }
+}
+
+async function actionScrollMessage(target) {
+  const messageId = target.dataset.messageId;
+  if (!messageId) return;
+  const messageEl = document.getElementById(messageDomId(messageId));
+  if (!messageEl) return;
+  messageEl.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+const ACTION_HANDLERS = {
+  "select-project": actionSelectProject,
+  "select-session": actionSelectSession,
+  "navigate-subagent": actionNavigateSubagent,
+  "navigate-back": async () => {
+    if (state.sessionStack.length) await navigateBack();
+  },
+  "load-more-sessions": async () => {
+    loadSessions({ reset: false });
+  },
+  "toggle-result": actionToggleResult,
+  "toggle-message-outline": async () => {
     state.messageOutlineCollapsed = !state.messageOutlineCollapsed;
     renderMessagesPanel();
-    return;
-  }
-
-  if (action === "toggle-export-menu") {
+  },
+  "toggle-export-menu": async () => {
     state.exportMenuOpen = !state.exportMenuOpen;
     renderMessagesPanel();
-    return;
-  }
-
-  if (action === "export-session") {
-    state.exportMenuOpen = false;
-    await exportSession(target.dataset.format, target.dataset.plugin === "true");
-    return;
-  }
-
-  if (action === "plugin-session-action") {
+  },
+  "export-session": actionExportSession,
+  "plugin-session-action": async (target) => {
     runSessionAction(target.dataset.actionId);
-    return;
-  }
-
-  if (action === "delete-session") {
-    const sessionId = state.selectedSessionId;
-    if (!sessionId) return;
-    const title = state.sessionData?.title || getSelectedSession()?.title || sessionId;
-    const ok = window.confirm(`Delete session "${title}"? This cannot be undone.`);
-    if (!ok) return;
-    try {
-      window.OCV?.host?.setStatus?.("Deleting session…");
-      await window.OCV.host.api.deleteSession(sessionId);
-      clearSelectedSession();
-      await loadSessions({ reset: true });
-    } catch (error) {
-      console.error("Delete session failed:", error);
-      alert(`Delete failed: ${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      window.OCV?.host?.clearStatus?.();
-    }
-    return;
-  }
-
-  if (action === "vacuum-db") {
-    const mb = (bytes) => (bytes / (1024 * 1024)).toFixed(1);
-    try {
-      const startSize = (await window.OCV.host.dbInfo()).size;
-      let purged = { aggregates: 0, events: 0 };
-
-      const events =
-        state.capabilities.events !== false
-          ? await window.OCV.host.eventLogInfo()
-          : { available: false };
-      if (events.available && events.orphanedAggregates > 0) {
-        const ok = window.confirm(
-          `The OpenCode event log holds ${events.events.toLocaleString()} rows across ${events.aggregates.toLocaleString()} aggregates.\n\n` +
-            `${events.orphanedAggregates.toLocaleString()} aggregate(s) (~${events.orphanedEvents.toLocaleString()} rows) belong to sessions that no longer exist and will never be read again.\n\nPurge them before reclaiming space?`,
-        );
-        if (!ok) return;
-        window.OCV.host.setStatus("Purging orphaned event log…");
-        purged = await window.OCV.host.purgeEvents();
-      }
-
-      const info = await window.OCV.host.dbInfo();
-      const startWal = info.walSize;
-      let reclaimed = 0;
-
-      if (info.freelistPages > 0 && state.capabilities.vacuum !== false) {
-        if (info.autoVacuum === 0) {
-          const ok = window.confirm(
-            `Reclaim about ${mb(info.reclaimableBytes)} MB?\n\nThe database is not in incremental mode, so the first pass is a one-time full rewrite (can be slow and needs free disk space). After that, space is reclaimed in ~200 MB steps.`,
-          );
-          if (!ok) return;
-          window.OCV.host.setStatus("One-time conversion (full rewrite)…");
-          const converted = await window.OCV.host.vacuum("convert");
-          reclaimed = Math.max(0, startSize - converted.info.size);
-        } else {
-          const total = info.reclaimableBytes || 1;
-          let lastSize = startSize;
-          for (let step = 0; step < 5000; step += 1) {
-            window.OCV.host.setProgress(
-              Math.max(0, startSize - lastSize),
-              total,
-              "Reclaiming ~200 MB…",
-            );
-            const result = await window.OCV.host.vacuum("step", 200);
-            const current = result.info;
-            const done = current.freelistPages === 0 || current.size >= lastSize;
-            lastSize = current.size;
-            if (done) break;
-          }
-          window.OCV.host.setProgress(
-            Math.max(0, startSize - lastSize),
-            total,
-            "Reclaiming space…",
-          );
-          reclaimed = Math.max(0, startSize - lastSize);
-        }
-      }
-
-      window.OCV.host.setStatus("Checkpointing WAL…");
-      const checkpoint =
-        state.capabilities.checkpoint !== false
-          ? await window.OCV.host.checkpoint()
-          : { walSize: 0 };
-      const finalInfo = await window.OCV.host.dbInfo();
-      const purgeLine = purged.events
-        ? `Purged ${purged.events.toLocaleString()} event rows from ${purged.aggregates.toLocaleString()} aggregate(s).\n`
-        : "";
-      alert(
-        `${purgeLine}Done.\nDatabase: ${mb(startSize)} MB → ${mb(finalInfo.size)} MB (reclaimed ${mb(reclaimed)} MB)\nWAL: ${mb(startWal)} MB → ${mb(checkpoint.walSize)} MB`,
-      );
-    } catch (error) {
-      alert(`Reclaim failed: ${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      window.OCV.host.clearStatus();
-    }
-    return;
-  }
-
-  if (action === "toggle-edit-mode") {
+  },
+  "delete-session": actionDeleteSession,
+  "toggle-star": async () => actionToggleSessionMeta("starred", "Star"),
+  "toggle-pin": async () => actionToggleSessionMeta("pinned", "Pin"),
+  "toggle-hide": async () => actionToggleSessionMeta("hidden", "Hide"),
+  "edit-tags": actionEditTags,
+  "trash-session": actionTrashSession,
+  "restore-session": actionRestoreSession,
+  "purge-session": actionPurgeSession,
+  "vacuum-db": actionVacuumDb,
+  "toggle-edit-mode": async () => {
+    if (!state.writeEnabled) return;
     state.editMode = !state.editMode;
     renderProjectsPanel();
     renderSessionsPanel();
     renderMessagesPanel();
     renderBulkBar();
-    return;
-  }
-
-  if (action === "toggle-select-mode") {
+  },
+  "toggle-select-mode": async () => {
     state.selectMode = !state.selectMode;
     if (!state.selectMode) {
       state.selectedProjectIds.clear();
@@ -1817,106 +2524,105 @@ async function onAction(action, target) {
     renderProjectsPanel();
     renderSessionsPanel();
     renderBulkBar();
-    return;
-  }
-
-  if (action === "toggle-project-select") {
+  },
+  "toggle-project-select": async (target) => {
     const projectId = target.dataset.projectId;
     if (!projectId) return;
     if (state.selectedProjectIds.has(projectId)) state.selectedProjectIds.delete(projectId);
     else state.selectedProjectIds.add(projectId);
     renderProjectsPanel();
     renderBulkBar();
-    return;
-  }
-
-  if (action === "toggle-session-select") {
+  },
+  "toggle-session-select": async (target) => {
     const sessionId = target.dataset.sessionId;
     if (!sessionId) return;
     if (state.selectedSessionIds.has(sessionId)) state.selectedSessionIds.delete(sessionId);
     else state.selectedSessionIds.add(sessionId);
     renderSessionsPanel();
     renderBulkBar();
-    return;
-  }
-
-  if (action === "bulk-select-all-projects") {
+  },
+  "bulk-select-all-projects": async () => {
     const allSelected =
       state.projects.length > 0 &&
       state.projects.every((project) => state.selectedProjectIds.has(project.id));
-    if (allSelected) {
-      for (const project of state.projects) state.selectedProjectIds.delete(project.id);
-    } else {
-      for (const project of state.projects) state.selectedProjectIds.add(project.id);
+    for (const project of state.projects) {
+      if (allSelected) state.selectedProjectIds.delete(project.id);
+      else state.selectedProjectIds.add(project.id);
     }
     renderProjectsPanel();
     renderBulkBar();
-    return;
-  }
-
-  if (action === "bulk-select-all-sessions") {
+  },
+  "bulk-select-all-sessions": async () => {
     const allSelected =
       state.sessions.length > 0 &&
       state.sessions.every((session) => state.selectedSessionIds.has(session.id));
-    if (allSelected) {
-      for (const session of state.sessions) state.selectedSessionIds.delete(session.id);
-    } else {
-      for (const session of state.sessions) state.selectedSessionIds.add(session.id);
+    for (const session of state.sessions) {
+      if (allSelected) state.selectedSessionIds.delete(session.id);
+      else state.selectedSessionIds.add(session.id);
     }
     renderSessionsPanel();
     renderBulkBar();
-    return;
-  }
-
-  if (action === "bulk-clear") {
+  },
+  "bulk-clear": async () => {
     state.selectedProjectIds.clear();
     state.selectedSessionIds.clear();
     renderProjectsPanel();
     renderSessionsPanel();
     renderBulkBar();
-    return;
-  }
-
-  if (action === "bulk-run") {
-    const actionDef = (window.OCV?.listBulkActions?.() ?? []).find(
-      (item) => item.id === target.dataset.bulkId,
-    );
-    if (!actionDef) return;
-    try {
-      await actionDef.handler({
-        projectIds: [...state.selectedProjectIds],
-        sessionIds: [...state.selectedSessionIds],
-        host: window.OCV?.host,
-      });
-    } catch (error) {
-      console.error("Bulk action failed:", error);
-      alert(`Action failed: ${error instanceof Error ? error.message : String(error)}`);
-    }
-    return;
-  }
-
-  if (action === "toggle-plugins") {
+  },
+  "bulk-run": actionBulkRun,
+  "toggle-plugins": async () => {
     state.pluginsOpen = !state.pluginsOpen;
-    renderPluginsDialog();
+    if (state.pluginsOpen) state.libraryOpen = false;
+    renderModals();
     renderProjectsPanel();
-    return;
-  }
-
-  if (action === "close-plugins") {
+  },
+  "close-plugins": async () => {
     state.pluginsOpen = false;
-    renderPluginsDialog();
+    renderModals();
     renderProjectsPanel();
-    return;
-  }
+  },
+  "open-library": actionOpenLibrary,
+  "close-library": async () => {
+    state.libraryOpen = false;
+    state.libraryError = null;
+    renderModals();
+    renderProjectsPanel();
+  },
+  "library-pick-file": async () => {
+    const input = document.getElementById("library-file-input");
+    if (input) input.click();
+  },
+  "library-open-path": actionLibraryOpenPath,
+  "library-open-pack": actionLibraryOpenPack,
+  "library-delete-pack": actionLibraryDeletePack,
+  "library-tab": actionLibraryTab,
+  "cleanup-preview": actionCleanupPreview,
+  "cleanup-apply-download": async () => actionCleanupApply("download"),
+  "cleanup-apply-import": async () => actionCleanupApply("import"),
+  "save-cleanup-preset": actionSaveCleanupPreset,
+  "delete-cleanup-preset": actionDeleteCleanupPreset,
+  "move-preflight": actionMovePreflight,
+  "move-execute": actionMoveExecute,
+  "refresh-jobs": async () => {
+    await loadJobs();
+    renderModals();
+  },
+  "cancel-job": actionCancelJob,
+  "save-retention": actionSaveRetention,
+  "cleanup-retention": actionCleanupRetention,
+  "cycle-theme": async () => {
+    cycleThemePreference();
+  },
+  "scroll-message": actionScrollMessage,
+};
 
-  if (action === "scroll-message") {
-    const messageId = target.dataset.messageId;
-    if (!messageId) return;
-
-    const messageEl = document.getElementById(messageDomId(messageId));
-    if (!messageEl) return;
-    messageEl.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
+async function onAction(action, target) {
+  const handler = Object.prototype.hasOwnProperty.call(ACTION_HANDLERS, action)
+    ? ACTION_HANDLERS[action]
+    : null;
+  if (!handler) return;
+  await handler(target);
 }
 
 function handleSessionsSearchInput(target) {
@@ -1954,14 +2660,26 @@ document.addEventListener(
 document.addEventListener("change", (event) => {
   const target = event.target;
   if (!target) return;
-
-  if (target.dataset?.action === "toggle-plugin") {
+  const action = target.dataset?.action;
+  if (action === "toggle-plugin") {
     window.OCV?.setEnabled?.(target.dataset.pluginId, target.checked);
     return;
   }
-
-  if (target.dataset?.action !== "scope-sessions") return;
-
+  if (action === "toggle-include-subagents") {
+    state.includeSubagents = Boolean(target.checked);
+    return;
+  }
+  if (action === "select-source") {
+    void switchSource(target.value);
+    return;
+  }
+  if (action === "library-file-input") {
+    const files = Array.from(target.files ?? []);
+    target.value = "";
+    if (files.length) void importArchiveFiles(files);
+    return;
+  }
+  if (action !== "scope-sessions") return;
   const value = target.value;
   state.sessionsScope = value === "user" || value === "assistant" ? value : "all";
   if (sessionsSearchDebounceTimer) {
@@ -1971,53 +2689,80 @@ document.addEventListener("change", (event) => {
   loadSessions({ reset: true });
 });
 
+function closeTopModal() {
+  if (state.libraryOpen) {
+    state.libraryOpen = false;
+    state.libraryError = null;
+    renderModals();
+    renderProjectsPanel();
+    return true;
+  }
+  if (state.pluginsOpen) {
+    state.pluginsOpen = false;
+    renderModals();
+    renderProjectsPanel();
+    return true;
+  }
+  return false;
+}
+
 document.addEventListener("click", (event) => {
   if (event.target.classList?.contains("part-image")) {
     event.preventDefault();
     const src = event.target.src;
     if (!src) return;
-
     const overlay = document.createElement("div");
-    overlay.style.cssText =
-      "position:fixed;inset:0;background:rgba(0,0,0,0.8);z-index:9999;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:20px;";
+    overlay.className = "lightbox-overlay";
     const img = document.createElement("img");
     img.src = src;
-    img.style.cssText = "max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;";
+    img.className = "lightbox-image";
     overlay.appendChild(img);
     overlay.addEventListener("click", () => overlay.remove());
     document.body.appendChild(overlay);
     return;
   }
-
   if (event.target.classList?.contains("modal-overlay")) {
-    state.pluginsOpen = false;
-    renderPluginsDialog();
-    renderProjectsPanel();
+    closeTopModal();
     return;
   }
-
+  if (
+    state.exportMenuOpen &&
+    !event.target.closest(".export-menu-wrap") &&
+    !event.target.closest('[data-action="toggle-export-menu"]')
+  ) {
+    state.exportMenuOpen = false;
+    renderMessagesPanel();
+  }
   const target = event.target.closest("[data-action]");
   if (!target) return;
+  const action = target.dataset.action;
   if (
-    target.dataset.action === "search-sessions" ||
-    target.dataset.action === "scope-sessions" ||
-    target.dataset.action === "toggle-plugin"
+    action === "search-sessions" ||
+    action === "scope-sessions" ||
+    action === "toggle-plugin" ||
+    action === "select-source" ||
+    action === "toggle-include-subagents" ||
+    action === "library-file-input"
   ) {
     return;
   }
   event.preventDefault();
-  void onAction(target.dataset.action, target);
+  void onAction(action, target);
 });
 
 document.addEventListener("keydown", async (event) => {
   if (event.key !== "Escape") return;
-
-  const overlay = document.querySelector("div[style*='z-index:9999']");
-  if (overlay) {
-    overlay.remove();
+  const lightbox = document.querySelector(".lightbox-overlay");
+  if (lightbox) {
+    lightbox.remove();
     return;
   }
-
+  if (state.exportMenuOpen) {
+    state.exportMenuOpen = false;
+    renderMessagesPanel();
+    return;
+  }
+  if (closeTopModal()) return;
   const activeEl = document.activeElement;
   if (activeEl && activeEl.dataset?.action === "search-sessions") {
     event.preventDefault();
@@ -2031,25 +2776,47 @@ document.addEventListener("keydown", async (event) => {
       loadSessions({ reset: true });
       return;
     }
-
     activeEl.blur();
     return;
   }
-
   if (state.sessionStack.length > 0) {
     event.preventDefault();
     await navigateBack();
     return;
   }
-
   if (state.selectedSessionId) {
     clearSelectedSession();
     return;
   }
+  if (state.selectedProjectId) clearSelectedProject();
+});
 
-  if (state.selectedProjectId) {
-    clearSelectedProject();
-  }
+window.addEventListener("dragenter", (event) => {
+  if (!eventHasFiles(event)) return;
+  event.preventDefault();
+  dragDepth += 1;
+  setDropOverlayVisible(true);
+});
+
+window.addEventListener("dragover", (event) => {
+  if (!eventHasFiles(event)) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+});
+
+window.addEventListener("dragleave", (event) => {
+  if (!eventHasFiles(event)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) setDropOverlayVisible(false);
+});
+
+window.addEventListener("drop", (event) => {
+  if (!eventHasFiles(event)) return;
+  event.preventDefault();
+  dragDepth = 0;
+  setDropOverlayVisible(false);
+  const files = Array.from(event.dataTransfer?.files ?? []);
+  if (files.length) void importArchiveFiles(files);
 });
 
 function initialRender() {
@@ -2057,12 +2824,14 @@ function initialRender() {
   renderSessionsPanel();
   renderMessagesPanel();
   renderBulkBar();
-  renderPluginsDialog();
+  renderModals();
   renderStatus();
 }
 
 if (window.OCV?.host) {
   Object.assign(window.OCV.host, {
+    getActiveSourceId: () => state.activeSourceId,
+    getSources: () => state.sources.map((source) => ({ ...source })),
     getProjects: () =>
       state.projects.map((project) => ({
         id: project.id,
@@ -2088,46 +2857,28 @@ if (window.OCV?.host) {
     },
     download: (filename, content, mime) => downloadBlob(content, filename, mime),
     createZip: (entries) => window.OCV.helpers.createZip(entries),
-    dbInfo: () => fetchJson("/api/db"),
-    eventLogInfo: () => fetchJson("/api/events"),
+    dbInfo: () => fetchJson(appendSourceParam("/api/db")),
+    eventLogInfo: () => fetchJson(appendSourceParam("/api/events")),
     purgeEvents: async () => {
-      const response = await fetch("/api/purge-events", { method: "POST" });
-      if (!response.ok) {
-        let message = `Purge failed (HTTP ${response.status})`;
-        try {
-          const body = await response.json();
-          if (body?.error) message = body.error;
-        } catch {
-          /* ignore */
-        }
-        throw new Error(message);
-      }
+      const response = await fetch(appendSourceParam("/api/purge-events"), { method: "POST" });
+      if (!response.ok) throw new Error(`Purge failed (HTTP ${response.status})`);
       return response.json();
     },
     vacuum: async (mode = "full", mb = 200) => {
-      const response = await fetch("/api/vacuum", {
+      const response = await fetch(appendSourceParam("/api/vacuum"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode, mb }),
       });
-      if (!response.ok) {
-        let message = `Vacuum failed (HTTP ${response.status})`;
-        try {
-          const body = await response.json();
-          if (body?.error) message = body.error;
-        } catch {
-          /* ignore */
-        }
-        throw new Error(message);
-      }
+      if (!response.ok) throw new Error(`Vacuum failed (HTTP ${response.status})`);
       return response.json();
     },
     checkpoint: async () => {
-      const response = await fetch("/api/checkpoint", { method: "POST" });
+      const response = await fetch(appendSourceParam("/api/checkpoint"), { method: "POST" });
       if (!response.ok) throw new Error(`Checkpoint failed (HTTP ${response.status})`);
       return response.json();
     },
-    notify: (message) => console.log("[OCV]", message),
+    notify: (message) => notify(String(message)),
     setStatus: (label) => {
       state.status = { label };
       renderStatus();
@@ -2160,7 +2911,7 @@ if (window.OCV?.host) {
       renderSessionsPanel();
       renderMessagesPanel();
       renderBulkBar();
-      renderPluginsDialog();
+      renderModals();
     },
     api: {
       getProjectSessions: async (projectId) => {
@@ -2168,9 +2919,10 @@ if (window.OCV?.host) {
         let page = 1;
         const limit = 200;
         while (true) {
-          const payload = await fetchJson(
+          const url = appendSourceParam(
             `/api/projects/${encodeURIComponent(projectId)}/sessions?page=${page}&limit=${limit}`,
           );
+          const payload = await fetchJson(url);
           const items = Array.isArray(payload?.sessions) ? payload.sessions : [];
           sessions.push(...items);
           const total = Number(payload?.total);
@@ -2179,32 +2931,74 @@ if (window.OCV?.host) {
             sessions.length >= total ||
             items.length === 0 ||
             page > 100
-          )
+          ) {
             break;
+          }
           page += 1;
         }
         return sessions;
       },
-      getSessionDetail: (sessionId) => fetchJson(`/api/sessions/${encodeURIComponent(sessionId)}`),
+      getSessionDetail: (sessionId) =>
+        fetchJson(appendSourceParam(`/api/sessions/${encodeURIComponent(sessionId)}`)),
       deleteProject: async (id) => {
-        const response = await fetch(`/api/projects/${encodeURIComponent(id)}`, {
-          method: "DELETE",
-        });
+        const response = await fetch(
+          appendSourceParam(`/api/projects/${encodeURIComponent(id)}`),
+          { method: "DELETE" },
+        );
         if (!response.ok) throw new Error(`Delete project failed (HTTP ${response.status})`);
         return response.json();
       },
       deleteSession: async (id) => {
-        const response = await fetch(`/api/sessions/${encodeURIComponent(id)}`, {
-          method: "DELETE",
-        });
+        const response = await fetch(
+          appendSourceParam(`/api/sessions/${encodeURIComponent(id)}`),
+          { method: "DELETE" },
+        );
         if (!response.ok) throw new Error(`Delete session failed (HTTP ${response.status})`);
         return response.json();
       },
+      getSessionMetadata: (sessionId) =>
+        fetchJson(appendSourceParam(`/api/sessions/${encodeURIComponent(sessionId)}/metadata`)),
+      patchSessionMetadata: (sessionId, patch) =>
+        fetchJson(appendSourceParam(`/api/sessions/${encodeURIComponent(sessionId)}/metadata`), {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        }),
+      trashSession: (sessionId) =>
+        fetchJson(appendSourceParam(`/api/sessions/${encodeURIComponent(sessionId)}/trash`), {
+          method: "POST",
+        }),
+      restoreSession: (sessionId) =>
+        fetchJson(appendSourceParam(`/api/sessions/${encodeURIComponent(sessionId)}/restore`), {
+          method: "POST",
+        }),
+      purgeSession: (sessionId) =>
+        fetchJson(appendSourceParam(`/api/sessions/${encodeURIComponent(sessionId)}/purge`), {
+          method: "POST",
+        }),
+      cleanupPreview: (body) =>
+        fetchJson("/api/cleanup/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      movePreflight: (body) =>
+        fetchJson("/api/move/preflight", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      moveExecute: (body) =>
+        fetchJson("/api/move", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
       bulkDelete: async (projectIds, sessionIds) => {
         const response = await fetch("/api/bulk-delete", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ projectIds, sessionIds }),
+          body: JSON.stringify({ projectIds, sessionIds, sourceId: state.activeSourceId }),
         });
         if (!response.ok) throw new Error(`Bulk delete failed (HTTP ${response.status})`);
         return response.json();
@@ -2233,23 +3027,11 @@ async function loadPlugins() {
   }
 }
 
-async function loadConfig() {
-  try {
-    const config = await fetchJson("/api/config");
-    state.capabilities =
-      config?.capabilities && typeof config.capabilities === "object" ? config.capabilities : {};
-    state.vendor = config?.vendor ? String(config.vendor) : null;
-    state.vendorLabel = config?.label ? String(config.label) : state.vendor;
-    state.writeEnabled = Boolean(config?.write && state.capabilities.write !== false);
-  } catch (error) {
-    state.capabilities = {};
-    state.writeEnabled = false;
-  }
-}
-
 (async () => {
+  initTheme();
   await loadConfig();
+  await loadSources();
   await loadPlugins();
   initialRender();
-  loadProjects();
+  await loadProjects();
 })();

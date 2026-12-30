@@ -1593,6 +1593,21 @@ async function handleTagRoutes(
     }
   }
   const tagMatch = pathname.match(/^\/api\/tags\/([^/]+)$/);
+  if (tagMatch && (req.method === "PATCH" || req.method === "PUT")) {
+    if (!ctx.library?.updateTag) return forbidden("Tags not supported");
+    const idOrName = decodeURIComponent(tagMatch[1]);
+    const body = (await readJson(req)) ?? {};
+    const patch: { name?: string; color?: string | null } = {};
+    if (typeof body.name === "string") patch.name = body.name;
+    if (typeof body.color === "string" || body.color === null) patch.color = body.color;
+    try {
+      const tag = await ctx.library.updateTag(idOrName, patch);
+      if (!tag) return notFound("Tag not found");
+      return json({ ok: true, tag });
+    } catch (error) {
+      return badRequest(error instanceof Error ? error.message : "Invalid tag update");
+    }
+  }
   if (tagMatch && req.method === "DELETE") {
     if (!ctx.library?.deleteTag) return forbidden("Tags not supported");
     const idOrName = decodeURIComponent(tagMatch[1]);

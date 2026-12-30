@@ -1460,6 +1460,24 @@ export class DrizzleLibraryStore implements LibraryStore {
     return true;
   }
 
+  async updateTag(
+    idOrName: string,
+    patch: { name?: string; color?: string | null },
+  ): Promise<LibraryTag | null> {
+    const key = idOrName.trim();
+    const existing = this.db
+      .select()
+      .from(schema.tags)
+      .where(eq(schema.tags.id, key))
+      .get() ?? this.db.select().from(schema.tags).where(eq(schema.tags.name, key)).get();
+    if (!existing) return null;
+    const name = patch.name === undefined ? existing.name : patch.name.trim();
+    if (!name) throw new Error("Tag name is required");
+    const color = patch.color === undefined ? existing.color : patch.color;
+    this.db.update(schema.tags).set({ name, color }).where(eq(schema.tags.id, existing.id)).run();
+    return { id: existing.id, name, color, createdAt: existing.createdAt };
+  }
+
   async getSessionMetadata(logicalSessionId: string): Promise<LibrarySessionMetadata | null> {
     const row = this.db
       .select()

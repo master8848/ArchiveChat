@@ -268,6 +268,17 @@ export async function deleteTag(idOrName: string): Promise<void> {
   await fetchJson(`/api/tags/${encodeURIComponent(idOrName)}`, { method: "DELETE" });
 }
 
+export async function updateTag(
+  idOrName: string,
+  patch: { name?: string; color?: string | null },
+): Promise<TagRecord> {
+  const payload = await fetchJson(
+    `/api/tags/${encodeURIComponent(idOrName)}`,
+    jsonBody("PATCH", patch),
+  );
+  return payload.tag;
+}
+
 export async function getSavedLists(): Promise<SavedListRecord[]> {
   const payload = await fetchJson("/api/lists");
   return Array.isArray(payload?.lists) ? payload.lists : [];

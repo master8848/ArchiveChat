@@ -141,6 +141,10 @@ export interface LibraryStore extends SessionStore {
   setSetting(key: string, value: string): Promise<void>;
   listTags?(): Promise<import("./types").LibraryTag[]>;
   createTag?(name: string, color?: string | null): Promise<import("./types").LibraryTag>;
+  updateTag?(
+    idOrName: string,
+    patch: { name?: string; color?: string | null },
+  ): Promise<import("./types").LibraryTag | null>;
   deleteTag?(idOrName: string): Promise<boolean>;
   getSessionMetadata?(
     logicalSessionId: string,

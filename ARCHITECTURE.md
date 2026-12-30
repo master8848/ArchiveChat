@@ -10,15 +10,15 @@ Measured from the working tree, excluding `node_modules/` and `public/`:
 
 | Area | Files | LOC |
 | --- | ---: | ---: |
-| Total TypeScript/TSX (including tests) | 145 | 48,419 |
-| Non-test TypeScript/TSX | 123 | 41,734 |
-| `server/` | 44 | 22,309 |
-| `src/` (frontend and standalone) | 74 | 19,189 |
-| `src/` excluding `src/standalone/` | 71 | 18,841 |
-| `tests/` | 22 | 6,685 |
+| Total TypeScript/TSX (including tests) | 151 | 50,074 |
+| Non-test TypeScript/TSX | 128 | 43,196 |
+| `server/` | 44 | 22,580 |
+| `src/` (frontend and standalone) | 79 | 20,380 |
+| `src/` excluding `src/standalone/` | 76 | 20,032 |
+| `tests/` | 23 | 6,878 |
 | `shared/` | 1 | 59 |
 | `bin/` | 1 | 114 |
-| App CSS (`src/index.css` + `src/standalone/standalone.css`) | 2 | 261 |
+| App CSS (`src/index.css` + `src/standalone/standalone.css`) | 2 | 285 |
 
 Largest maintained files:
 
@@ -31,10 +31,10 @@ Largest maintained files:
 - `server/core/types.ts` 993 lines
 - `src/state/vault.ts` 1,288 lines
 - `src/state/app-controller.tsx` 1,090 lines
-- `src/components/layout/SidebarBrowser.tsx` 1,100 lines
+- `src/components/layout/SidebarBrowser.tsx` 1,110 lines
 - `src/components/ui/FilterToolbar.tsx` 929 lines
 
-Baseline verification before starting a migration: `bun test` passes 104 tests across 19 files, and `bun run typecheck` is the expected type gate (`bun check` plus `tsc -p tsconfig.frontend.json --noEmit`). `bun run build` succeeds. `bun run lint` still reports the 47 `max-lines-per-function` errors over 150 lines plus warnings; the only remaining suppressions are `@ts-nocheck` in `src/transcript/renderer.ts` and one `react-hooks/exhaustive-deps` disable in `src/components/library/ArchiveImportPanel.tsx`. The chat viewer migration adds `tests/ui/message-viewer.test.tsx`, bringing the UI suite to 107 tests across 20 files.
+Baseline verification before starting a migration: `bun test` passes 112 tests across 21 files, and `bun run typecheck` is the expected type gate (`bun check` plus `tsc -p tsconfig.frontend.json --noEmit`). `bun run build` succeeds. `bun run lint` still reports the 47 `max-lines-per-function` errors over 150 lines plus warnings; the only remaining suppressions are `@ts-nocheck` in `src/transcript/renderer.ts` and one `react-hooks/exhaustive-deps` disable in `src/components/library/ArchiveImportPanel.tsx`.
 
 ## 2. Layer Map and Dependency Rules
 
@@ -259,7 +259,8 @@ Chat transcript:
 - `MessageRow.tsx` uses `Message`, `MessageAvatar`, `MessageContent`, `MessageHeader`, `MessageFooter`, `Avatar`, and `Bubble`/`BubbleContent`. User messages use `Bubble variant="secondary"`; assistant messages use `Bubble variant="ghost"` so rich content remains open. Stubbed/tool/thinking rendering stays in `MessagePart.tsx`.
 - `MessageScroller` replaces the old manual `cv-scroll` transcript container. Do not add a second custom scroll implementation or virtualization layer for the reader.
 - `Marker` is used for the metadata divider and loading status. `@shadcn/react` supplies the unstyled `MessageScroller` behavior.
-- The chat sidebar remains a bespoke `<aside>` layout in `SidebarBrowser.tsx` using shadcn `Button`/`Input` controls, not shadcn `Sidebar`. Its ribbon, collapse rail, drag/drop folders, tags, and lists are app-specific; migrate to `Sidebar` primitives only in a focused change with layout tests.
+- The app shell uses `SidebarProvider` and `SidebarInset` in `AppShell.tsx`, with `SidebarBrowser.tsx` built on shadcn `Sidebar`, `SidebarHeader`, `SidebarContent`, `SidebarFooter`, `SidebarGroup`, `SidebarGroupLabel`, and `SidebarMenu`/`SidebarMenuButton`. Collapsed rail icons use `SidebarMenuButton` tooltips, and mobile uses the shadcn `Sheet` with `SidebarTrigger`. Inner source/project/tag/list rows keep their custom drag/drop, rename, and context-menu composition using shadcn `Button`/`Input` because those interactions are app-specific.
+- Sidebar theme variables (`--sidebar`, `--sidebar-foreground`, `--sidebar-primary`, `--sidebar-accent`, `--sidebar-border`, `--sidebar-ring`) map to the existing `--cv-*` tokens in `src/index.css`, including dark mode.
 
 Design-system lint:
 
@@ -357,7 +358,7 @@ Phase 5: extension hardening
 
 The UI kit is intentionally small. Active shadcn-generated components are:
 
-- `alert-dialog.tsx`, `avatar.tsx`, `bubble.tsx`, `button.tsx`, `checkbox.tsx`, `command.tsx`, `dialog.tsx`, `field.tsx`, `input.tsx`, `label.tsx`, `marker.tsx`, `message.tsx`, `message-scroller.tsx`, `popover.tsx`, `select.tsx`, `separator.tsx`, `sonner.tsx`, `switch.tsx`, `textarea.tsx`, `toggle.tsx`, `toggle-group.tsx`.
+- `alert-dialog.tsx`, `avatar.tsx`, `bubble.tsx`, `button.tsx`, `checkbox.tsx`, `command.tsx`, `dialog.tsx`, `field.tsx`, `input.tsx`, `label.tsx`, `marker.tsx`, `message.tsx`, `message-scroller.tsx`, `popover.tsx`, `select.tsx`, `separator.tsx`, `sheet.tsx`, `sidebar.tsx`, `skeleton.tsx`, `sonner.tsx`, `switch.tsx`, `textarea.tsx`, `toggle.tsx`, `toggle-group.tsx`, `tooltip.tsx`.
 - `table.tsx` is kept as the approved shadcn table primitive for upcoming table views.
 
 App-level components live beside them:
@@ -366,8 +367,9 @@ App-level components live beside them:
 - `CommandPalette.tsx` uses shadcn `command.tsx` (cmdk) inside `dialog.tsx`.
 - `FilterToolbar.tsx` uses shadcn `popover.tsx` and Downshift for live filter suggestions.
 - `ChatReader.tsx`, `MessageRow.tsx`, and `MessagePart.tsx` use the new shadcn chat components with standard semantic tokens.
+- `SidebarBrowser.tsx` uses the shadcn `Sidebar` layout primitives and `Sheet` mobile behavior. `AppShell.tsx` supplies the `SidebarProvider` shell.
 
-Unused generated components already removed: badge, card, dropdown-menu, scroll-area, skeleton, spinner, tabs, tooltip. The old `GitHubFilterBar.tsx` was removed after Downshift moved into the live filter search. `components.json` now points `aliases.utils` at the installed `cn` package.
+Unused generated components already removed: badge, card, dropdown-menu, scroll-area, spinner, tabs. The old `GitHubFilterBar.tsx` was removed after Downshift moved into the live filter search. `components.json` now points `aliases.utils` at the installed `cn` package.
 
 Rule going forward: add a shadcn component only in the same change that consumes it, or explicitly mark it as approved for an upcoming screen (`table.tsx` is the only current exception).
 

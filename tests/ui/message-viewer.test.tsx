@@ -61,6 +61,9 @@ describe("shadcn chat primitives", () => {
   test("renders MessageRow with shadcn message structure and actions", async () => {
     const onCopyMessage = mock(() => {});
     const onToggleMenu = mock(() => {});
+    const onCloseMenu = mock(() => {});
+    const onStartEditPart = mock(() => {});
+    const onDeleteMessage = mock(() => {});
     const user = userEvent.setup();
     const part: Part = {
       part_id: "p1",
@@ -94,16 +97,16 @@ describe("shadcn chat primitives", () => {
         editingPartId={null}
         partDraft=""
         copiedMsgId={null}
-        menuOpen={false}
+        menuOpen
         listPickerMode={null}
         newListName=""
         menuRef={{ current: null }}
         onToggleMenu={onToggleMenu}
-        onCloseMenu={() => {}}
+        onCloseMenu={onCloseMenu}
         onSetListPickerMode={() => {}}
         onChangeNewListName={() => {}}
         onCopyMessage={onCopyMessage}
-        onStartEditPart={() => {}}
+        onStartEditPart={onStartEditPart}
         onCancelEditPart={() => {}}
         onSaveEditPart={() => {}}
         onChangePartDraft={() => {}}
@@ -112,6 +115,7 @@ describe("shadcn chat primitives", () => {
         onPurgePart={() => {}}
         onAddToList={() => {}}
         onCreateListAndAdd={() => {}}
+        onDeleteMessage={onDeleteMessage}
       />,
     );
 
@@ -124,6 +128,14 @@ describe("shadcn chat primitives", () => {
 
     await user.click(screen.getByTestId("msg-menu-btn-m1"));
     expect(onToggleMenu).toHaveBeenCalledWith("m1");
+
+    await user.click(screen.getByTestId("msg-edit-btn-m1"));
+    expect(onStartEditPart).toHaveBeenCalledWith("p1", "Hello **world**");
+
+    await user.click(
+      screen.getByRole("menuitem", { name: "Delete message permanently…" }),
+    );
+    expect(onDeleteMessage).toHaveBeenCalledWith("c1", "m1");
   });
 
   test("renders ChatReader inside a MessageScroller transcript", () => {

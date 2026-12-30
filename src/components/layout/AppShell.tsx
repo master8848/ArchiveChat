@@ -1,16 +1,26 @@
+import type { CSSProperties } from 'react';
 import { Outlet } from '@tanstack/react-router';
 import { SidebarBrowser } from './SidebarBrowser';
 import { CommandPalette } from '../ui/CommandPalette';
 import { ConfirmDialog, SnackbarHost } from '../ui/Primitives';
 import { Toaster } from '../ui/sonner';
+import { SidebarInset, SidebarProvider, SidebarTrigger } from '../ui/sidebar';
 import { useAppController } from '../../state/app-controller';
+
+const sidebarStyle = {
+  '--sidebar-width': '268px',
+  '--sidebar-width-icon': '56px',
+} as CSSProperties;
 
 export function AppShell() {
   const c = useAppController();
 
   return (
-    <div
-      className={`flex h-screen w-screen overflow-hidden bg-[var(--cv-canvas)] text-[var(--cv-ink)] ${
+    <SidebarProvider
+      open={c.drawerExpanded}
+      onOpenChange={c.setDrawerExpanded}
+      style={sidebarStyle}
+      className={`h-screen min-h-0 w-screen overflow-hidden bg-background text-foreground ${
         c.railSide === 'right' ? 'flex-row-reverse' : 'flex-row'
       }`}
     >
@@ -46,19 +56,24 @@ export function AppShell() {
         onDeleteChat={c.handleDeleteChat}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <SidebarInset className="min-h-0 min-w-0 overflow-hidden bg-background text-foreground">
+        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-card px-3 md:hidden">
+          <SidebarTrigger className="text-muted-foreground" />
+          <span className="font-display text-sm font-semibold text-foreground">ChatVault</span>
+        </div>
+
         {c.showSlimPageTitle && (
-          <header className="flex h-12 shrink-0 items-center border-b border-[var(--cv-border)] bg-[var(--cv-surface)] px-6">
-            <h1 className="font-display text-sm font-semibold text-[var(--cv-ink)] capitalize">
+          <header className="flex h-12 shrink-0 items-center border-b border-border bg-card px-6">
+            <h1 className="font-display text-sm font-semibold text-foreground capitalize">
               {c.activeScreen}
             </h1>
           </header>
         )}
 
-        <main className="cv-scroll min-h-0 flex-1 overflow-y-auto">
+        <div className="cv-scroll min-h-0 flex-1 overflow-y-auto">
           <Outlet />
-        </main>
-      </div>
+        </div>
+      </SidebarInset>
 
       <CommandPalette
         open={c.commandOpen}
@@ -91,6 +106,6 @@ export function AppShell() {
         position="bottom-center"
         toastOptions={{ closeButtonAriaLabel: 'Dismiss notification' }}
       />
-    </div>
+    </SidebarProvider>
   );
 }

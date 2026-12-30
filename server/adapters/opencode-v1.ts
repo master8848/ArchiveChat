@@ -186,7 +186,6 @@ export class OpenCodeV1Store implements SessionStore {
       vacuum: false,
       checkpoint: false,
       live: true,
-      evict: true,
     };
 
     this.projectStmt = this.db.query<ProjectRow, SQLQueryBindings[]>(
@@ -639,84 +638,6 @@ export class OpenCodeV1Store implements SessionStore {
   }
 
 
-  async evictSessions(
-    sessionIds: string[],
-    options?: { includeSubagents?: boolean },
-  ): Promise<{ evicted: string[]; failed: Array<{ sessionId: string; error: string }> }> {
-    const targetDb = new Database(this.dbPath);
-    targetDb.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
-    const evicted: string[] = [];
-    const failed: Array<{ sessionId: string; error: string }> = [];
-    try {
-      const hasTable = (name: string) =>
-        Boolean(
-          targetDb
-            .query<{ name: string }, SQLQueryBindings[]>(
-              "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
-            )
-            .get(name),
-        );
-      const hasSession = hasTable("session");
-      const hasMessage = hasTable("message");
-      const hasPart = hasTable("part");
-      const hasEvent = hasTable("event");
-      const hasEventSequence = hasTable("event_sequence");
-      if (!hasSession) throw new StoreError("OpenCode v1 session table missing", 400);
-      const childStmt = targetDb.query<{ id: string }, SQLQueryBindings[]>(
-        "SELECT id FROM session WHERE parent_id = ?",
-      );
-      const sessionExists = targetDb.query<{ id: string }, SQLQueryBindings[]>(
-        "SELECT id FROM session WHERE id = ?",
-      );
-      const includeSubagents = options?.includeSubagents !== false;
-      for (const rootId of sessionIds) {
-        try {
-          if (!sessionExists.get(rootId)) {
-            failed.push({ sessionId: rootId, error: "Session not found" });
-            continue;
-          }
-          const tree = new Set<string>([rootId]);
-          if (includeSubagents) {
-            const queue = [rootId];
-            while (queue.length) {
-              const current = queue.shift() as string;
-              for (const child of childStmt.all(current)) {
-                if (tree.has(child.id)) continue;
-                tree.add(child.id);
-                queue.push(child.id);
-              }
-            }
-          }
-          const run = targetDb.transaction((ids: string[]) => {
-            for (const id of ids) {
-              if (hasPart) targetDb.query("DELETE FROM part WHERE session_id = ?").run(id);
-              if (hasMessage) targetDb.query("DELETE FROM message WHERE session_id = ?").run(id);
-              if (hasEvent) targetDb.query("DELETE FROM event WHERE aggregate_id = ?").run(id);
-              if (hasEventSequence) {
-                targetDb.query("DELETE FROM event_sequence WHERE aggregate_id = ?").run(id);
-              }
-              targetDb.query("DELETE FROM session WHERE id = ?").run(id);
-            }
-          });
-          run(Array.from(tree));
-          evicted.push(rootId);
-        } catch (error) {
-          failed.push({
-            sessionId: rootId,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-      }
-      try {
-        targetDb.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-      } catch {
-        /* best effort */
-      }
-    } finally {
-      targetDb.close();
-    }
-    return { evicted, failed };
-  }
 
   async getPartImage(partId: string): Promise<ImagePayload | null> {
     const row = this.partImageStmt.get(partId) as { data: string } | null;
@@ -732,7 +653,7 @@ export class OpenCodeV1Store implements SessionStore {
   private requireWrite(): void {
     if (!this.writeEnabled) {
       throw new StoreError(
-        "Live vendor sources are read-only. Use Move/Evict to remove selected sessions after archive backup.",
+        "Live vendor sources are read-only.",
         403,
       );
     }

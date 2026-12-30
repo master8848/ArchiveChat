@@ -6,9 +6,8 @@ import {
   readSync,
   readdirSync,
   statSync,
-  unlinkSync,
 } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { join, relative } from "node:path";
 
 import { StoreError } from "../core/registry";
 import type { SessionIndex, SessionIndexEntry } from "../core/session-index";
@@ -798,7 +797,6 @@ export class PiSessionStore implements SessionStore, SessionIndex<PiEntry> {
     vacuum: false,
     checkpoint: false,
     live: true,
-    evict: true,
   };
 
   private readonly root: string;
@@ -1067,64 +1065,6 @@ export class PiSessionStore implements SessionStore, SessionIndex<PiEntry> {
   }
 
 
-  async evictSessions(
-    sessionIds: string[],
-    options?: { includeSubagents?: boolean },
-  ): Promise<{ evicted: string[]; failed: Array<{ sessionId: string; error: string }> }> {
-    this.ensureIndex();
-    const includeSubagents = options?.includeSubagents !== false;
-    const evicted: string[] = [];
-    const failed: Array<{ sessionId: string; error: string }> = [];
-    const rootResolved = resolve(this.root);
-    for (const rootId of sessionIds) {
-      try {
-        const rootEntry = this.entriesById.get(rootId);
-        if (!rootEntry) {
-          failed.push({ sessionId: rootId, error: "Session not found" });
-          continue;
-        }
-        const tree = new Set<PiEntry>([rootEntry]);
-        if (includeSubagents) {
-          const queue = [rootEntry];
-          while (queue.length) {
-            const current = queue.shift() as PiEntry;
-            for (const candidate of this.entriesById.values()) {
-              if (candidate.parentId !== current.id || tree.has(candidate)) continue;
-              tree.add(candidate);
-              queue.push(candidate);
-            }
-          }
-        }
-        const files = Array.from(tree).map((entry) => resolve(entry.sourcePath));
-        for (const file of files) {
-          if (!file.startsWith(`${rootResolved}${sep}`)) {
-            throw new Error("Session file escapes Pi root directory");
-          }
-        }
-        for (const file of files) {
-          try {
-            unlinkSync(file);
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-          }
-        }
-        for (const entry of tree) {
-          this.entriesById.delete(entry.id);
-          this.eventCache.delete(entry.id);
-          this.parsedCache.delete(entry.id);
-          this.searchCache.delete(entry.id);
-        }
-        evicted.push(rootId);
-      } catch (error) {
-        failed.push({
-          sessionId: rootId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
-    if (evicted.length) await this.refresh();
-    return { evicted, failed };
-  }
 
   async getPartImage(partId: string): Promise<ImagePayload | null> {
     const [sessionId, eventId, indexRaw] = partId.split("::");

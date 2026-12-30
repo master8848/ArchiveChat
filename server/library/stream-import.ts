@@ -8,7 +8,6 @@ import type {
   CanonicalSession,
   CleanupRules,
   CleanupTransformSummary,
-  EvictionAuditRecord,
   JsonObject,
   LibraryImportPatch,
   LibraryImportRecord,
@@ -26,9 +25,32 @@ import {
 } from "../export/canonical";
 import { buildManifest } from "../export/manifest";
 import type { JobContext } from "../jobs/service";
-import type { MovePreflight, MovePreflightEntry } from "./move-service";
+export type MovePreflightEntry = {
+  rootId: string;
+  treeIds: string[];
+  updatedAt: number | null;
+  createdAt?: number | null;
+  title: string | null;
+  sourcePath?: string | null;
+  active: boolean;
+  eligible: boolean;
+  reason?: string;
+};
 
-export type StreamImportMode = "copy" | "clear";
+export type MovePreflight = {
+  supported: boolean;
+  sourceId: string;
+  adapter: string;
+  vendor: string;
+  requestedCount: number;
+  eligibleRoots: string[];
+  entries: MovePreflightEntry[];
+  skipped: Array<{ sessionId: string; reason: string }>;
+  counts: { sessions: number; messages: number; events: number };
+  updatedAtRange: { oldest: number | null; newest: number | null };
+};
+
+export type StreamImportMode = "copy";
 
 export type StreamImportDateFilter = {
   value: number;
@@ -124,12 +146,9 @@ export type StreamImportInput = {
   presetName?: string;
   presetVersion?: number;
   includeSubagents?: boolean;
-  confirmIrreversible?: boolean;
   dryRun?: boolean;
   preview?: boolean;
   filename?: string;
-  policyId?: string;
-  policyName?: string;
   now?: number;
 };
 
@@ -162,10 +181,6 @@ export type StreamImportResult = {
   failed: Array<{ sessionId: string; error: string }>;
   skipped: Array<{ sessionId: string; reason: string }>;
   counts: StreamImportCounts;
-  evicted?: string[];
-  evictionFailed?: Array<{ sessionId: string; error: string }>;
-  auditId?: string | null;
-  auditSummary?: JsonObject;
   cleanup?: CleanupTransformSummary;
   importTag?: string;
   importedFiles?: Array<{ sessionId: string; title: string | null; sourcePath: string | null }>;
@@ -201,8 +216,6 @@ type SavedOptions = {
   presetName?: string;
   presetVersion?: number;
   includeSubagents?: boolean;
-  policyId?: string;
-  policyName?: string;
 };
 
 async function sessionIsActive(sourceStore: SessionStore, session: Session): Promise<boolean> {
@@ -316,10 +329,6 @@ function firstNonEmptyJson(values: unknown[]): JsonObject | null {
     if (parsed && Object.keys(parsed).length > 0) return parsed;
   }
   return parseJsonField(values[0]);
-}
-
-function evictSupported(source: SessionStore): boolean {
-  return source.capabilities.evict === true && typeof source.evictSessions === "function";
 }
 
 function readStreamLibrary(library: LibraryStore): StreamImportLibraryContract {
@@ -511,9 +520,7 @@ export class StreamImportService {
     } = {},
   ): Promise<MovePreflight> {
     const source = input.sourceStore;
-    const mode: StreamImportMode = input.mode === "clear" ? "clear" : "copy";
-    const readable = source.capabilities.read !== false;
-    const supported = readable && (mode !== "clear" || evictSupported(source));
+    const supported = source.capabilities.read !== false;
     const vendor = source.id;
     const sourceId = input.sourceId ?? source.id;
     let allSessions: Session[] = source.listSessions ? await source.listSessions() : [];
@@ -650,7 +657,6 @@ export class StreamImportService {
   private async appendTree(
     source: SessionStore,
     library: StreamImportLibraryContract,
-    fullLibrary: LibraryStore | undefined,
     importId: string,
     entry: MovePreflightEntry,
     options: {
@@ -679,9 +685,7 @@ export class StreamImportService {
       lossless: false,
     });
     let pack = wrapTreePack(tree);
-    const sqliteCleanup =
-      Boolean(options.rules && fullLibrary?.applyLibraryCleanup);
-    if (options.rules && !sqliteCleanup) {
+    if (options.rules) {
       const rulesForPack: CleanupRules = { ...options.rules, scope: undefined };
       const cleaned = applyCleanupToPack(pack, rulesForPack, {
         presetId: options.presetId,
@@ -692,7 +696,6 @@ export class StreamImportService {
       cleanup = cleaned.summary;
     }
     const projectById = new Map(pack.projects.map((project) => [project.id, project]));
-    let insertedRootId: string | null = null;
     for (const sessionEntry of pack.sessions.values()) {
       const sessionId = sessionEntry.session.id;
       try {
@@ -708,8 +711,6 @@ export class StreamImportService {
         });
         if (result.skipped) {
           skipped.push({ sessionId, reason: "already_imported" });
-        } else if (sessionId === entry.rootId) {
-          insertedRootId = result.sessionId;
         }
         counters.sessionRows += 1;
         counters.messages += result.messageCount ?? sessionEntry.messages.length;
@@ -724,45 +725,11 @@ export class StreamImportService {
         if (sessionId === entry.rootId) break;
       }
     }
-    if (options.rules && sqliteCleanup && insertedRootId && fullLibrary?.applyLibraryCleanup) {
-      try {
-        const rulesForLibrary: CleanupRules = { ...options.rules, scope: undefined };
-        const cleaned = await fullLibrary.applyLibraryCleanup({
-          sessionIds: [insertedRootId],
-          rules: rulesForLibrary,
-          ...(options.presetId ? { presetId: options.presetId } : {}),
-          ...(options.presetName ? { presetName: options.presetName } : {}),
-          ...(options.presetVersion !== undefined
-            ? { presetVersion: options.presetVersion }
-            : {}),
-          recordTransform: false,
-        });
-        cleanup = cleaned.summary;
-        counters.messages = Math.max(
-          0,
-          counters.messages - Number(cleaned.preview.removed.messages ?? 0),
-        );
-        counters.events = Math.max(
-          0,
-          counters.events - Number(cleaned.preview.removed.events ?? 0),
-        );
-        counters.assets = Math.max(
-          0,
-          counters.assets - Number(cleaned.preview.removed.assets ?? 0),
-        );
-      } catch (error) {
-        errors.push({
-          sessionId: entry.rootId,
-          error: `Cleanup failed: ${error instanceof Error ? error.message : String(error)}`,
-        });
-      }
-    }
     return { errors, skipped, ...counters, cleanup };
   }
 
   private async appendEligibleRoots(params: {
     sourceStore: SessionStore;
-    library: LibraryStore;
     streamLibrary: StreamImportLibraryContract;
     importId: string;
     preflight: MovePreflight;
@@ -805,7 +772,6 @@ export class StreamImportService {
         const appended = await this.appendTree(
           params.sourceStore,
           params.streamLibrary,
-          params.library,
           params.importId,
           entry,
           {
@@ -856,7 +822,6 @@ export class StreamImportService {
   private async finalizeAndBuildResult(params: {
     input: StreamImportInput;
     source: SessionStore;
-    library: LibraryStore;
     streamLibrary: StreamImportLibraryContract;
     importId: string;
     packId: string;
@@ -865,9 +830,6 @@ export class StreamImportService {
     outcome: AppendOutcome;
     previousImportedRoots?: string[];
     previousImportedFiles?: Array<{ sessionId: string; title: string | null; sourcePath: string | null }>;
-    previousEvicted?: string[];
-    previousAuditId?: string | null;
-    previousAuditSummary?: JsonObject | null;
     attemptCount: number;
     totalRoots: number;
     skippedBefore: Array<{ sessionId: string; reason: string }>;
@@ -876,7 +838,6 @@ export class StreamImportService {
     const {
       input,
       source,
-      library,
       streamLibrary,
       importId,
       packId,
@@ -903,39 +864,6 @@ export class StreamImportService {
     let failed = [...outcome.failed];
     const canceled = outcome.canceled;
 
-    const evicted: string[] = [];
-    let evictionFailed: Array<{ sessionId: string; error: string }> = [];
-    let auditId: string | null = params.previousAuditId ?? null;
-    let auditSummary: JsonObject | undefined;
-
-    if (mode === "clear" && !canceled && outcome.importedRoots.length > 0) {
-      const previouslyEvicted = new Set(params.previousEvicted ?? []);
-      const toEvict = outcome.importedRoots.filter((rootId) => !previouslyEvicted.has(rootId));
-      if (toEvict.length > 0) {
-        const result = await this.evictRoots(source, toEvict, preflight, params.includeSubagents);
-        evicted.push(...result.evicted);
-        evictionFailed = result.failed;
-        const auditOutcome = await this.recordAudit({
-          library,
-          source,
-          sourceId: preflight.sourceId,
-          vendor: preflight.vendor,
-          packId,
-          importId,
-          roots: toEvict,
-          evicted: result.evicted,
-          failed: result.failed,
-          counts: preflight.counts as unknown as JsonObject,
-          existingAuditId: auditId,
-          previousSummary: params.previousAuditSummary ?? null,
-          mode,
-        });
-        auditId = auditOutcome.auditId;
-        auditSummary = auditOutcome.summary;
-      }
-    }
-
-    const allEvicted = Array.from(new Set([...(params.previousEvicted ?? []), ...evicted]));
     const status: "completed" | "partial" | "failed" | "canceled" = canceled
       ? "canceled"
       : failedRoots.length === 0
@@ -966,11 +894,6 @@ export class StreamImportService {
       failedRoots,
       failed,
       skipped: skippedAll,
-      evictedRoots: allEvicted,
-      evicted: allEvicted,
-      evictionFailed,
-      auditId,
-      auditSummary: auditSummary ?? params.previousAuditSummary ?? null,
       counts,
       cleanup: outcome.cleanup ?? null,
     });
@@ -1018,14 +941,6 @@ export class StreamImportService {
       failed,
       skipped: skippedAll,
       counts,
-      ...(mode === "clear"
-        ? {
-            evicted: allEvicted,
-            evictionFailed,
-            auditId,
-            auditSummary: auditSummary ?? params.previousAuditSummary ?? undefined,
-          }
-        : {}),
       ...(outcome.cleanup ? { cleanup: outcome.cleanup } : {}),
       attemptCount: params.attemptCount,
       ...(status === "failed" || status === "partial" || status === "canceled"
@@ -1039,157 +954,10 @@ export class StreamImportService {
     };
   }
 
-  private async evictRoots(
-    source: SessionStore,
-    rootIds: string[],
-    preflight: MovePreflight,
-    includeSubagents: boolean,
-  ): Promise<{ evicted: string[]; failed: Array<{ sessionId: string; error: string }> }> {
-    if (!evictSupported(source)) {
-      return {
-        evicted: [],
-        failed: rootIds.map((rootId) => ({ sessionId: rootId, error: "Eviction is not supported" })),
-      };
-    }
-    let evicted: string[] = [];
-    const failed: Array<{ sessionId: string; error: string }> = [];
-    try {
-      const result = await source.evictSessions!(rootIds, { includeSubagents });
-      evicted = [...result.evicted];
-      failed.push(...result.failed);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return {
-        evicted: [],
-        failed: rootIds.map((rootId) => ({ sessionId: rootId, error: message })),
-      };
-    }
-    for (const rootId of [...evicted]) {
-      const entry = preflight.entries.find((item) => item.rootId === rootId);
-      const idsToCheck = entry?.treeIds ?? [rootId];
-      try {
-        for (const id of idsToCheck) {
-          const remaining = await source.getSession(id);
-          if (remaining) {
-            evicted = evicted.filter((item) => item !== rootId);
-            failed.push({
-              sessionId: rootId,
-              error: `Session still present after eviction: ${id}`,
-            });
-            break;
-          }
-        }
-      } catch {
-        evicted = evicted.filter((item) => item !== rootId);
-        failed.push({ sessionId: rootId, error: "Unable to verify eviction" });
-      }
-    }
-    for (const rootId of rootIds) {
-      if (!evicted.includes(rootId) && !failed.some((f) => f.sessionId === rootId)) {
-        failed.push({ sessionId: rootId, error: "Eviction was not confirmed" });
-      }
-    }
-    return { evicted, failed };
-  }
-
-  private async recordAudit(params: {
-    library: LibraryStore;
-    source: SessionStore;
-    sourceId: string;
-    vendor: string;
-    packId: string;
-    importId: string;
-    roots: string[];
-    evicted: string[];
-    failed: Array<{ sessionId: string; error: string }>;
-    counts: JsonObject;
-    existingAuditId: string | null;
-    previousSummary: JsonObject | null;
-    mode: StreamImportMode;
-  }): Promise<{ auditId: string | null; summary: JsonObject }> {
-    const results: JsonObject = {
-      ...((params.previousSummary?.results as JsonObject | undefined) ?? {}),
-    };
-    const completedAt = new Date().toISOString();
-    for (const rootId of params.roots) {
-      results[rootId] = params.evicted.includes(rootId)
-        ? { status: "evicted", completedAt }
-        : {
-            status: "failed",
-            error: params.failed.find((f) => f.sessionId === rootId)?.error ?? "Unknown error",
-          };
-    }
-    const status = params.failed.length === 0 ? "completed" : params.evicted.length > 0 ? "partial" : "failed";
-    const error = params.failed.length
-      ? params.failed.map((f) => `${f.sessionId}: ${f.error}`).join("; ")
-      : null;
-    let auditId = params.existingAuditId;
-    const audit: EvictionAuditRecord | null =
-      auditId && params.library.updateEvictionAudit
-        ? await params.library.updateEvictionAudit(auditId, {
-            status,
-            error,
-            targetPackId: params.packId,
-            results,
-            completedAt,
-          })
-        : params.library.createEvictionAudit
-          ? await params.library.createEvictionAudit({
-              sourceId: params.sourceId,
-              adapter: params.source.id,
-              vendor: params.vendor,
-              sessionIds: params.roots,
-              counts: params.counts,
-              manifestHash: null,
-              backupPackId: null,
-              targetPackId: params.packId,
-              status,
-              error,
-              results,
-              startedAt: completedAt,
-              completedAt,
-            })
-          : null;
-    if (audit) auditId = audit.id;
-    const summary: JsonObject = {
-      sourceId: params.sourceId,
-      adapter: params.source.id,
-      vendor: params.vendor,
-      mode: params.mode,
-      importId: params.importId,
-      packId: params.packId,
-      sessionIds: params.roots,
-      evictedRoots: params.evicted,
-      failed: params.failed,
-      counts: params.counts,
-      status,
-      error,
-      results,
-      completedAt,
-      recorded: Boolean(audit),
-      ...(auditId ? { auditId } : {}),
-    };
-    return { auditId, summary };
-  }
-
   async execute(input: StreamImportInput): Promise<StreamImportResult> {
     const source = input.sourceStore;
-    const mode: StreamImportMode = input.mode === "clear" ? "clear" : "copy";
+    const mode: StreamImportMode = "copy";
     const dryRun = input.dryRun === true || input.preview === true;
-    if (mode === "clear" && !dryRun) {
-      if (!evictSupported(source)) {
-        throw new StoreError(
-          `Adapter "${source.id}" does not support safe eviction; use copy mode instead.`,
-          403,
-        );
-      }
-      if (!input.confirmIrreversible) {
-        throw new StoreError(
-          "Clear mode streaming import permanently removes source sessions after they are written. confirmIrreversible is required.",
-          400,
-        );
-      }
-    }
     if (source.capabilities.read === false) {
       throw new StoreError(`Adapter "${source.id}" does not support reading for import`, 403);
     }
@@ -1257,7 +1025,7 @@ export class StreamImportService {
     }
 
     const saved: SavedOptions = {
-      origin: input.origin ?? (input.policyId ? "collection-policy" : "stream-import"),
+      origin: input.origin ?? "stream-import",
       sourceId: preflight.sourceId,
       vendor: preflight.vendor,
       mode,
@@ -1279,8 +1047,6 @@ export class StreamImportService {
       ...(input.presetName ? { presetName: input.presetName } : {}),
       ...(input.presetVersion !== undefined ? { presetVersion: input.presetVersion } : {}),
       includeSubagents,
-      ...(input.policyId ? { policyId: input.policyId } : {}),
-      ...(input.policyName ? { policyName: input.policyName } : {}),
     };
     const filename =
       input.filename ?? `stream-import-${preflight.vendor}-${Date.now()}.mbsksacc`;
@@ -1307,7 +1073,6 @@ export class StreamImportService {
 
     const outcome = await this.appendEligibleRoots({
       sourceStore: source,
-      library,
       streamLibrary,
       importId,
       preflight,
@@ -1322,7 +1087,6 @@ export class StreamImportService {
     return await this.finalizeAndBuildResult({
       input,
       source,
-      library,
       streamLibrary,
       importId,
       packId,
@@ -1352,23 +1116,8 @@ export class StreamImportService {
       record.optionsJson,
     ]) as SavedOptions | null;
     const previous = firstNonEmptyJson([record.resultJson, record.result]);
-    const mode: StreamImportMode =
-      input.mode ?? (saved?.mode === "clear" || record.mode === "clear" ? "clear" : "copy");
+    const mode: StreamImportMode = "copy";
     const dryRun = input.dryRun === true || input.preview === true;
-    if (mode === "clear" && !dryRun) {
-      if (!evictSupported(source)) {
-        throw new StoreError(
-          `Adapter "${source.id}" does not support safe eviction; use copy mode instead.`,
-          403,
-        );
-      }
-      if (!input.confirmIrreversible) {
-        throw new StoreError(
-          "Clear mode streaming import permanently removes source sessions after they are written. confirmIrreversible is required.",
-          400,
-        );
-      }
-    }
     const previousFailedRoots = Array.isArray(previous?.failedRoots)
       ? (previous!.failedRoots as unknown[]).map(String)
       : Array.isArray(previous?.failed)
@@ -1390,21 +1139,6 @@ export class StreamImportService {
           sourcePath: typeof file.sourcePath === "string" ? file.sourcePath : null,
         }))
       : [];
-    const previousEvictedRoots = Array.isArray(previous?.evictedRoots)
-      ? (previous!.evictedRoots as unknown[]).map(String)
-      : Array.isArray(previous?.evicted)
-        ? (previous!.evicted as unknown[]).map(String)
-        : [];
-    const previousAuditId =
-      typeof previous?.auditId === "string"
-        ? previous.auditId
-        : typeof (record as unknown as { auditId?: unknown }).auditId === "string"
-          ? ((record as unknown as { auditId: string }).auditId)
-          : null;
-    const previousAuditSummary =
-      previous?.auditSummary && typeof previous.auditSummary === "object"
-        ? (previous.auditSummary as JsonObject)
-        : null;
     const previousAttempts =
       typeof previous?.attemptCount === "number"
         ? previous.attemptCount
@@ -1449,14 +1183,6 @@ export class StreamImportService {
           parts: 0,
           assets: 0,
         },
-        ...(mode === "clear"
-          ? {
-              evicted: previousEvictedRoots,
-              evictionFailed: [],
-              auditId: previousAuditId,
-              auditSummary: previousAuditSummary ?? undefined,
-            }
-          : {}),
         attemptCount,
       };
     }
@@ -1505,7 +1231,6 @@ export class StreamImportService {
         : await this.resolvePackIdFromImport(streamLibrary, record);
     const outcome = await this.appendEligibleRoots({
       sourceStore: source,
-      library,
       streamLibrary,
       importId: input.importId,
       preflight,
@@ -1538,7 +1263,6 @@ export class StreamImportService {
     return await this.finalizeAndBuildResult({
       input,
       source,
-      library,
       streamLibrary,
       importId: input.importId,
       packId: packId ?? "",
@@ -1547,9 +1271,6 @@ export class StreamImportService {
       outcome,
       previousImportedRoots,
       previousImportedFiles,
-      previousEvicted: previousEvictedRoots,
-      previousAuditId,
-      previousAuditSummary,
       attemptCount,
       totalRoots,
       skippedBefore: [],

@@ -2,14 +2,12 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useDropzone } from 'react-dropzone';
 import {
-  AlertTriangle,
   ArrowLeft,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronsUpDown,
   FolderOpen,
-  History,
   Upload,
 } from 'lucide-react';
 import { getConfig, revealSourceFolder } from '../../api/client';
@@ -17,7 +15,6 @@ import { previewVendorImport, startVendorImport } from '../../api/library';
 import { sourceDisplayLabel } from '../../utils/format';
 import { SourceIcon } from '@/components/ui/source-icon';
 import type {
-  ImportMode,
   ImportSelection,
   ImportSelectionBody,
   ImportTimeBasis,
@@ -141,7 +138,6 @@ function eligibleIdsFor(
 
 export function VendorImportPanel({
   onImported,
-  onOpenHistory,
 }: {
   onImported?: (input: {
     source: SourceRegistration;
@@ -149,7 +145,6 @@ export function VendorImportPanel({
     preview: any;
     result: any;
   }) => void;
-  onOpenHistory?: () => void;
 }) {
   const queryClient = useQueryClient();
   const { confirm } = useAppController();
@@ -160,7 +155,6 @@ export function VendorImportPanel({
   const [afterValue, setAfterValue] = useState<number | null>(null);
   const [beforeValue, setBeforeValue] = useState<number | null>(null);
   const [timeBasis, setTimeBasis] = useState<ImportTimeBasis>('updated');
-  const [clearSource, setClearSource] = useState(false);
   const [skipOptions, setSkipOptions] = useState<SkipOption[]>([]);
   const [skipOpen, setSkipOpen] = useState(false);
   const [asyncMode, setAsyncMode] = useState(true);
@@ -179,9 +173,6 @@ export function VendorImportPanel({
   );
 
   const selectedSource = vendorSources.find((source) => source.id === selectedId) ?? null;
-  const evictCapable = selectedSource?.capabilities?.evict === true;
-  const evictAlpha = evictCapable && selectedSource?.capabilities?.evictAlpha === true;
-  const mode: ImportMode = clearSource && evictCapable ? 'clear' : 'copy';
   const includeSubagents = !skipOptions.includes('subagents');
   const selectedSkipLabels = SKIP_OPTIONS.filter((option) =>
     skipOptions.includes(option.value),
@@ -240,7 +231,7 @@ export function VendorImportPanel({
     };
     const body: ImportSelectionBody = {};
     if (selectedId) body.sourceId = selectedId;
-    body.mode = mode;
+    body.mode = 'copy';
     body.includeSubagents = includeSubagents;
     const rules: CleanupRules = {};
     if (skipOptions.includes('thinking')) rules.reasoning = 'drop';
@@ -283,7 +274,7 @@ export function VendorImportPanel({
     onSuccess: async (payload) => {
       setResult(payload);
       if (selectedSource) {
-        onImported?.({ source: selectedSource, mode, preview, result: payload });
+        onImported?.({ source: selectedSource, mode: 'copy', preview, result: payload });
       }
       await Promise.all(
         ['imports', 'jobs', 'archives', 'projects', 'sessions', 'chats', 'config'].map((key) =>
@@ -299,7 +290,6 @@ export function VendorImportPanel({
     setAfterValue(null);
     setBeforeValue(null);
     setTimeBasis('updated');
-    setClearSource(false);
     setSkipOptions([]);
     setSkipOpen(false);
     setPreview(null);
@@ -313,7 +303,6 @@ export function VendorImportPanel({
     setAfterValue(null);
     setBeforeValue(null);
     setTimeBasis('updated');
-    setClearSource(false);
     setSkipOptions([]);
     setSkipOpen(false);
     setPreview(null);
@@ -363,20 +352,6 @@ export function VendorImportPanel({
         <h2 className="font-display text-xl font-semibold text-[var(--cv-ink)]">
           Import chats
         </h2>
-        {onOpenHistory && (
-          <TooltipHint content="Import history">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Import history"
-            data-testid="import-history-button"
-            onClick={onOpenHistory}
-          >
-            <History className="h-4 w-4" />
-          </Button>
-          </TooltipHint>
-        )}
       </div>
 
       {configQuery.isLoading && <Notice kind="info">Loading sources…</Notice>}
@@ -670,33 +645,6 @@ export function VendorImportPanel({
               <span className="text-xs font-medium text-[var(--cv-ink)]">Background job</span>
             </label>
             </TooltipHint>
-            <TooltipHint
-              content={
-                !evictCapable
-                  ? 'Copy only: this source does not support safe removal of chats.'
-                  : evictAlpha
-                    ? 'Experimental alpha removal: permanently deletes imported chats from the source after import. Irreversible, no backup.'
-                    : 'Permanently removes imported chats from the source after import. Irreversible, no backup.'
-              }
-            >
-            <label
-              className={`flex w-full items-center justify-start gap-3 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] px-3.5 py-2.5 text-left transition-colors ${
-                evictCapable
-                  ? 'cursor-pointer hover:border-[var(--cv-border-strong)] hover:bg-[var(--cv-surface-tonal)]'
-                  : 'cursor-not-allowed opacity-75'
-              }`}
-            >
-              <Switch
-                checked={clearSource && evictCapable}
-                disabled={!evictCapable}
-                onCheckedChange={setClearSource}
-              />
-              <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-[var(--cv-ink)]">
-                {evictAlpha && <AlertTriangle className="h-3 w-3 shrink-0" />}
-                <span>Remove from source</span>
-              </span>
-            </label>
-            </TooltipHint>
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--cv-border)] pt-4">
@@ -741,20 +689,7 @@ export function VendorImportPanel({
                 onClick={async () => {
                   const body = buildBody(false);
                   if (preview !== null && checkedIds.length === 0) return;
-                  if (mode === 'clear') {
-                    const ok = await confirm({
-                      title: 'Import + remove from source?',
-                      description:
-                        'This permanently removes the imported chats from the vendor source after import. It is irreversible and no backup is kept.',
-                      detailNote: evictAlpha
-                        ? 'ALPHA: Removal for this agent is experimental. It may delete related data and could confuse a running agent. Close the agent before continuing.'
-                        : undefined,
-                      confirmLabel: 'Import + remove',
-                      destructive: true,
-                    });
-                    if (!ok) return;
-                    body.confirmIrreversible = true;
-                  } else if (!preview) {
+                  if (!preview) {
                     const ok = await confirm({
                       title: 'Import chats?',
                       description:
@@ -768,11 +703,7 @@ export function VendorImportPanel({
                 }}
                 data-testid="vendor-import-btn"
               >
-                {runMutation.isPending
-                  ? 'Importing…'
-                  : mode === 'clear'
-                    ? 'Import + remove from source'
-                    : 'Import into library'}
+                {runMutation.isPending ? 'Importing…' : 'Import into library'}
               </Button>
             </div>
           </div>
@@ -906,7 +837,7 @@ export function VendorImportPanel({
                   <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>
                     {result?.job?.id
-                      ? `Import queued as job ${result.job.id}. Track progress in Jobs or Import history.`
+                      ? `Import queued as job ${result.job.id}. Track progress in Jobs.`
                       : 'Import completed.'}
                   </span>
                 </span>

@@ -104,10 +104,6 @@ describe("OpenCode v1 adapter", () => {
     expect(imageResponse.status).toBe(200);
     expect(imageResponse.headers.get("content-type")).toBe("image/png");
 
-    const eventsResponse = await handler(new Request("http://localhost/api/events"));
-    const events = (await eventsResponse.json()) as Record<string, unknown>;
-    expect(events.available).toBe(true);
-    expect(events.orphanedAggregates).toBe(1);
   });
 
   test("exports unified canonical document in json, markdown, html", async () => {

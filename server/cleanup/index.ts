@@ -5,7 +5,6 @@ import type {
   CanonicalEvent,
   CanonicalMessage,
   CanonicalPart,
-  CleanupPresetRecord,
   CleanupRules,
   CleanupToolMode,
   CleanupTransformSummary,
@@ -48,43 +47,6 @@ export type CleanupResult = {
   preview: CleanupPreviewStats;
   warnings: ValidationIssue[];
 };
-
-export const BUILTIN_CLEANUP_PRESETS: Array<Omit<CleanupPresetRecord, "createdAt" | "updatedAt">> = [
-  {
-    id: "builtin-nothing",
-    name: "Everything (no cleanup)",
-    description: "Keep all reasoning, tool calls and subagent turns.",
-    version: 1,
-    rules: { toolCalls: "keep_full", reasoning: "keep", subagents: {} },
-    builtin: true,
-  },
-  {
-    id: "builtin-privacy",
-    name: "Privacy / compact (no tool output)",
-    description: "Drop tool outputs, drop reasoning, collapse subagent transcripts.",
-    version: 1,
-    rules: {
-      toolCalls: "drop_output",
-      reasoning: "drop",
-      subagents: { reasoning: "drop", toolCalls: "drop_output", collapseTranscript: true, dropEvents: true },
-      assets: { gcUnreferenced: true },
-    },
-    builtin: true,
-  },
-  {
-    id: "builtin-tools-summary",
-    name: "Tool summaries",
-    description: "Keep small tool metadata only; drop reasoning and subagent tool calls.",
-    version: 1,
-    rules: {
-      toolCalls: "summary_only",
-      reasoning: "drop",
-      subagents: { reasoning: "drop", toolCalls: "drop", collapseTranscript: false, dropEvents: true },
-      assets: { gcUnreferenced: true },
-    },
-    builtin: true,
-  },
-];
 
 export function logicalSessionKey(vendor: string | null | undefined, sessionId: string): string {
   return `${vendor || "unknown"}:${sessionId}`;
@@ -695,14 +657,4 @@ export async function repackDecodedPack(
   return { bytes, manifest, filename };
 }
 
-export function findPresetRules(
-  presets: Array<Pick<CleanupPresetRecord, "id" | "rules"> & { name?: string }>,
-  idOrName: string | undefined,
-): CleanupRules | null {
-  if (!idOrName) return null;
-  const needle = idOrName.trim().toLowerCase();
-  const found =
-    presets.find((preset) => preset.id.toLowerCase() === needle) ||
-    presets.find((preset) => (preset.name ?? "").toLowerCase() === needle);
-  return found ? cloneJson(found.rules) : null;
-}
+

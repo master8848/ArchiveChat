@@ -135,7 +135,6 @@ describe("Jcode JSON snapshot + journal adapter", () => {
     expect(config.vendor).toBe("jcode");
     expect(config.capabilities.write).toBe(false);
     expect(config.capabilities.images).toBe(true);
-    expect(config.capabilities.evict).toBe(false);
 
     const detail = (await (
       await handler(new Request(`http://localhost/api/sessions/${ROOT_ID}`))

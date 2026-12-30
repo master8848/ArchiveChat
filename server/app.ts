@@ -12,7 +12,6 @@ import {
   forbidden,
   getPagination,
   json,
-  listPlugins,
   normalizeScope,
   notFound,
   serveStatic,
@@ -20,7 +19,6 @@ import {
 } from "./core/util";
 import { JobManager } from "./jobs/service";
 import { ArchiveManager } from "./library/archive-service";
-import { MoveEvictService } from "./library/move-service";
 import { SourceHub } from "./library/source-hub";
 import { handleExtendedRequest } from "./routes-extensions";
 import { exportSessionStreaming, streamExportedFile } from "./export/streaming-export";
@@ -33,7 +31,6 @@ export type AppOptions = {
   archive?: ArchiveManager;
   jobs?: JobManager;
   sourceHub?: SourceHub;
-  moveService?: MoveEvictService;
   fullMode?: boolean;
   version?: string;
 };
@@ -101,16 +98,12 @@ export function createHandler(options: AppOptions): (req: Request) => Promise<Re
     options.archive ?? (library ? new ArchiveManager({ store: library }) : undefined);
   const jobs = options.jobs ?? new JobManager(library);
   void jobs.reconcileStalled();
-  const moveService =
-    options.moveService ??
-    (library && archive ? new MoveEvictService({ library, archive }) : undefined);
   const fullMode = Boolean(
     options.fullMode ||
       options.library ||
       options.archive ||
       options.jobs ||
       options.sourceHub ||
-      options.moveService ||
       library,
   );
   const exporterCache = new WeakMap<SessionStore, CanonicalExporter>();
@@ -133,7 +126,6 @@ export function createHandler(options: AppOptions): (req: Request) => Promise<Re
     archive,
     jobs,
     sourceHub,
-    moveService,
     mbsksaccMime: "application/vnd.mbsksacc",
     version: options.version ?? "1.7.0",
   };
@@ -142,7 +134,7 @@ export function createHandler(options: AppOptions): (req: Request) => Promise<Re
     return json(
       {
         error:
-          "Live vendor sources are read-only. Use archive Move/Evict to remove selected sessions after verified backup.",
+          "Live vendor sources are read-only. Import sessions into the Library to clean or delete them.",
       },
       403,
     );
@@ -220,29 +212,6 @@ export function createHandler(options: AppOptions): (req: Request) => Promise<Re
             assets: stats?.assets ?? 0,
           },
         });
-      }
-
-      if (pathname === "/api/db") {
-        if (!activeStore.getDbInfo)
-          return forbidden("Database maintenance is not supported by this vendor.");
-        return json(await activeStore.getDbInfo());
-      }
-
-      if (pathname === "/api/events") {
-        if (!activeCapabilities.events || !activeStore.eventLogInfo) {
-          return json({
-            available: false,
-            events: 0,
-            aggregates: 0,
-            orphanedAggregates: 0,
-            orphanedEvents: 0,
-          });
-        }
-        return json(await activeStore.eventLogInfo());
-      }
-
-      if (pathname === "/api/plugins") {
-        return json({ plugins: listPlugins() });
       }
 
       const projectSessionsMatch = pathname.match(/^\/api\/projects\/([^/]+)\/sessions$/);

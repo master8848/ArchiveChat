@@ -325,7 +325,7 @@ export function createV1Db(path: string, withV2 = false): Database {
   return db;
 }
 
-export function protoVarint(value: number): Uint8Array {
+function protoVarint(value: number): Uint8Array {
   const bytes: number[] = [];
   let v = Math.max(0, Math.floor(value));
   do {
@@ -337,7 +337,7 @@ export function protoVarint(value: number): Uint8Array {
   return new Uint8Array(bytes);
 }
 
-export function protoConcat(parts: Uint8Array[]): Uint8Array {
+function protoConcat(parts: Uint8Array[]): Uint8Array {
   const total = parts.reduce((sum, part) => sum + part.length, 0);
   const out = new Uint8Array(total);
   let offset = 0;
@@ -348,26 +348,26 @@ export function protoConcat(parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
-export function protoFieldVarint(no: number, value: number): Uint8Array {
+function protoFieldVarint(no: number, value: number): Uint8Array {
   return protoConcat([protoVarint(no * 8), protoVarint(value)]);
 }
 
-export function protoFieldBytes(no: number, value: Uint8Array | string): Uint8Array {
+function protoFieldBytes(no: number, value: Uint8Array | string): Uint8Array {
   const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
   return protoConcat([protoVarint(no * 8 + 2), protoVarint(bytes.length), bytes]);
 }
 
-export function protoTimestamp(ms: number): Uint8Array {
+function protoTimestamp(ms: number): Uint8Array {
   const seconds = Math.floor(ms / 1000);
   const nanos = (ms % 1000) * 1_000_000;
   return protoConcat([protoFieldVarint(1, seconds), protoFieldVarint(2, nanos)]);
 }
 
-export function protoMeta(ms: number, extra: Uint8Array[] = []): Uint8Array {
+function protoMeta(ms: number, extra: Uint8Array[] = []): Uint8Array {
   return protoConcat([protoFieldBytes(1, protoTimestamp(ms)), ...extra]);
 }
 
-export function protoToolCall(id: string, name: string, args: unknown): Uint8Array {
+function protoToolCall(id: string, name: string, args: unknown): Uint8Array {
   return protoConcat([
     protoFieldBytes(1, id),
     protoFieldBytes(2, name),
@@ -408,7 +408,7 @@ export function plannerStep(
   ]);
 }
 
-export function toolStep(
+function toolStep(
   ms: number,
   options: {
     stepType: number;

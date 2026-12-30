@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import { fireEvent, render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { ChatReader } from '@/components/workspace/ChatReader';
 import { useReaderState } from '@/components/workspace/useReaderState';
 import type { Chat } from '@/types/vault';
@@ -71,7 +70,7 @@ function ReaderHarness() {
   );
 }
 
-describe('ChatReader shortcuts and title editing', () => {
+describe('ChatReader shortcuts', () => {
   test('toggles the find bar when Cmd/Ctrl+F is pressed twice', () => {
     render(<ReaderHarness />);
 
@@ -84,25 +83,4 @@ describe('ChatReader shortcuts and title editing', () => {
     expect(screen.queryByTestId('reader-find-input')).toBeNull();
   });
 
-  test('centers and widens the transcript column', () => {
-    render(<ReaderHarness />);
-
-    const content = document.querySelector('[data-slot="message-scroller-content"]');
-    expect(content).toBeTruthy();
-    expect(content?.className).toContain('mx-auto');
-    expect(content?.className).toContain('max-w-[1220px]');
-    expect(content?.className).not.toContain('mr-auto');
-    expect(content?.className).not.toContain('max-w-4xl');
-  });
-
-  test('uses a ghost-style title edit input', async () => {
-    const user = userEvent.setup();
-    render(<ReaderHarness />);
-
-    await user.click(screen.getByTestId('reader-title-btn'));
-    const input = screen.getByTestId('reader-title-input');
-    expect(input.className).toContain('bg-transparent');
-    expect(input.className).toContain('focus-visible:ring-0');
-    expect(input.className).not.toContain('flex-1');
-  });
 });

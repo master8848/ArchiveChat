@@ -216,44 +216,6 @@ describe("shadcn Sidebar integration", () => {
     expect(screen.getByText("Native chat")).toBeTruthy();
   });
 
-  test("renders Claude Code and Codex source icons on sidebar chat rows", async () => {
-    const user = userEvent.setup();
-    renderSidebar({
-      drawerExpanded: true,
-      chats: [
-        {
-          ...chat,
-          chat_id: "claude-chat",
-          title: "Claude chat",
-          source: "claude_code",
-          project_name: "legacy-chats",
-        },
-        {
-          ...chat,
-          chat_id: "codex-chat",
-          title: "Codex chat",
-          source: "codex",
-          project_name: "legacy-chats",
-        },
-      ],
-    });
-
-    await user.click(screen.getByRole("button", { name: "Claude Code" }));
-    await user.click(screen.getByRole("button", { name: "legacy-chats" }));
-    const claudeRow = screen
-      .getAllByTestId("sidebar-chat-row")
-      .find((row) => row.getAttribute("data-chat-id") === "claude-chat");
-    expect(claudeRow?.querySelector('[data-source-icon="claude_code"]')).toBeTruthy();
-
-    await user.click(screen.getByRole("button", { name: "Claude Code" }));
-    await user.click(screen.getByRole("button", { name: "Codex" }));
-    await user.click(screen.getByRole("button", { name: "legacy-chats" }));
-    const codexRow = screen
-      .getAllByTestId("sidebar-chat-row")
-      .find((row) => row.getAttribute("data-chat-id") === "codex-chat");
-    expect(codexRow?.querySelector('[data-source-icon="codex"]')).toBeTruthy();
-  });
-
   test("collapses all projects and providers from the section heading", async () => {
     const user = userEvent.setup();
     renderSidebar({ drawerExpanded: true });

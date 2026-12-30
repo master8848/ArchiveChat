@@ -15,11 +15,7 @@ import type { LibraryStore, SessionStore } from "./core/ports";
 import { StoreError } from "./core/registry";
 import type {
   CleanupRules,
-  CleanupPresetRecord,
-  CleanupTransformSummary,
-  CollectionPolicyRecord,
   JobRecord,
-  LibraryCleanupRequest,
   LibraryPruneClass,
   LibraryPruneRequest,
   LibraryPruneScope,
@@ -31,22 +27,16 @@ import type {
   MbsksaccProfile,
   SessionLifecycle,
 } from "./core/types";
-import { badRequest, forbidden, json, newId, notFound, slugify } from "./core/util";
+import { badRequest, forbidden, json, notFound, slugify } from "./core/util";
 import { createExporter } from "./core/export";
 import type { JobContext, JobManager } from "./jobs/service";
 import type { ArchiveManager } from "./library/archive-service";
-import { CopyCollectionService } from "./library/collection-service";
-import type { MoveEvictService } from "./library/move-service";
+import { VendorImportService } from "./library/vendor-import-service";
 import type { SourceHub } from "./library/source-hub";
 import { openApiHandler } from "./docs/openapi";
-import {
-  StreamImportService,
-  type StreamImportDateFilter,
-  type StreamImportInput,
-} from "./library/stream-import";
 import { buildStandaloneHtml } from "./standalone";
 import { exportStoreStreaming, streamExportedFile } from "./export/streaming-export";
-import { validateListName, validateRetentionDays } from "../shared/validation";
+import { validateListName } from "../shared/validation";
 import {
   ACCENT_COLOR_VALUES,
   THEME_PRESET_VALUES,
@@ -57,7 +47,6 @@ export type ExtensionContext = {
   archive?: ArchiveManager;
   jobs: JobManager;
   sourceHub: SourceHub;
-  moveService?: MoveEvictService;
   mbsksaccMime: string;
   version?: string;
 };
@@ -99,14 +88,11 @@ function enqueueKnownJob(
 
 const KNOWN_JOB_TYPES = new Set([
   "prune-parts",
-  "cleanup-apply",
   "delete-session",
   "delete-sessions",
   "delete-message",
   "delete-provider",
   "delete-list",
-  "delete-pack",
-  "delete-import",
   "import-archive",
   "export-library",
   "export-session",
@@ -148,16 +134,6 @@ async function runKnownJob(
     case "prune-parts": {
       if (!ctx.library?.pruneLibraryParts) throw new StoreError("Library pruning is not supported", 403);
       const result = await ctx.library.pruneLibraryParts(payload as unknown as LibraryPruneRequest, hooks);
-      return result as unknown as JsonObject;
-    }
-    case "cleanup-apply": {
-      if (!ctx.library?.applyLibraryCleanup) {
-        throw new StoreError("Library cleanup is not supported", 403);
-      }
-      const result = await ctx.library.applyLibraryCleanup(
-        payload as unknown as LibraryCleanupRequest,
-        hooks,
-      );
       return result as unknown as JsonObject;
     }
     case "delete-session": {
@@ -238,20 +214,6 @@ async function runKnownJob(
         removedSessions,
         listDeleted: true,
       } as unknown as JsonObject;
-    }
-    case "delete-pack": {
-      const packId = String(payload.packId ?? "");
-      if (!ctx.library?.deletePack) throw new StoreError("Pack delete is not supported", 403);
-      const result = await ctx.library.deletePack(packId, hooks);
-      return { packId, ...result } as unknown as JsonObject;
-    }
-    case "delete-import": {
-      const importId = String(payload.importId ?? "");
-      if (!ctx.library?.deleteImportData) {
-        throw new StoreError("Import delete is not supported", 403);
-      }
-      const result = await ctx.library.deleteImportData(importId, hooks);
-      return result as unknown as JsonObject;
     }
     case "import-archive": {
       if (!ctx.archive) throw new StoreError("Library archive service is not available", 403);
@@ -685,46 +647,6 @@ function normalizeCleanupRules(raw: unknown): CleanupRules {
   return rules;
 }
 
-async function resolveRules(
-  body: JsonBody,
-  library?: LibraryStore,
-): Promise<{
-  rules: CleanupRules;
-  presetId?: string;
-  presetName?: string;
-  presetVersion?: number;
-}> {
-  const presetKey =
-    typeof body.presetId === "string"
-      ? body.presetId
-      : typeof body.presetName === "string"
-        ? body.presetName
-        : typeof body.preset === "string"
-          ? body.preset
-          : undefined;
-  if (presetKey && library) {
-    const presets = library.listCleanupPresets ? await library.listCleanupPresets() : [];
-    const found =
-      presets.find((p) => p.id === presetKey) ||
-      presets.find((p) => p.name.toLowerCase() === presetKey.toLowerCase());
-    if (!found) throw new StoreError(`Cleanup preset not found: ${presetKey}`, 404);
-    const override =
-      body.rules && typeof body.rules === "object" && !Array.isArray(body.rules)
-        ? normalizeCleanupRules(body.rules)
-        : {};
-    return {
-      rules: { ...found.rules, ...override },
-      presetId: found.id,
-      presetName: found.name,
-      presetVersion: found.version,
-    };
-  }
-  return {
-    rules: normalizeCleanupRules(body.rules ?? body.cleanup),
-    ...(presetKey ? { presetId: presetKey, presetName: presetKey, presetVersion: 1 } : {}),
-  };
-}
-
 function mergeCleanupRules(base: CleanupRules, override: CleanupRules): CleanupRules {
   const merged: CleanupRules = { ...base, ...override };
   if (base.subagents || override.subagents) {
@@ -739,26 +661,20 @@ function mergeCleanupRules(base: CleanupRules, override: CleanupRules): CleanupR
   return merged;
 }
 
-type ResolvedCollectionPolicy = {
-  mode: "copy" | "clear";
+type ResolvedImportOptions = {
+  mode: "copy";
   rules: CleanupRules;
-  presetId?: string;
-  presetName?: string;
-  presetVersion?: number;
   profile: MbsksaccProfile;
   includeSubagents: boolean;
-  retentionDays?: number;
-  skipBackup: boolean;
-  confirmIrreversible: boolean;
   sourceId?: string;
   sessionIds?: string[];
   now?: number;
 };
 
-function parsePolicyMode(raw: JsonBody, body: JsonBody): "copy" | "clear" {
+function parseImportMode(raw: JsonBody, body: JsonBody): "copy" {
   const modeValue = body.mode !== undefined ? body.mode : raw.mode;
   if (modeValue !== undefined && modeValue !== null && modeValue !== "") {
-    if (typeof modeValue !== "string") throw new StoreError("Invalid collection mode", 400);
+    if (typeof modeValue !== "string") throw new StoreError("Invalid import mode", 400);
     const normalized = modeValue.trim().toLowerCase();
     if (["copy", "copy-only", "copy_only", "library"].includes(normalized)) return "copy";
     if (
@@ -773,19 +689,24 @@ function parsePolicyMode(raw: JsonBody, body: JsonBody): "copy" | "clear" {
         "clear_source",
       ].includes(normalized)
     ) {
-      return "clear";
+      throw new StoreError("Vendor import supports copy mode only", 400);
     }
-    throw new StoreError(`Invalid collection mode: ${modeValue}`, 400);
+    throw new StoreError(`Invalid import mode: ${modeValue}`, 400);
   }
   const clearFlag =
     (body.clearSource !== undefined ? body.clearSource : undefined) ??
     (body.evict !== undefined ? body.evict : undefined) ??
+    (body.move !== undefined ? body.move : undefined) ??
     (raw.clearSource !== undefined ? raw.clearSource : undefined) ??
-    (raw.evict !== undefined ? raw.evict : undefined);
-  return clearFlag === true ? "clear" : "copy";
+    (raw.evict !== undefined ? raw.evict : undefined) ??
+    (raw.move !== undefined ? raw.move : undefined);
+  if (clearFlag === true) {
+    throw new StoreError("Vendor import supports copy mode only", 400);
+  }
+  return "copy";
 }
 
-function parsePolicyNow(raw: unknown): number | undefined {
+function parseImportNow(raw: unknown): number | undefined {
   if (raw === undefined || raw === null || raw === "") return undefined;
   if (typeof raw === "number" && Number.isFinite(raw)) return raw;
   if (typeof raw === "string") {
@@ -800,19 +721,20 @@ function parsePolicyNow(raw: unknown): number | undefined {
   throw new StoreError("Invalid now timestamp", 400);
 }
 
-function parsePolicyProfile(raw: unknown): MbsksaccProfile {
+function parseImportProfile(raw: unknown): MbsksaccProfile {
   if (raw === undefined || raw === null || raw === "") return "readable";
   if (raw === "readable" || raw === "compact") return raw;
   throw new StoreError("Profile must be readable or compact", 400);
 }
 
-async function resolveCollectionPolicy(
+async function resolveImportOptions(
   policyRules: JsonBody,
   body: JsonBody,
   ctx: ExtensionContext,
   url: URL,
-): Promise<ResolvedCollectionPolicy> {
+): Promise<ResolvedImportOptions> {
   const raw = policyRules;
+  const mode = parseImportMode(raw, body);
   const direct = normalizeCleanupRules({
     toolCalls: raw.toolCalls,
     reasoning: raw.reasoning,
@@ -850,41 +772,7 @@ async function resolveCollectionPolicy(
     ? body.sessionIds.filter((v): v is string => typeof v === "string")
     : undefined;
 
-  const presetKey =
-    typeof raw.presetId === "string"
-      ? raw.presetId
-      : typeof raw.presetName === "string"
-        ? raw.presetName
-        : typeof raw.preset === "string"
-          ? raw.preset
-          : undefined;
   let rules: CleanupRules = explicit;
-  let presetId: string | undefined;
-  let presetName: string | undefined;
-  let presetVersion: number | undefined;
-  if (presetKey) {
-    const library = ctx.library;
-    let found: CleanupPresetRecord | null = null;
-    if (library?.getCleanupPreset) {
-      try {
-        found = await library.getCleanupPreset(presetKey);
-      } catch {
-        found = null;
-      }
-    }
-    if (!found && library?.listCleanupPresets) {
-      const presets = await library.listCleanupPresets();
-      found =
-        presets.find((p) => p.id === presetKey) ||
-        presets.find((p) => p.name.toLowerCase() === presetKey.toLowerCase()) ||
-        null;
-    }
-    if (!found) throw new StoreError(`Cleanup preset not found: ${presetKey}`, 404);
-    rules = mergeCleanupRules(found.rules, explicit);
-    presetId = found.id;
-    presetName = found.name;
-    presetVersion = found.version;
-  }
   {
     const scope = rules.scope ?? {};
     const hasSelectionScope =
@@ -899,23 +787,16 @@ async function resolveCollectionPolicy(
       raw.strategy === "age" ||
       raw.selection === "age";
     const hasBodySelection = Boolean(sessionIds && sessionIds.length);
-    if (raw.includeAll !== true && scope.olderThanDays === undefined && (ageBased || (!hasSelectionScope && !hasBodySelection))) {
+    if (
+      raw.includeAll !== true &&
+      scope.olderThanDays === undefined &&
+      (ageBased || (!hasSelectionScope && !hasBodySelection))
+    ) {
       rules = { ...rules, scope: { ...scope, olderThanDays: 7 } };
     }
   }
 
-  const profile = parsePolicyProfile(raw.profile);
-
-  let retentionDays: number | undefined;
-  if (raw.retentionDays !== undefined && raw.retentionDays !== null) {
-    if (typeof raw.retentionDays !== "number" || !Number.isFinite(raw.retentionDays) || raw.retentionDays <= 0) {
-      throw new StoreError("retentionDays must be a positive number", 400);
-    }
-    retentionDays = raw.retentionDays;
-  }
-
-  const skipBackup = raw.skipBackup === true;
-  const confirmIrreversible = raw.confirmIrreversible === true;
+  const profile = parseImportProfile(raw.profile);
   const includeSubagents =
     typeof raw.includeSubagents === "boolean"
       ? raw.includeSubagents
@@ -928,26 +809,21 @@ async function resolveCollectionPolicy(
   const ruleSourceId = typeof raw.sourceId === "string" && raw.sourceId ? raw.sourceId : undefined;
   const sourceId = bodySourceId ?? querySourceId ?? ruleSourceId;
 
-  const now = parsePolicyNow(body.now);
-  const mode = parsePolicyMode(raw, body);
+  const now = parseImportNow(body.now);
 
   return {
     mode,
     rules,
-    ...(presetId ? { presetId, presetName, presetVersion } : {}),
     profile,
     includeSubagents,
-    ...(retentionDays !== undefined ? { retentionDays } : {}),
-    skipBackup,
-    confirmIrreversible,
     ...(sourceId ? { sourceId } : {}),
     ...(sessionIds ? { sessionIds } : {}),
     ...(now !== undefined ? { now } : {}),
   };
 }
 
-function collectionPolicyMoveInput(
-  resolved: ResolvedCollectionPolicy,
+function buildImportOptionsInput(
+  resolved: ResolvedImportOptions,
   ctx: ExtensionContext,
   url: URL,
   options?: { dryRun?: boolean; includeNow?: boolean },
@@ -956,14 +832,8 @@ function collectionPolicyMoveInput(
   sourceId?: string;
   sessionIds?: string[];
   rules: CleanupRules;
-  presetId?: string;
-  presetName?: string;
-  presetVersion?: number;
   profile: MbsksaccProfile;
   includeSubagents: boolean;
-  retentionDays?: number;
-  skipBackup: boolean;
-  confirmIrreversible: boolean;
   dryRun: boolean;
   now?: number;
 } {
@@ -975,30 +845,11 @@ function collectionPolicyMoveInput(
     ...(resolved.sourceId ? { sourceId: resolved.sourceId } : {}),
     ...(resolved.sessionIds ? { sessionIds: resolved.sessionIds } : {}),
     rules: resolved.rules,
-    ...(resolved.presetId
-      ? {
-          presetId: resolved.presetId,
-          presetName: resolved.presetName,
-          presetVersion: resolved.presetVersion,
-        }
-      : {}),
     profile: resolved.profile,
     includeSubagents: resolved.includeSubagents,
-    ...(resolved.retentionDays !== undefined ? { retentionDays: resolved.retentionDays } : {}),
-    skipBackup: resolved.skipBackup,
-    confirmIrreversible: resolved.confirmIrreversible,
     dryRun: options?.dryRun === true,
     ...(options?.includeNow && resolved.now !== undefined ? { now: resolved.now } : {}),
   };
-}
-
-async function findCollectionPolicy(
-  ctx: ExtensionContext,
-  id: string,
-): Promise<CollectionPolicyRecord | null> {
-  if (!ctx.library?.listCollectionPolicies) return null;
-  const policies = await ctx.library.listCollectionPolicies();
-  return policies.find((p) => p.id === id) ?? null;
 }
 
 function metadataFallback(logicalSessionId: string): LibrarySessionMetadata {
@@ -1130,46 +981,6 @@ async function handleArchiveRoutes(
   pathname: string,
   ctx: ExtensionContext,
 ): Promise<Response | null> {
-  if (pathname === "/api/archives" && req.method === "GET") {
-    const library = ctx.library;
-    if (!library) return json({ packs: [], stats: { packs: 0, sessions: 0, assets: 0 } });
-    const packs = await library.listPacks();
-    let diskBytes: number | undefined;
-    let dbSizeBytes: number | undefined;
-    let assetsBytes: number | undefined;
-    if (library.getStats) {
-      try {
-        const stats = await library.getStats();
-        dbSizeBytes = stats.dbSizeBytes;
-        assetsBytes = stats.assetsBytes;
-        diskBytes = stats.dbSizeBytes + Number(stats.assetsBytes ?? 0);
-      } catch {
-        /* disk stats are best effort */
-      }
-    }
-    const totals = packs.reduce(
-      (acc, pack) => {
-        acc.sessions += pack.sessionCount;
-        acc.assets += pack.assetCount;
-        acc.messages += pack.messageCount;
-        acc.events += pack.eventCount;
-        acc.projects += pack.projectCount;
-        acc.bytes += pack.byteSize;
-        return acc;
-      },
-      { sessions: 0, assets: 0, messages: 0, events: 0, projects: 0, bytes: 0 },
-    );
-    return json({
-      packs,
-      stats: {
-        packs: packs.length,
-        ...totals,
-        ...(diskBytes !== undefined ? { diskBytes } : {}),
-        ...(dbSizeBytes !== undefined ? { dbSizeBytes } : {}),
-        ...(assetsBytes !== undefined ? { assetsBytes } : {}),
-      },
-    });
-  }
   if (pathname === "/api/archives/preview" && req.method === "POST") {
     if (!ctx.archive) return forbidden("Library archive service is not available");
     const input = await readArchiveRequest(req, url);
@@ -1265,32 +1076,6 @@ async function handleArchiveRoutes(
     }
     return json({ ok: true, ...result });
   }
-  const archiveMatch = pathname.match(/^\/api\/archives\/([^/]+)$/);
-  if (archiveMatch) {
-    if (!ctx.library) return forbidden("Library is not available");
-    const packId = decodeURIComponent(archiveMatch[1]);
-    if (req.method === "GET") {
-      const pack = await ctx.library.getPack(packId);
-      if (!pack) return notFound("Pack not found");
-      return json({ pack });
-    }
-    if (req.method === "DELETE") {
-      const existing = await ctx.library.getPack(packId);
-      if (!existing) return notFound("Pack not found");
-      if (url.searchParams.get("async") === "1" || url.searchParams.get("async") === "true") {
-        const job = await enqueueKnownJob(
-          ctx,
-          "delete-pack",
-          { packId },
-          { total: 1, message: `Deleting batch ${existing.filename ?? packId}` },
-        );
-        return json({ ok: true, packId, job }, 202);
-      }
-      const result = await ctx.library.deletePack(packId);
-      if (!result.deleted) return notFound("Pack not found");
-      return json({ ok: true, packId, ...result });
-    }
-  }
   const assetMatch = pathname.match(/^\/api\/assets\/([a-f0-9]{64})$/i);
   if (assetMatch && req.method === "GET") {
     const sha = assetMatch[1].toLowerCase();
@@ -1330,14 +1115,6 @@ async function handleSourceRoutes(
       activeSourceId: ctx.sourceHub.activeSourceId,
     });
   }
-  if (pathname === "/api/sources/open" && req.method === "POST") {
-    const body = (await readJson(req)) ?? {};
-    const path = typeof body.path === "string" ? body.path : "";
-    if (!path.trim()) return badRequest("Source path is required");
-    const vendor = typeof body.vendor === "string" ? body.vendor : undefined;
-    const source = await ctx.sourceHub.openPath(path, vendor);
-    return json({ ok: true, source, activeSourceId: ctx.sourceHub.activeSourceId });
-  }
   if (pathname === "/api/sources/reveal" && req.method === "POST") {
     const body = (await readJson(req)) ?? {};
     const sourceId = typeof body.sourceId === "string" ? body.sourceId.trim() : "";
@@ -1368,168 +1145,7 @@ async function handleSourceRoutes(
   return null;
 }
 
-async function handleCleanupRoutes(
-  req: Request,
-  url: URL,
-  pathname: string,
-  ctx: ExtensionContext,
-): Promise<Response | null> {
-  if (pathname === "/api/cleanup/presets") {
-    if (!ctx.library) return forbidden("Library is not available");
-    if (req.method === "GET") {
-      const presets = ctx.library.listCleanupPresets
-        ? await ctx.library.listCleanupPresets()
-        : [];
-      return json({ presets });
-    }
-    if (req.method === "POST") {
-      if (!ctx.library.saveCleanupPreset) return forbidden("Cleanup presets not supported");
-      const body = (await readJson(req)) ?? {};
-      const name = typeof body.name === "string" ? body.name.trim() : "";
-      if (!name) return badRequest("Preset name is required");
-      const existing = typeof body.id === "string" && ctx.library.getCleanupPreset
-        ? await ctx.library.getCleanupPreset(body.id)
-        : null;
-      const preset = await ctx.library.saveCleanupPreset({
-        id: typeof body.id === "string" && body.id ? body.id : newId("preset"),
-        name,
-        description: typeof body.description === "string" ? body.description : "",
-        version:
-          typeof body.version === "number"
-            ? body.version
-            : existing
-              ? existing.version + 1
-              : 1,
-        rules: normalizeCleanupRules(body.rules ?? body),
-        builtin: false,
-      });
-      return json({ ok: true, preset }, existing ? 200 : 201);
-    }
-  }
-  const presetMatch = pathname.match(/^\/api\/cleanup\/presets\/([^/]+)$/);
-  if (presetMatch) {
-    if (!ctx.library) return forbidden("Library is not available");
-    const id = decodeURIComponent(presetMatch[1]);
-    if (req.method === "GET") {
-      const preset = ctx.library.getCleanupPreset ? await ctx.library.getCleanupPreset(id) : null;
-      if (!preset) return notFound("Preset not found");
-      return json({ preset });
-    }
-    if (req.method === "PATCH" || req.method === "PUT") {
-      if (!ctx.library.getCleanupPreset || !ctx.library.saveCleanupPreset || !ctx.library.saveCleanupPreset) {
-        return forbidden("Cleanup presets not supported");
-      }
-      const existing = await ctx.library.getCleanupPreset(id);
-      if (!existing) return notFound("Preset not found");
-      const body = (await readJson(req)) ?? {};
-      const preset = await ctx.library.saveCleanupPreset({
-        id: existing.id,
-        name: typeof body.name === "string" && body.name.trim() ? body.name.trim() : existing.name,
-        description:
-          typeof body.description === "string" ? body.description : existing.description,
-        version: typeof body.version === "number" ? body.version : existing.version + 1,
-        rules: body.rules ? normalizeCleanupRules(body.rules) : existing.rules,
-        builtin: existing.builtin,
-      });
-      return json({ ok: true, preset });
-    }
-    if (req.method === "DELETE") {
-      if (!ctx.library.deleteCleanupPreset) return forbidden("Cleanup presets not supported");
-      const deleted = await ctx.library.deleteCleanupPreset(id);
-      if (!deleted) return notFound("Preset not found or built-in");
-      return json({ ok: true, id });
-    }
-  }
-  if (pathname === "/api/cleanup/transforms" && req.method === "GET") {
-    if (!ctx.library?.listCleanupTransforms) return json({ transforms: [] });
-    return json({ transforms: await ctx.library.listCleanupTransforms() });
-  }
-  if ((pathname === "/api/cleanup/preview" || pathname === "/api/cleanup/apply") && req.method === "POST") {
-    if (!ctx.library) return forbidden("Library is not available");
-    if (!ctx.library.previewLibraryCleanup || !ctx.library.applyLibraryCleanup) {
-      return forbidden("Library cleanup is not supported by the active library");
-    }
-    const body = (await readJson(req)) ?? {};
-    const unsupported: Array<[string, string]> = [
-      ["sourceId", "Vendor source cleanup is no longer supported; import the source into the Library first."],
-      ["path", "Cleanup of archive paths is not supported; import the archive into the Library first."],
-      ["download", "Cleanup download mode is not supported; cleanup now runs in place on Library sessions."],
-      ["import", "Cleanup import mode is not supported; cleanup now runs in place on Library sessions."],
-      ["profile", "Cleanup profile is not supported; cleanup now runs in place on Library sessions."],
-    ];
-    for (const [field, message] of unsupported) {
-      const value = body[field];
-      if (value !== undefined && value !== null && value !== "") {
-        return badRequest(message);
-      }
-    }
-    const resolved = await resolveRules(body, ctx.library);
-    if (typeof body.includeSubagents === "boolean") {
-      resolved.rules = {
-        ...resolved.rules,
-        scope: { ...(resolved.rules.scope ?? {}), includeSubagents: body.includeSubagents },
-      };
-    }
-    const packId = typeof body.packId === "string" && body.packId.trim() ? body.packId.trim() : undefined;
-    if (packId) {
-      const pack = await ctx.library.getPack(packId);
-      if (!pack) return notFound("Pack not found");
-    }
-    const sessionIds = Array.isArray(body.sessionIds)
-      ? body.sessionIds.filter((value): value is string => typeof value === "string" && value.length > 0)
-      : undefined;
-    const projectIds = Array.isArray(body.projectIds)
-      ? body.projectIds.filter((value): value is string => typeof value === "string" && value.length > 0)
-      : undefined;
-    const now = typeof body.now === "number" && Number.isFinite(body.now) ? body.now : undefined;
-    const request: LibraryCleanupRequest = {
-      ...(packId ? { packId } : {}),
-      ...(sessionIds && sessionIds.length ? { sessionIds } : {}),
-      ...(projectIds && projectIds.length ? { projectIds } : {}),
-      rules: resolved.rules,
-      ...(resolved.presetId ? { presetId: resolved.presetId } : {}),
-      ...(resolved.presetName ? { presetName: resolved.presetName } : {}),
-      ...(resolved.presetVersion ? { presetVersion: resolved.presetVersion } : {}),
-      ...(now !== undefined ? { now } : {}),
-    };
-    if (pathname === "/api/cleanup/preview") {
-      const result = await ctx.library.previewLibraryCleanup({ ...request, preview: true });
-      return json({ ok: true, preview: result.preview, summary: result.summary });
-    }
-    const applyRequest: LibraryCleanupRequest = {
-      ...request,
-      preview: false,
-      recordTransform: body.recordTransform !== false,
-    };
-    const asyncRequested =
-      body.async === true ||
-      url.searchParams.get("async") === "1" ||
-      url.searchParams.get("async") === "true";
-    if (asyncRequested) {
-      const active = await findActiveJob(ctx, "cleanup-apply", (payload) => {
-        return JSON.stringify(payload) === JSON.stringify(applyRequest);
-      });
-      if (active) return json({ ok: true, job: active }, 202);
-      const job = await enqueueKnownJob(ctx, "cleanup-apply", applyRequest as unknown as JsonObject, {
-        total: 1,
-        message: "Applying cleanup in background",
-      });
-      return json({ ok: true, job }, 202);
-    }
-    const result = await ctx.library.applyLibraryCleanup(applyRequest);
-    return json({
-      ok: true,
-      preview: result.preview,
-      summary: result.summary,
-      ...(result.transformRecordId
-        ? { transform: { id: result.transformRecordId }, transformRecordId: result.transformRecordId }
-        : {}),
-    });
-  }
-  return null;
-}
-
-async function handleJobAndRetentionRoutes(
+async function handleJobRoutes(
   req: Request,
   url: URL,
   pathname: string,
@@ -1627,54 +1243,21 @@ async function handleJobAndRetentionRoutes(
     }
     const payload =
       existing.payload && typeof existing.payload === "object" ? existing.payload : {};
-    const forward = async (pathnameTarget: string, body: JsonBody): Promise<Response> => {
-      const requestUrl = `http://local${pathnameTarget}`;
+    if (existing.type === "import-vendor") {
+      const requestUrl = "http://local/api/import/vendor?async=1";
       const retryRequest = new Request(requestUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...payload, async: true }),
       });
       const retryUrl = new URL(requestUrl);
-      if (existing.type === "move-evict" || existing.type === "import-vendor") {
-        const response = await handleMoveAndExportRoutes(
-          retryRequest,
-          retryUrl,
-          retryUrl.pathname,
-          ctx,
-        );
-        if (response) return response;
-      } else if (existing.type === "collection-policy") {
-        const policyId = typeof payload.policyId === "string" ? payload.policyId : "";
-        if (!policyId) return badRequest("Collection policy job is missing policyId");
-        const response = await handleJobAndRetentionRoutes(
-          retryRequest,
-          retryUrl,
-          retryUrl.pathname,
-          ctx,
-        );
-        if (response) return response;
-      }
-      return badRequest(`Job type "${existing.type}" cannot be retried`);
-    };
-    if (existing.type === "move-evict") {
-      return forward("/api/move?async=1", { ...payload, async: true });
-    }
-    if (existing.type === "import-vendor") {
-      return forward("/api/import/vendor?async=1", { ...payload, async: true });
-    }
-    if (existing.type === "collection-policy") {
-      const policyId = typeof payload.policyId === "string" ? payload.policyId : "";
-      if (!policyId) return badRequest("Collection policy job is missing policyId");
-      const originalRequest =
-        payload.request && typeof payload.request === "object" && !Array.isArray(payload.request)
-          ? (payload.request as JsonBody)
-          : {};
-      return forward(`/api/collection-policies/${encodeURIComponent(policyId)}/run?async=1`, {
-        ...originalRequest,
-        ...(typeof payload.sourceId === "string" ? { sourceId: payload.sourceId } : {}),
-        ...(typeof payload.mode === "string" ? { mode: payload.mode } : {}),
-        async: true,
-      });
+      const response = await handleImportAndExportRoutes(
+        retryRequest,
+        retryUrl,
+        retryUrl.pathname,
+        ctx,
+      );
+      if (response) return response;
     }
     if (KNOWN_JOB_TYPES.has(existing.type)) {
       const job = await enqueueKnownJob(ctx, existing.type, payload, {
@@ -1706,230 +1289,10 @@ async function handleJobAndRetentionRoutes(
       return json({ ok: true, job });
     }
   }
-  if (pathname === "/api/collection-policies") {
-    if (!ctx.library?.listCollectionPolicies) return json({ policies: [] });
-    if (req.method === "GET") return json({ policies: await ctx.library.listCollectionPolicies() });
-    if (req.method === "POST") {
-      if (!ctx.library.saveCollectionPolicy) return forbidden("Collection policies not supported");
-      const body = (await readJson(req)) ?? {};
-      const name = typeof body.name === "string" ? body.name.trim() : "";
-      if (!name) return badRequest("Policy name is required");
-      const rules =
-        body.rules && typeof body.rules === "object" && !Array.isArray(body.rules)
-          ? (body.rules as Record<string, never>)
-          : {};
-      const policy = await ctx.library.saveCollectionPolicy({
-        id: typeof body.id === "string" && body.id ? body.id : newId("policy"),
-        name,
-        rules,
-      });
-      return json({ ok: true, policy }, 201);
-    }
-  }
-  const policyActionMatch = pathname.match(/^\/api\/collection-policies\/([^/]+)\/(preview|run)$/);
-  if (policyActionMatch && req.method === "POST") {
-    if (!ctx.library || !ctx.library.listCollectionPolicies) {
-      return forbidden("Library is not available");
-    }
-    const library = ctx.library;
-    const id = decodeURIComponent(policyActionMatch[1]);
-    const action = policyActionMatch[2];
-    const policy = await findCollectionPolicy(ctx, id);
-    if (!policy) return notFound("Policy not found");
-    const body = (await readJson(req)) ?? {};
-    const resolved = await resolveCollectionPolicy(
-      policy.rules && typeof policy.rules === "object" && !Array.isArray(policy.rules)
-        ? (policy.rules as JsonBody)
-        : {},
-      body,
-      ctx,
-      url,
-    );
-    if (action === "preview") {
-      const input = collectionPolicyMoveInput(resolved, ctx, url, { includeNow: true });
-      let preflight;
-      if (resolved.mode === "clear") {
-        if (!ctx.moveService) return forbidden("Move/evict service is not available");
-        if (
-          input.sourceStore.capabilities.evict !== true ||
-          typeof input.sourceStore.evictSessions !== "function"
-        ) {
-          return forbidden("Source does not support safe eviction");
-        }
-        preflight = await ctx.moveService.preflight(input);
-      } else {
-        const copyService = new CopyCollectionService({ library, archive: ctx.archive });
-        preflight = await copyService.preflight(input);
-      }
-      return json({
-        ok: true,
-        mode: resolved.mode,
-        policy,
-        preflight,
-        resolved: {
-          mode: resolved.mode,
-          rules: resolved.rules,
-          presetId: resolved.presetId ?? null,
-          profile: resolved.profile,
-          includeSubagents: resolved.includeSubagents,
-          retentionDays: resolved.retentionDays ?? null,
-          skipBackup: resolved.skipBackup,
-          confirmIrreversible: resolved.confirmIrreversible,
-        },
-      });
-    }
-    const dryRun = body.dryRun === true;
-    if (resolved.mode === "clear" && !ctx.moveService) {
-      return forbidden("Move/evict service is not available");
-    }
-    const input = collectionPolicyMoveInput(resolved, ctx, url, { dryRun });
-    if (resolved.mode === "clear") {
-      if (
-        input.sourceStore.capabilities.evict !== true ||
-        typeof input.sourceStore.evictSessions !== "function"
-      ) {
-        return forbidden("Source does not support safe eviction");
-      }
-      if (resolved.skipBackup && !resolved.confirmIrreversible && !dryRun) {
-        return badRequest(
-          "Skipping the raw backup requires explicit confirmIrreversible confirmation.",
-        );
-      }
-    }
-    const copyService =
-      resolved.mode === "copy"
-        ? new CopyCollectionService({ library, archive: ctx.archive })
-        : undefined;
-    const executeResolved = async (jobContext?: JobContext) => {
-      if (resolved.mode === "clear") {
-        return ctx.moveService!.execute({ ...input, ...(jobContext ? { job: jobContext } : {}) });
-      }
-      return copyService!.execute({
-        ...input,
-        ...(jobContext ? { job: jobContext } : {}),
-        policyId: policy.id,
-        policyName: policy.name,
-      });
-    };
-    const asyncRequested = body.async === true || url.searchParams.get("async") === "1";
-    if (asyncRequested) {
-      const job = await ctx.jobs.create(
-        "collection-policy",
-        {
-          policyId: policy.id,
-          name: policy.name,
-          sourceId: resolved.sourceId ?? input.sourceStore.id,
-          mode: resolved.mode,
-          request: body,
-        },
-        { total: 8, message: `Collect policy: ${policy.name}` },
-      );
-      void ctx.jobs.start(job.id, async (jobContext) => {
-        const result = await executeResolved(jobContext);
-        return result as unknown as Record<string, never>;
-      });
-      return json({ ok: true, mode: resolved.mode, job }, 202);
-    }
-    const result = await executeResolved();
-    return json({ ok: result.ok, mode: resolved.mode, result, policy });
-  }
-  const policyMatch = pathname.match(/^\/api\/collection-policies\/([^/]+)$/);
-  if (policyMatch) {
-    if (!ctx.library) return forbidden("Library not available");
-    const id = decodeURIComponent(policyMatch[1]);
-    if (req.method === "GET") {
-      if (!ctx.library.listCollectionPolicies) {
-        return forbidden("Collection policies not supported");
-      }
-      const policy = await findCollectionPolicy(ctx, id);
-      if (!policy) return notFound("Policy not found");
-      return json({ policy });
-    }
-    if (req.method === "DELETE") {
-      if (!ctx.library.deleteCollectionPolicy) return forbidden("Collection policies not supported");
-      if (ctx.library.listCollectionPolicies) {
-        const existing = await findCollectionPolicy(ctx, id);
-        if (!existing) return notFound("Policy not found");
-      }
-      const deleted = await ctx.library.deleteCollectionPolicy(id);
-      if (!deleted) return notFound("Policy not found");
-      return json({ ok: true, id });
-    }
-    if (req.method === "PATCH" || req.method === "PUT") {
-      if (!ctx.library.listCollectionPolicies || !ctx.library.saveCollectionPolicy) {
-        return forbidden("Collection policies not supported");
-      }
-      const policies = await ctx.library.listCollectionPolicies();
-      const existing = policies.find((p) => p.id === id);
-      if (!existing) return notFound("Policy not found");
-      const body = (await readJson(req)) ?? {};
-      const policy = await ctx.library.saveCollectionPolicy({
-        id: existing.id,
-        name: typeof body.name === "string" && body.name.trim() ? body.name.trim() : existing.name,
-        rules:
-          body.rules && typeof body.rules === "object" && !Array.isArray(body.rules)
-            ? (body.rules as Record<string, never>)
-            : existing.rules,
-      });
-      return json({ ok: true, policy });
-    }
-  }
-  if (pathname === "/api/audits" || pathname === "/api/eviction-audits") {
-    if (req.method !== "GET") return null;
-    const audits = ctx.library?.listEvictionAudits ? await ctx.library.listEvictionAudits() : [];
-    return json({ audits });
-  }
-  if (pathname === "/api/retention") {
-    if (!ctx.library) return forbidden("Library not available");
-    if (req.method === "GET") {
-      const raw = await ctx.library.getSetting("retention.days");
-      const days = Number(raw) > 0 ? Number(raw) : 7;
-      const records = ctx.library.listPackRetention ? await ctx.library.listPackRetention() : [];
-      const packs = (await ctx.library.listPacks()).filter(
-        (p) => p.origin === "backup" || p.retentionUntil,
-      );
-      return json({ settings: { days, retentionDays: days }, records, packs });
-    }
-    if (req.method === "POST" || req.method === "PATCH" || req.method === "PUT") {
-      const body = (await readJson(req)) ?? {};
-      const rawDays = body.days ?? body.retentionDays ?? body.backupDays;
-      const parsedDays = validateRetentionDays(rawDays);
-      if (!parsedDays.ok) return badRequest("Retention days must be positive");
-      const days = parsedDays.value;
-      await ctx.library.setSetting("retention.days", String(Math.floor(days)));
-      return json({ ok: true, settings: { days: Math.floor(days), retentionDays: Math.floor(days) } });
-    }
-  }
-  if (pathname === "/api/retention/cleanup" && req.method === "POST") {
-    if (!ctx.library) return forbidden("Library not available");
-    const body = (await readJson(req)) ?? {};
-    const now = typeof body.now === "string" ? Date.parse(body.now) : typeof body.now === "number" ? body.now : Date.now();
-    const audits = ctx.library.listEvictionAudits ? await ctx.library.listEvictionAudits() : [];
-    const targetPackIds = new Set(
-      audits.map((audit) => audit.targetPackId).filter((id): id is string => Boolean(id)),
-    );
-    const packs = await ctx.library.listPacks();
-    const removed: string[] = [];
-    const kept: string[] = [];
-    for (const pack of packs) {
-      if (pack.origin !== "backup" || !pack.retentionUntil) {
-        if (targetPackIds.has(pack.id)) kept.push(pack.id);
-        continue;
-      }
-      const expiresAt = Date.parse(pack.retentionUntil);
-      if (!Number.isFinite(expiresAt) || expiresAt > now || targetPackIds.has(pack.id)) {
-        kept.push(pack.id);
-        continue;
-      }
-      const result = await ctx.library.deletePack(pack.id);
-      if (result.deleted) removed.push(pack.id);
-    }
-    return json({ ok: true, removed, kept });
-  }
   return null;
 }
 
-async function handleMoveAndExportRoutes(
+async function handleImportAndExportRoutes(
   req: Request,
   url: URL,
   pathname: string,
@@ -1978,32 +1341,21 @@ async function handleMoveAndExportRoutes(
     if (body.rootOnly !== undefined) {
       scope.rootOnly = body.rootOnly === true;
     }
-    const policyRules: JsonBody = {
+    const optionsRules: JsonBody = {
       ...body,
       ...bodyRules,
       ...(Object.keys(scope).length ? { scope } : {}),
       ...(cleanupRaw ? { cleanup: cleanupRaw } : {}),
     };
-    const resolved = await resolveCollectionPolicy(policyRules, body, ctx, url);
+    const resolved = await resolveImportOptions(optionsRules, body, ctx, url);
     const isPreview = pathname === "/api/import/vendor/preview";
-    const input = collectionPolicyMoveInput(resolved, ctx, url, {
+    const input = buildImportOptionsInput(resolved, ctx, url, {
       dryRun: body.dryRun === true,
       includeNow: isPreview,
     });
-    if (resolved.mode === "clear") {
-      if (!ctx.moveService) return forbidden("Move/evict service is not available");
-      if (
-        input.sourceStore.capabilities.evict !== true ||
-        typeof input.sourceStore.evictSessions !== "function"
-      ) {
-        return forbidden("Source does not support safe eviction");
-      }
-    }
+    const service = new VendorImportService({ library, archive: ctx.archive });
     if (isPreview) {
-      const preflight =
-        resolved.mode === "clear"
-          ? await ctx.moveService!.preflight(input)
-          : await new CopyCollectionService({ library, archive: ctx.archive }).preflight(input);
+      const preflight = await service.preflight(input);
       return json({
         ok: true,
         mode: resolved.mode,
@@ -2011,32 +1363,13 @@ async function handleMoveAndExportRoutes(
         resolved: {
           mode: resolved.mode,
           rules: resolved.rules,
-          presetId: resolved.presetId ?? null,
           profile: resolved.profile,
           includeSubagents: resolved.includeSubagents,
-          retentionDays: resolved.retentionDays ?? null,
-          skipBackup: resolved.skipBackup,
-          confirmIrreversible: resolved.confirmIrreversible,
         },
       });
     }
-    if (
-      resolved.mode === "clear" &&
-      resolved.skipBackup &&
-      !resolved.confirmIrreversible &&
-      !body.dryRun
-    ) {
-      return badRequest(
-        "Skipping the raw backup requires explicit confirmIrreversible confirmation.",
-      );
-    }
-    const executeResolved = async (jobContext?: JobContext) => {
-      if (resolved.mode === "clear") {
-        return ctx.moveService!.execute({ ...input, ...(jobContext ? { job: jobContext } : {}) });
-      }
-      const copyService = new CopyCollectionService({ library, archive: ctx.archive });
-      return copyService.execute({ ...input, ...(jobContext ? { job: jobContext } : {}) });
-    };
+    const executeResolved = async (jobContext?: JobContext) =>
+      service.execute({ ...input, ...(jobContext ? { job: jobContext } : {}) });
     if (body.async === true || url.searchParams.get("async") === "1") {
       const job = await ctx.jobs.create(
         "import-vendor",
@@ -2055,81 +1388,6 @@ async function handleMoveAndExportRoutes(
     }
     const result = await executeResolved();
     return json({ ok: result.ok, mode: resolved.mode, result });
-  }
-  if (pathname === "/api/move/preflight" && req.method === "POST") {
-    if (!ctx.moveService) return forbidden("Move/evict service is not available");
-    const body = (await readJson(req)) ?? {};
-    const sourceId =
-      typeof body.sourceId === "string"
-        ? body.sourceId
-        : url.searchParams.get("source") ?? undefined;
-    const sourceStore = sourceId
-      ? ctx.sourceHub.getStore(sourceId)
-      : ctx.sourceHub.resolveRequestSource(url).store;
-    const resolved = await resolveRules(body, ctx.library);
-    const preflight = await ctx.moveService.preflight({
-      sourceStore,
-      sourceId,
-      sessionIds: Array.isArray(body.sessionIds)
-        ? body.sessionIds.filter((id): id is string => typeof id === "string")
-        : undefined,
-      rules: resolved.rules,
-      profile:
-        body.profile === "compact" || body.profile === "readable"
-          ? (body.profile as MbsksaccProfile)
-          : undefined,
-      retentionDays: typeof body.retentionDays === "number" ? body.retentionDays : undefined,
-      presetId: resolved.presetId,
-      presetName: resolved.presetName,
-      presetVersion: resolved.presetVersion,
-    });
-    return json({ ok: true, preflight });
-  }
-  if ((pathname === "/api/move" || pathname === "/api/move/execute" || pathname === "/api/evict") && req.method === "POST") {
-    if (!ctx.moveService) return forbidden("Move/evict service is not available");
-    const body = (await readJson(req)) ?? {};
-    const sourceId =
-      typeof body.sourceId === "string"
-        ? body.sourceId
-        : url.searchParams.get("source") ?? undefined;
-    const sourceStore = sourceId
-      ? ctx.sourceHub.getStore(sourceId)
-      : ctx.sourceHub.resolveRequestSource(url).store;
-    const resolved = await resolveRules(body, ctx.library);
-    const input = {
-      sourceStore,
-      sourceId,
-      sessionIds: Array.isArray(body.sessionIds)
-        ? body.sessionIds.filter((id): id is string => typeof id === "string")
-        : undefined,
-      rules: resolved.rules,
-      presetId: resolved.presetId,
-      presetName: resolved.presetName,
-      presetVersion: resolved.presetVersion,
-      profile:
-        body.profile === "compact" || body.profile === "readable"
-          ? (body.profile as MbsksaccProfile)
-          : undefined,
-      includeSubagents: body.includeSubagents !== false,
-      retentionDays: typeof body.retentionDays === "number" ? body.retentionDays : undefined,
-      skipBackup: body.skipBackup === true,
-      confirmIrreversible: body.confirmIrreversible === true,
-      dryRun: body.dryRun === true,
-      validationMode: parseValidationMode(body.validationMode),
-    };
-    if (body.async === true || url.searchParams.get("async") === "1") {
-      const job = await ctx.jobs.create("move-evict", body as Record<string, never>, {
-        total: 8,
-        message: "Queued move/evict",
-      });
-      void ctx.jobs.start(job.id, async (jobContext) => {
-        const result = await ctx.moveService!.execute({ ...input, job: jobContext });
-        return result as unknown as Record<string, never>;
-      });
-      return json({ ok: true, job }, 202);
-    }
-    const result = await ctx.moveService.execute(input);
-    return json({ ok: result.ok, result });
   }
   if (pathname === "/api/export" && req.method === "POST") {
     if (!ctx.archive) return forbidden("Library archive service is not available");
@@ -2427,119 +1685,6 @@ function parsePruneScope(raw: unknown): LibraryPruneScope | undefined {
   return Object.keys(scope).length ? scope : undefined;
 }
 
-function parseImportWindow(raw: unknown): StreamImportDateFilter | undefined {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-  const record = raw as JsonBody;
-  const value = Number(record.value);
-  const unit = String(record.unit ?? "days").toLowerCase() === "hours" ? "hours" : "days";
-  if (!Number.isFinite(value) || value <= 0) return undefined;
-  return { value, unit };
-}
-
-function parseImportTimestamp(raw: unknown): number | undefined {
-  if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) return raw;
-  if (typeof raw === "string" && raw.trim()) {
-    const trimmed = raw.trim();
-    if (/^\d+$/.test(trimmed)) {
-      const numeric = Number(trimmed);
-      if (Number.isFinite(numeric) && numeric >= 0) return numeric;
-    }
-    const parsed = Date.parse(trimmed);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return undefined;
-}
-
-async function resolveStreamImportRequest(
-  url: URL,
-  body: JsonBody,
-  ctx: ExtensionContext,
-): Promise<{
-  input: StreamImportInput;
-  mode: "copy" | "clear";
-  selection: JsonBody;
-}> {
-  const library = ctx.library;
-  if (!library) throw new StoreError("Library is not available", 403);
-  const explicitSourceId =
-    typeof body.sourceId === "string" && body.sourceId.trim()
-      ? body.sourceId.trim()
-      : url.searchParams.get("source") ?? undefined;
-  const resolved = explicitSourceId
-    ? { store: ctx.sourceHub.getStore(explicitSourceId), sourceId: explicitSourceId }
-    : ctx.sourceHub.resolveRequestSource(url);
-  const sourceStore = resolved.store;
-  const sourceId = explicitSourceId ?? resolved.sourceId ?? sourceStore.id;
-  const mode: "copy" | "clear" = body.mode === "clear" ? "clear" : "copy";
-  const rawSelection =
-    body.selection && typeof body.selection === "object" && !Array.isArray(body.selection)
-      ? (body.selection as JsonBody)
-      : {};
-  const selectionMode =
-    rawSelection.mode === "chats" ||
-    rawSelection.mode === "last" ||
-    rawSelection.mode === "before" ||
-    rawSelection.mode === "all"
-      ? rawSelection.mode
-      : undefined;
-  const sessionIds = stringList(body.sessionIds) ?? stringList(rawSelection.sessionIds);
-  let newerThan = parseImportWindow(body.newerThan) ?? parseImportWindow(rawSelection.last);
-  let olderThan = parseImportWindow(body.olderThan) ?? parseImportWindow(rawSelection.before);
-  const after = parseImportTimestamp(body.after) ?? parseImportTimestamp(rawSelection.after);
-  const before = parseImportTimestamp(body.before) ?? parseImportTimestamp(rawSelection.beforeAt);
-  const timeBasis =
-    body.timeBasis === "created" || rawSelection.timeBasis === "created" ? "created" : "updated";
-  if (selectionMode === "all" || selectionMode === "chats") {
-    newerThan = undefined;
-    olderThan = undefined;
-  }
-  if (selectionMode === "chats" && !sessionIds) {
-    throw new StoreError("Select at least one chat to import", 400);
-  }
-  const rulesRequested = Boolean(body.presetId || body.rules || body.cleanup);
-  const resolvedRules = rulesRequested
-    ? await resolveRules(body, library)
-    : { rules: undefined, presetId: undefined, presetName: undefined, presetVersion: undefined };
-  const input: StreamImportInput = {
-    sourceStore,
-    sourceId,
-    library,
-    mode,
-    ...(sessionIds ? { sessionIds } : {}),
-    ...(newerThan ? { newerThan } : {}),
-    ...(olderThan ? { olderThan } : {}),
-    ...(after !== undefined ? { after } : {}),
-    ...(before !== undefined ? { before } : {}),
-    timeBasis,
-    ...(rulesRequested ? { rules: resolvedRules.rules } : {}),
-    ...(resolvedRules.presetId ? { presetId: resolvedRules.presetId } : {}),
-    ...(resolvedRules.presetName ? { presetName: resolvedRules.presetName } : {}),
-    ...(resolvedRules.presetVersion !== undefined
-      ? { presetVersion: resolvedRules.presetVersion }
-      : {}),
-    includeSubagents: body.includeSubagents !== false,
-    confirmIrreversible: body.confirmIrreversible === true,
-    dryRun: body.dryRun === true,
-    ...(typeof body.filename === "string" ? { filename: body.filename } : {}),
-    ...(body.profile === "compact" || body.profile === "readable"
-      ? { profile: body.profile as MbsksaccProfile }
-      : {}),
-  };
-  return {
-    input,
-    mode,
-    selection: {
-      mode: selectionMode ?? (sessionIds ? "chats" : "all"),
-      ...(sessionIds ? { sessionIds } : {}),
-      ...(newerThan ? { last: newerThan } : {}),
-      ...(olderThan ? { before: olderThan } : {}),
-      ...(after !== undefined ? { after } : {}),
-      ...(before !== undefined ? { beforeAt: before } : {}),
-      timeBasis,
-    },
-  };
-}
-
 async function handleLibraryRoutes(
   req: Request,
   url: URL,
@@ -2547,8 +1692,7 @@ async function handleLibraryRoutes(
   ctx: ExtensionContext,
 ): Promise<Response | null> {
   const isLibrary = pathname.startsWith("/api/library/");
-  const isImports = pathname === "/api/imports" || pathname.startsWith("/api/imports/");
-  if (!isLibrary && !isImports) return null;
+  if (!isLibrary) return null;
   const library = ctx.library;
   if (!library) return forbidden("Library is not available");
   const method = req.method.toUpperCase();
@@ -2994,121 +2138,6 @@ async function handleLibraryRoutes(
     return null;
   }
 
-  if (pathname === "/api/imports/preview" && method === "POST") {
-    const body = (await readJson(req)) ?? {};
-    const resolved = await resolveStreamImportRequest(url, body, ctx);
-    const service = new StreamImportService({ library });
-    const preflight = await service.preflight(resolved.input);
-    return json({
-      ok: true,
-      mode: resolved.mode,
-      sourceId: resolved.input.sourceId ?? null,
-      selection: resolved.selection,
-      preflight,
-    });
-  }
-
-  if (pathname === "/api/imports" && method === "GET") {
-    const imports = library.listImports ? await library.listImports() : [];
-    return json({ ok: true, imports });
-  }
-
-  if (pathname === "/api/imports" && method === "POST") {
-    const body = (await readJson(req)) ?? {};
-    const resolved = await resolveStreamImportRequest(url, body, ctx);
-    const service = new StreamImportService({ library });
-    const asyncRequested = body.async === true || url.searchParams.get("async") === "1";
-    if (asyncRequested) {
-      const job = await ctx.jobs.create(
-        "import-vendor",
-        { ...body, mode: resolved.mode, sourceId: resolved.input.sourceId ?? null },
-        { total: 1, message: `Import from vendor (${resolved.mode})` },
-      );
-      void ctx.jobs.start(job.id, async (jobContext) => {
-        const result = await service.execute({ ...resolved.input, job: jobContext });
-        return result as unknown as Record<string, never>;
-      });
-      return json({ ok: true, mode: resolved.mode, job }, 202);
-    }
-    const result = await service.execute(resolved.input);
-    return json({
-      ok: result.ok,
-      mode: resolved.mode,
-      result,
-      import: result.import,
-      importId: result.importId,
-    });
-  }
-
-  const retryMatch = pathname.match(/^\/api\/imports\/([^/]+)\/retry$/);
-  if (retryMatch && method === "POST") {
-    const importId = decodeURIComponent(retryMatch[1]);
-    const record = library.getImport ? await library.getImport(importId) : null;
-    if (!record) return notFound("Import not found");
-    const body = (await readJson(req)) ?? {};
-    const sourceId =
-      (typeof body.sourceId === "string" && body.sourceId.trim()) || record.sourceId || undefined;
-    if (!sourceId) {
-      return badRequest("This import has no vendor source to retry");
-    }
-    const sourceStore = ctx.sourceHub.getStore(sourceId);
-    const service = new StreamImportService({ library });
-    const input = {
-      sourceStore,
-      sourceId,
-      library,
-      importId,
-      mode: record.mode,
-      confirmIrreversible: body.confirmIrreversible === true,
-    };
-    const asyncRequested = body.async === true || url.searchParams.get("async") === "1";
-    if (asyncRequested) {
-      const job = await ctx.jobs.create(
-        "import-vendor",
-        { importId, retry: true, mode: record.mode, sourceId },
-        { total: 1, message: `Retrying import ${importId}` },
-      );
-      void ctx.jobs.start(job.id, async (jobContext) => {
-        const result = await service.retry({ ...input, job: jobContext });
-        return result as unknown as Record<string, never>;
-      });
-      return json({ ok: true, importId, job }, 202);
-    }
-    const result = await service.retry(input);
-    return json({
-      ok: result.ok,
-      importId,
-      result,
-      import: result.import,
-    });
-  }
-
-  const importMatch = pathname.match(/^\/api\/imports\/([^/]+)$/);
-  if (importMatch) {
-    const importId = decodeURIComponent(importMatch[1]);
-    if (method === "GET") {
-      const record = library.getImport ? await library.getImport(importId) : null;
-      if (!record) return notFound("Import not found");
-      return json({ ok: true, import: record });
-    }
-    if (method === "DELETE") {
-      if (!library.deleteImportData) return forbidden("Import delete is not supported");
-      const existing = library.getImport ? await library.getImport(importId) : null;
-      if (!existing) return notFound("Import not found");
-      if (existing.status === "running") {
-        return badRequest("Cancel the active import job before deleting its data");
-      }
-      if (url.searchParams.get("async") === "1" || url.searchParams.get("async") === "true") {
-        const job = await enqueueKnownJob(ctx, "delete-import", { importId }, {
-          message: `Deleting import ${importId}`,
-        });
-        return json({ ok: true, importId, job }, 202);
-      }
-      const result = await library.deleteImportData(importId);
-      if (!result.deleted) return notFound("Import not found");
-      return json({ ok: true, result });
-    }
-  }
   return null;
 }
 
@@ -3412,12 +2441,10 @@ export async function handleExtendedRequest(
     if (archives) return archives;
     const sources = await handleSourceRoutes(req, url, pathname, ctx);
     if (sources) return sources;
-    const cleanup = await handleCleanupRoutes(req, url, pathname, ctx);
-    if (cleanup) return cleanup;
-    const jobs = await handleJobAndRetentionRoutes(req, url, pathname, ctx);
+    const jobs = await handleJobRoutes(req, url, pathname, ctx);
     if (jobs) return jobs;
-    const move = await handleMoveAndExportRoutes(req, url, pathname, ctx);
-    if (move) return move;
+    const imported = await handleImportAndExportRoutes(req, url, pathname, ctx);
+    if (imported) return imported;
     const tags = await handleTagRoutes(req, pathname, ctx);
     if (tags) return tags;
     const libraryRoutes = await handleLibraryRoutes(req, url, pathname, ctx);

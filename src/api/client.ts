@@ -9,27 +9,17 @@ import {
   normalizeSources,
 } from "./normalize";
 import type {
-  ArchivePack,
-  ArchivesResponse,
-  AuditRecord,
-  CleanupPreset,
-  CleanupPreview,
-  CleanupRules,
-  CollectionPolicy,
   ConfigResponse,
   JobRecord,
   Json,
-  MovePreflight,
   Project,
   ProjectSession,
-  RetentionResponse,
   SavedListItemRecord,
   SavedListRecord,
   SessionDetail,
   SessionMetadata,
   SmartListRecord,
   SourceRegistration,
-  TagRecord,
 } from "../types";
 import type { UiPreferences } from "../types/vault";
 
@@ -118,10 +108,6 @@ export async function getSources(config?: ConfigResponse): Promise<{
   }
 }
 
-export async function openSource(path: string, vendor?: string): Promise<any> {
-  return fetchJson("/api/sources/open", jsonBody("POST", { path, vendor }));
-}
-
 export async function revealSourceFolder(sourceId: string): Promise<any> {
   return fetchJson("/api/sources/reveal", jsonBody("POST", { sourceId }));
 }
@@ -135,77 +121,6 @@ export interface SessionPage {
   sessions: ProjectSession[];
   hasMore: boolean;
   total: number | null;
-}
-
-export async function getProjectSessions(
-  projectId: string,
-  options: {
-    sourceId?: string | null;
-    page?: number;
-    limit?: number;
-    query?: string;
-    scope?: string;
-  },
-  projects: Project[],
-): Promise<SessionPage> {
-  const params = new URLSearchParams({
-    page: String(options.page ?? 1),
-    limit: String(options.limit ?? 50),
-  });
-  if (options.query) params.set("q", options.query);
-  if (options.scope && options.scope !== "all") params.set("scope", options.scope);
-  const url = scopedUrl(
-    `/api/projects/${encodeURIComponent(projectId)}/sessions?${params.toString()}`,
-    options.sourceId,
-  );
-  const payload = await fetchJson(url);
-  const raw = extractSessions(payload);
-  const sessions = raw.map((item, index) => normalizeSession(item, index, projects));
-  const total = extractTotal(payload);
-  return {
-    sessions,
-    total,
-    hasMore: extractHasMore(payload, sessions.length, options.limit ?? 50, raw.length, total),
-  };
-}
-
-export async function searchSessions(
-  options: {
-    sourceId?: string | null;
-    query: string;
-    scope?: string;
-    page?: number;
-    limit?: number;
-  },
-  projects: Project[],
-): Promise<SessionPage> {
-  const params = new URLSearchParams({
-    q: options.query,
-    page: String(options.page ?? 1),
-    limit: String(options.limit ?? 50),
-  });
-  if (options.scope && options.scope !== "all") params.set("scope", options.scope);
-  const base = options.sourceId ? "/api/sessions/search" : "/api/search";
-  const url = scopedUrl(`${base}?${params.toString()}`, options.sourceId);
-  let payload: any;
-  try {
-    payload = await fetchJson(url);
-  } catch (error) {
-    // Older backends expose only /api/sessions/search; /api/search is the multi-source route.
-    if (!options.sourceId && base === "/api/search") {
-      payload = await fetchJson(`/api/sessions/search?${params.toString()}`);
-    } else {
-      throw error;
-    }
-  }
-  const raw = extractSessions(payload);
-  const sessions = raw.map((item, index) => normalizeSession(item, index, projects));
-  const total = extractTotal(payload);
-  return {
-    sessions,
-    total,
-    hasMore: extractHasMore(payload, sessions.length, options.limit ?? 50, raw.length, total),
-  };
 }
 
 export async function getSessionDetail(
@@ -257,31 +172,6 @@ export async function purgeSession(sessionId: string, sourceId?: string | null):
     scopedUrl(`/api/sessions/${encodeURIComponent(sessionId)}/purge`, sourceId),
     jsonBody("POST", {}),
   );
-}
-
-export async function getTags(): Promise<TagRecord[]> {
-  const payload = await fetchJson("/api/tags");
-  return Array.isArray(payload?.tags) ? payload.tags : [];
-}
-
-export async function createTag(name: string, color?: string | null): Promise<TagRecord> {
-  const payload = await fetchJson("/api/tags", jsonBody("POST", { name, color: color ?? null }));
-  return payload?.tag ?? { name };
-}
-
-export async function deleteTag(idOrName: string): Promise<void> {
-  await fetchJson(`/api/tags/${encodeURIComponent(idOrName)}`, { method: "DELETE" });
-}
-
-export async function updateTag(
-  idOrName: string,
-  patch: { name?: string; color?: string | null },
-): Promise<TagRecord> {
-  const payload = await fetchJson(
-    `/api/tags/${encodeURIComponent(idOrName)}`,
-    jsonBody("PATCH", patch),
-  );
-  return payload.tag;
 }
 
 export async function getSavedLists(): Promise<SavedListRecord[]> {
@@ -371,26 +261,6 @@ export async function deleteSmartList(id: string): Promise<void> {
   await fetchJson(`/api/smart-lists/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
-export async function getArchives(): Promise<ArchivesResponse> {
-  const payload = await fetchJson("/api/archives");
-  return {
-    packs: Array.isArray(payload?.packs) ? payload.packs : [],
-    stats: payload?.stats ?? null,
-  };
-}
-
-export async function deleteArchive(packId: string): Promise<any> {
-  const payload = await fetchJson(
-    `/api/archives/${encodeURIComponent(packId)}?async=1`,
-    { method: "DELETE" },
-  );
-  if (payload?.job?.id) {
-    const job = await waitForJob(payload.job.id);
-    return job.result ?? payload;
-  }
-  return payload;
-}
-
 async function archiveRequest(
   url: string,
   options: {
@@ -449,91 +319,6 @@ export async function importArchive(options: {
     return job.result ?? {};
   }
   return payload;
-}
-
-export async function getCleanupPresets(): Promise<CleanupPreset[]> {
-  const payload = await fetchJson("/api/cleanup/presets");
-  return Array.isArray(payload?.presets) ? payload.presets : [];
-}
-
-export async function saveCleanupPreset(input: {
-  id?: string;
-  name: string;
-  description?: string;
-  rules: CleanupRules;
-}): Promise<CleanupPreset> {
-  const payload = await fetchJson(
-    "/api/cleanup/presets",
-    jsonBody("POST", input),
-  );
-  return payload?.preset;
-}
-
-export async function deleteCleanupPreset(id: string): Promise<void> {
-  await fetchJson(`/api/cleanup/presets/${encodeURIComponent(id)}`, { method: "DELETE" });
-}
-
-export interface CleanupTarget {
-  packId?: string;
-  sessionIds?: string[];
-  projectIds?: string[];
-  presetId?: string;
-  rules?: CleanupRules;
-}
-
-export interface CleanupSummary {
-  presetId?: string;
-  presetName?: string;
-  presetVersion?: number;
-  appliedAt?: string;
-  operations?: string[];
-  counts?: Record<string, number>;
-  beforeBytes?: number;
-  afterBytes?: number;
-  removedBytes?: number;
-  sourceSnapshotHash?: string;
-  [key: string]: unknown;
-}
-
-export interface CleanupResponse {
-  ok: boolean;
-  preview: CleanupPreview;
-  summary?: CleanupSummary;
-  transform?: { id?: string };
-  transformRecordId?: string;
-}
-
-export async function previewCleanup(body: CleanupTarget): Promise<CleanupResponse> {
-  return fetchJson("/api/cleanup/preview", jsonBody("POST", body));
-}
-
-export async function applyCleanup(body: CleanupTarget): Promise<CleanupResponse> {
-  const payload = await fetchJson(
-    "/api/cleanup/apply",
-    jsonBody("POST", { ...body, async: true }),
-  );
-  if (payload?.job?.id) {
-    const job = await waitForJob(payload.job.id);
-    const result = (job.result ?? {}) as any;
-    return {
-      ok: true,
-      preview: result.preview,
-      summary: result.summary,
-      ...(result.transformRecordId
-        ? { transform: { id: result.transformRecordId }, transformRecordId: result.transformRecordId }
-        : {}),
-    };
-  }
-  return payload;
-}
-
-export async function movePreflight(body: Json): Promise<MovePreflight> {
-  const payload = await fetchJson("/api/move/preflight", jsonBody("POST", body));
-  return payload?.preflight ?? payload;
-}
-
-export async function moveExecute(body: Json): Promise<any> {
-  return fetchJson("/api/move?async=1", jsonBody("POST", { ...body, async: true }));
 }
 
 export async function getUiPreferences(): Promise<UiPreferences> {
@@ -628,14 +413,6 @@ export async function exportSessionFile(
   };
 }
 
-export async function previewImportFromVendor(body: Json): Promise<any> {
-  return fetchJson("/api/import/vendor/preview", jsonBody("POST", body));
-}
-
-export async function importFromVendor(body: Json): Promise<any> {
-  return fetchJson("/api/import/vendor", jsonBody("POST", body));
-}
-
 export async function getJobs(): Promise<JobRecord[]> {
   const payload = await fetchJson("/api/jobs");
   return Array.isArray(payload?.jobs) ? payload.jobs : [];
@@ -708,113 +485,3 @@ export async function settleJob(id: string): Promise<any> {
 export function jobsEventsUrl(): string {
   return "/api/jobs/events";
 }
-
-export async function getRetention(): Promise<RetentionResponse> {
-  const payload = await fetchJson("/api/retention");
-  const days = Number(payload?.settings?.days ?? payload?.settings?.retentionDays ?? 7);
-  return {
-    settings: { days: Number.isFinite(days) && days > 0 ? days : 7, retentionDays: days },
-    records: Array.isArray(payload?.records) ? payload.records : [],
-    packs: Array.isArray(payload?.packs) ? payload.packs : [],
-  };
-}
-
-export async function saveRetention(days: number): Promise<any> {
-  return fetchJson("/api/retention", jsonBody("POST", { days }));
-}
-
-export async function cleanupRetention(): Promise<any> {
-  return fetchJson("/api/retention/cleanup", jsonBody("POST", {}));
-}
-
-export async function getAudits(): Promise<AuditRecord[]> {
-  const payload = await fetchJson("/api/audits");
-  return Array.isArray(payload?.audits) ? payload.audits : [];
-}
-
-export async function getCollectionPolicies(): Promise<CollectionPolicy[]> {
-  const payload = await fetchJson("/api/collection-policies");
-  return Array.isArray(payload?.policies) ? payload.policies : [];
-}
-
-export async function saveCollectionPolicy(input: {
-  id?: string;
-  name: string;
-  rules: Record<string, unknown>;
-}): Promise<CollectionPolicy> {
-  const url = input.id
-    ? `/api/collection-policies/${encodeURIComponent(input.id)}`
-    : "/api/collection-policies";
-  const payload = await fetchJson(url, jsonBody(input.id ? "PATCH" : "POST", input));
-  return payload?.policy ?? input;
-}
-
-export async function deleteCollectionPolicy(id: string): Promise<void> {
-  await fetchJson(`/api/collection-policies/${encodeURIComponent(id)}`, { method: "DELETE" });
-}
-
-export async function previewCollectionPolicy(id: string, body?: Json): Promise<any> {
-  return fetchJson(
-    `/api/collection-policies/${encodeURIComponent(id)}/preview`,
-    jsonBody("POST", body ?? {}),
-  );
-}
-
-export async function runCollectionPolicy(id: string, body?: Json): Promise<any> {
-  return fetchJson(
-    `/api/collection-policies/${encodeURIComponent(id)}/run`,
-    jsonBody("POST", body ?? {}),
-  );
-}
-
-export async function bulkDelete(
-  projectIds: string[],
-  sessionIds: string[],
-  sourceId?: string | null,
-): Promise<any> {
-  return fetchJson(
-    "/api/bulk-delete",
-    jsonBody("POST", { projectIds, sessionIds, sourceId: sourceId ?? null }),
-  );
-}
-
-export async function deleteSession(sessionId: string, sourceId?: string | null): Promise<any> {
-  return fetchJson(scopedUrl(`/api/sessions/${encodeURIComponent(sessionId)}`, sourceId), {
-    method: "DELETE",
-  });
-}
-
-export async function deleteProject(projectId: string, sourceId?: string | null): Promise<any> {
-  return fetchJson(scopedUrl(`/api/projects/${encodeURIComponent(projectId)}`, sourceId), {
-    method: "DELETE",
-  });
-}
-
-export async function getDbInfo(sourceId?: string | null): Promise<any> {
-  return fetchJson(scopedUrl("/api/db", sourceId));
-}
-
-export async function getEventLogInfo(sourceId?: string | null): Promise<any> {
-  return fetchJson(scopedUrl("/api/events", sourceId));
-}
-
-export async function vacuumDb(sourceId?: string | null): Promise<any> {
-  return fetchJson(scopedUrl("/api/vacuum", sourceId), jsonBody("POST", {}));
-}
-
-export async function checkpointDb(sourceId?: string | null): Promise<any> {
-  return fetchJson(scopedUrl("/api/checkpoint", sourceId), jsonBody("POST", {}));
-}
-
-export async function purgeEvents(sourceId?: string | null): Promise<any> {
-  return fetchJson(scopedUrl("/api/purge-events", sourceId), jsonBody("POST", {}));
-}
-
-export async function getSubagentDetail(
-  id: string,
-  sourceId?: string | null,
-): Promise<SessionDetail> {
-  return getSessionDetail(id, sourceId);
-}
-
-export type { ArchivePack };

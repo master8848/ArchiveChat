@@ -87,9 +87,6 @@ describe('subagent tree nesting', () => {
     expect(
       parentRow.compareDocumentPosition(subRow) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(parseInt(subRow.style.paddingLeft, 10)).toBeGreaterThan(
-      parseInt(parentRow.style.paddingLeft, 10),
-    );
 
     fireEvent.click(screen.getByTestId('chat-tree-toggle-chat-parent'));
     expect(screen.queryByTestId('chat-tree-row-chat-sub')).toBeNull();

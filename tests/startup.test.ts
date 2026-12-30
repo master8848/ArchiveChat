@@ -249,7 +249,6 @@ describe("startup default sources and read-only enforcement", () => {
       ).json()) as Record<string, any>;
       expect(config.sourceId).toBe(startup.activeSourceId);
       expect(config.write).toBe(false);
-      expect(config.capabilities.evict).toBe(true);
       expect(config.capabilities.delete).toBe(false);
 
       const denied = await handler(

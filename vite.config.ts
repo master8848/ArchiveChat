@@ -10,7 +10,6 @@ const devPortFile = resolve(import.meta.dirname, "node_modules", ".ocv-dev-port"
 const SRC_ROOT = resolve(import.meta.dirname, "src");
 const PROXY_PREFIXES = [
   "/api",
-  "/plugins",
   "/openapi",
   "/standalone.html",
   "/docs",

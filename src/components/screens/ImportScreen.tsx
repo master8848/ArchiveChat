@@ -1,11 +1,9 @@
-import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Activity, Upload } from 'lucide-react';
 import type { BatchSummary } from '../../types/vault';
 import { getJobs } from '../../api/client';
 import { Button } from '../ui/button';
 import { TooltipHint } from '../ui/tooltip';
-import { ImportHistoryPanel } from '../library/ImportHistoryPanel';
 import { JobsTab } from '../library/JobsTab';
 import { VendorImportPanel } from '../library/VendorImportPanel';
 
@@ -23,15 +21,12 @@ const TABS: {
 export function ImportScreen({
   tab = 'import',
   onTabChange,
-  onFilterImport,
 }: {
   tab?: LibraryTab;
   onTabChange?: (tab: LibraryTab) => void;
   batchesCount?: number;
   onRunMockImport?: (batch: BatchSummary) => void;
-  onFilterImport?: (importId: string) => void;
 }) {
-  const [showHistory, setShowHistory] = useState(false);
   const jobsQuery = useQuery({ queryKey: ['jobs'], queryFn: getJobs });
   const unsettledCount = (jobsQuery.data ?? []).filter(
     (job) => (job.status === 'failed' || job.status === 'stalled') && !job.settledAt
@@ -96,15 +91,7 @@ export function ImportScreen({
         id={`library-panel-${tab}`}
         aria-labelledby={`library-tab-${tab}`}
       >
-        {tab === 'import' &&
-          (showHistory ? (
-            <ImportHistoryPanel
-              onFilterImport={onFilterImport}
-              onBack={() => setShowHistory(false)}
-            />
-          ) : (
-            <VendorImportPanel onOpenHistory={() => setShowHistory(true)} />
-          ))}
+        {tab === 'import' && <VendorImportPanel />}
         {tab === 'jobs' && <JobsTab />}
       </div>
     </div>

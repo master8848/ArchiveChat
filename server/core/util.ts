@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join, normalize } from "node:path";
 import { extname } from "node:path";
 
@@ -30,14 +30,6 @@ export const allowedPartTypes = new Set([
   "control",
   "parse_error",
 ]);
-
-export function listPlugins(): string[] {
-  const pluginsDir = join(PUBLIC_DIR, "plugins");
-  if (!existsSync(pluginsDir)) return [];
-  return readdirSync(pluginsDir)
-    .filter((name) => name.endsWith(".js"))
-    .sort();
-}
 
 export function newId(prefix: string): string {
   return `${prefix}_${randomUUID().replace(/-/g, "")}`;

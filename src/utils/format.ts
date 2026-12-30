@@ -80,22 +80,6 @@ export function titleFromMessages(messages: Message[]): string | null {
   return null;
 }
 
-export function importTagFromId(importId: string, vendor?: string | null): string {
-  const vendorSlug =
-    String(vendor ?? 'import')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 24) || 'import';
-  const suffix =
-    importId
-      .replace(/^import[_-]?/i, '')
-      .replace(/[^a-zA-Z0-9]/g, '')
-      .slice(0, 8)
-      .toLowerCase() || 'batch';
-  return `import-${vendorSlug}-${suffix}`;
-}
-
 export const SOURCE_LABELS: Record<SourcePlatform, string> = {
   claude_code: 'Claude Code',
   opencode: 'OpenCode',

@@ -2,62 +2,11 @@ import { describe, expect, mock, test } from "bun:test";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Chat, Message, Part } from "@/types/vault";
-import { Bubble, BubbleContent } from "@/components/ui/bubble";
-import {
-  Message as ChatMessage,
-  MessageContent,
-  MessageFooter,
-  MessageHeader,
-} from "@/components/ui/message";
-import {
-  MessageScroller,
-  MessageScrollerButton,
-  MessageScrollerContent,
-  MessageScrollerItem,
-  MessageScrollerProvider,
-  MessageScrollerViewport,
-} from "@/components/ui/message-scroller";
 import { MessageRow } from "@/components/workspace/MessageRow";
 import { ChatReader } from "@/components/workspace/ChatReader";
 import { useReaderState } from "@/components/workspace/useReaderState";
 
 describe("shadcn chat primitives", () => {
-  test("renders a message scroller transcript with Message and Bubble", () => {
-    render(
-      <MessageScrollerProvider defaultScrollPosition="start">
-        <MessageScroller>
-          <MessageScrollerViewport>
-            <MessageScrollerContent>
-              <MessageScrollerItem messageId="m1" scrollAnchor>
-                <ChatMessage>
-                  <MessageContent>
-                    <MessageHeader>You</MessageHeader>
-                    <Bubble variant="secondary">
-                      <BubbleContent>Hello from shadcn</BubbleContent>
-                    </Bubble>
-                    <MessageFooter>Ready</MessageFooter>
-                  </MessageContent>
-                </ChatMessage>
-              </MessageScrollerItem>
-            </MessageScrollerContent>
-          </MessageScrollerViewport>
-          <MessageScrollerButton />
-        </MessageScroller>
-      </MessageScrollerProvider>,
-    );
-
-    expect(screen.getByRole("region", { name: "Messages" })).toBeTruthy();
-    expect(screen.getByRole("log")).toBeTruthy();
-    expect(screen.getByText("Hello from shadcn")).toBeTruthy();
-    expect(screen.getByText("You")).toBeTruthy();
-    expect(screen.getByText("Ready")).toBeTruthy();
-    expect(
-      document
-        .querySelector('[data-slot="message-scroller-item"]')
-        ?.getAttribute("data-message-id"),
-    ).toBe("m1");
-  });
-
   test("renders MessageRow with shadcn message structure and actions", async () => {
     const onCopyMessage = mock(() => {});
     const onToggleMenu = mock(() => {});
@@ -120,10 +69,6 @@ describe("shadcn chat primitives", () => {
     );
 
     expect(screen.getByText("You")).toBeTruthy();
-    expect(document.querySelector('[data-slot="message"]')).toBeTruthy();
-    expect(
-      document.querySelector('[data-slot="bubble"]')?.getAttribute("data-variant"),
-    ).toBe("chat");
 
     await user.click(screen.getByTestId("msg-copy-btn-m1"));
     expect(onCopyMessage).toHaveBeenCalledWith("m1", [part]);

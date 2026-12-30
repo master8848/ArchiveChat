@@ -418,13 +418,13 @@ describe("library imports and streaming import", () => {
     try {
       const created = await library.createImport({
         vendor: "pi",
-        mode: "clear",
+        mode: "copy",
         status: "running",
         jobId: "job-9",
         options: { olderThanDays: 7 },
       });
       expect(created.vendor).toBe("pi");
-      expect(created.mode).toBe("clear");
+      expect(created.mode).toBe("copy");
       expect(created.status).toBe("running");
       expect(created.startedAt).toBeTruthy();
       expect(created.attemptCount).toBe(1);

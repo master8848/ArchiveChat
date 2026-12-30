@@ -518,7 +518,6 @@ export class JcodeSessionStore implements SessionStore {
     vacuum: false,
     checkpoint: false,
     live: true,
-    evict: false,
   };
 
   private readonly sessionsDir: string;

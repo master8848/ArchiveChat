@@ -971,13 +971,6 @@ function useAppControllerState() {
     setFocusSearchToken((t) => t + 1);
   };
 
-  const handleFilterByImport = (importId: string) => {
-    setFilterTokens([{ key: 'import', value: importId }]);
-    setFilterFreeText('');
-    void navigate({ to: '/chats', search: {} });
-    setFocusSearchToken((t) => t + 1);
-  };
-
   const handleToggleHidden = async (chatId: string) => {
     const chat = chats.find((c) => c.chat_id === chatId);
     if (!chat) return;
@@ -2030,7 +2023,6 @@ function useAppControllerState() {
     // handlers
     handleSwitchSource,
     handleFilterByTag,
-    handleFilterByImport,
     handleToggleHidden,
     handleRenameProject,
     handleRenameChat,

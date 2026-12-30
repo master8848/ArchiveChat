@@ -28,8 +28,6 @@ import type {
   LibraryImportCreateInput,
   LibraryImportDeleteResult,
   LibraryImportPatch,
-  LibraryCleanupRequest,
-  LibraryCleanupResult,
   LibraryImportRecord,
   LibraryPackRecord,
   LibraryPruneClass,
@@ -58,12 +56,7 @@ import type {
   Transcript,
 } from "../core/ports";
 import type {
-  CleanupPresetRecord,
-  CleanupRules,
-  CleanupTransformRecord,
   CleanupTransformSummary,
-  CollectionPolicyRecord,
-  EvictionAuditRecord,
   ImportStatus,
   JobRecord,
   JobStatus,
@@ -76,7 +69,6 @@ import type {
   SessionLifecycle,
   SmartListRecord,
 } from "../core/types";
-import { BUILTIN_CLEANUP_PRESETS } from "../cleanup";
 import {
   dataUriToImage,
   extFromMime,
@@ -90,7 +82,6 @@ import {
   titleFromText,
   yieldToEventLoop,
 } from "../core/util";
-import { runLibraryCleanup } from "./cleanup-service";
 import {
   deletePackFtsEntries,
   ensureFtsTables,
@@ -207,7 +198,6 @@ function rowToPack(row: PackRow): LibraryPackRecord {
     importedAt: row.importedAt,
     sourceMeta: parseJSON(row.sourceMetaJson) ?? {},
     origin: row.origin ?? "import",
-    ...(row.retentionUntil ? { retentionUntil: row.retentionUntil } : {}),
     ...(parseJSON(row.cleanupJson)
       ? { cleanup: parseJSON(row.cleanupJson) as CleanupTransformSummary }
       : {}),
@@ -978,7 +968,6 @@ export class DrizzleLibraryStore implements LibraryStore {
     const migrationsFolder = options?.migrationsFolder ?? join(import.meta.dir, "migrations");
     migrate(this.db, { migrationsFolder });
     ensureFtsTables(this.sqlite);
-    this.seedBuiltinPresets();
     this.backfillImportTags();
   }
 
@@ -1018,26 +1007,6 @@ export class DrizzleLibraryStore implements LibraryStore {
         .onConflictDoNothing()
         .run();
     })();
-  }
-
-  private seedBuiltinPresets(): void {
-    const now = new Date().toISOString();
-    for (const preset of BUILTIN_CLEANUP_PRESETS) {
-      this.db
-        .insert(schema.cleanupPresets)
-        .values({
-          id: preset.id,
-          name: preset.name,
-          description: preset.description,
-          version: preset.version,
-          rulesJson: serializeJson(preset.rules) ?? "{}",
-          builtin: 1,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .onConflictDoNothing()
-        .run();
-    }
   }
 
   private visibilitySql(alias: string, query?: { includeHidden?: boolean; includeTrashed?: boolean; includePurged?: boolean }): string {
@@ -1393,7 +1362,6 @@ export class DrizzleLibraryStore implements LibraryStore {
         .filter((sha): sha is string => typeof sha === "string" && SHA256_RE.test(sha));
       this.sqlite.transaction(() => {
         deletePackFtsEntries(this.sqlite, packId);
-        this.db.delete(schema.packRetention).where(eq(schema.packRetention.packId, packId)).run();
         this.db.delete(schema.packs).where(eq(schema.packs.id, packId)).run();
       })();
       await this.pruneOrphanedAssets(candidateAssets, hooks);
@@ -1556,7 +1524,6 @@ export class DrizzleLibraryStore implements LibraryStore {
       );
       if (sessionCount === 0) {
         deletePackFtsEntries(this.sqlite, packId);
-        this.db.delete(schema.packRetention).where(eq(schema.packRetention.packId, packId)).run();
         this.db.delete(schema.packs).where(eq(schema.packs.id, packId)).run();
         await yieldToEventLoop();
         continue;
@@ -2199,7 +2166,6 @@ export class DrizzleLibraryStore implements LibraryStore {
       hiddenAt: nextHidden ? nowMs : null,
       trashedAt: effectiveTrashed ? nowMs : null,
       purgedAt: lifecycle === "purged" ? nowMs : null,
-      evictedAt: lifecycle === "evicted" ? nowMs : null,
       starred: nextStarred,
       pinned: nextPinned,
       provenanceJson: row.provenanceJson,
@@ -2583,157 +2549,6 @@ export class DrizzleLibraryStore implements LibraryStore {
     return true;
   }
 
-  async listCleanupPresets(): Promise<CleanupPresetRecord[]> {
-    const rows = this.db.select().from(schema.cleanupPresets).orderBy(asc(schema.cleanupPresets.name)).all();
-    return rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      description: row.description,
-      version: row.version,
-      rules: (parseJSON(row.rulesJson) ?? {}) as CleanupRules,
-      builtin: row.builtin === 1,
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
-    }));
-  }
-
-  async getCleanupPreset(id: string): Promise<CleanupPresetRecord | null> {
-    const row = this.db.select().from(schema.cleanupPresets).where(eq(schema.cleanupPresets.id, id)).get();
-    if (!row) return null;
-    return {
-      id: row.id,
-      name: row.name,
-      description: row.description,
-      version: row.version,
-      rules: (parseJSON(row.rulesJson) ?? {}) as CleanupRules,
-      builtin: row.builtin === 1,
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
-    };
-  }
-
-  async saveCleanupPreset(
-    preset: Omit<CleanupPresetRecord, "createdAt" | "updatedAt"> & { createdAt?: string },
-  ): Promise<CleanupPresetRecord> {
-    const now = new Date().toISOString();
-    const existing = this.db
-      .select()
-      .from(schema.cleanupPresets)
-      .where(eq(schema.cleanupPresets.id, preset.id))
-      .get();
-    const row = {
-      id: preset.id,
-      name: preset.name,
-      description: preset.description ?? "",
-      version: preset.version ?? existing?.version ?? 1,
-      rulesJson: serializeJson(preset.rules) ?? "{}",
-      builtin: preset.builtin ? 1 : 0,
-      createdAt: existing?.createdAt ?? preset.createdAt ?? now,
-      updatedAt: now,
-    };
-    this.db
-      .insert(schema.cleanupPresets)
-      .values(row)
-      .onConflictDoUpdate({ target: schema.cleanupPresets.id, set: row })
-      .run();
-    return { ...preset, createdAt: row.createdAt, updatedAt: now };
-  }
-
-  async deleteCleanupPreset(id: string): Promise<boolean> {
-    const existing = this.db
-      .select()
-      .from(schema.cleanupPresets)
-      .where(eq(schema.cleanupPresets.id, id))
-      .get();
-    if (!existing || existing.builtin === 1) return false;
-    this.db.delete(schema.cleanupPresets).where(eq(schema.cleanupPresets.id, id)).run();
-    return true;
-  }
-
-  async recordCleanupTransform(
-    record: Omit<CleanupTransformRecord, "id" | "appliedAt"> & { appliedAt?: string },
-  ): Promise<CleanupTransformRecord> {
-    const row = {
-      id: newId("cleanup"),
-      presetId: record.presetId,
-      presetVersion: record.presetVersion,
-      packId: record.packId,
-      sourceHash: record.sourceHash,
-      summaryJson: serializeJson(record.summary) ?? "{}",
-      scopeJson: serializeJson(record.scope) ?? "{}",
-      appliedAt: record.appliedAt ?? new Date().toISOString(),
-    };
-    this.db.insert(schema.cleanupTransforms).values(row).run();
-    return {
-      id: row.id,
-      presetId: row.presetId,
-      presetVersion: row.presetVersion,
-      packId: row.packId,
-      sourceHash: row.sourceHash,
-      summary: record.summary,
-      scope: record.scope,
-      appliedAt: row.appliedAt,
-    };
-  }
-
-  async listCleanupTransforms(): Promise<CleanupTransformRecord[]> {
-    const rows = this.db
-      .select()
-      .from(schema.cleanupTransforms)
-      .orderBy(desc(schema.cleanupTransforms.appliedAt))
-      .all();
-    return rows.map((row) => ({
-      id: row.id,
-      presetId: row.presetId,
-      presetVersion: row.presetVersion,
-      packId: row.packId,
-      sourceHash: row.sourceHash,
-      summary: (parseJSON(row.summaryJson) ?? {}) as CleanupTransformSummary,
-      scope: (parseJSON(row.scopeJson) ?? {}) as JsonObject,
-      appliedAt: row.appliedAt,
-    }));
-  }
-
-  async listCollectionPolicies(): Promise<CollectionPolicyRecord[]> {
-    const rows = this.db.select().from(schema.collectionPolicies).orderBy(asc(schema.collectionPolicies.name)).all();
-    return rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      rules: (parseJSON(row.rulesJson) ?? {}) as JsonObject,
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
-    }));
-  }
-
-  async saveCollectionPolicy(
-    policy: Omit<CollectionPolicyRecord, "createdAt" | "updatedAt"> & { createdAt?: string },
-  ): Promise<CollectionPolicyRecord> {
-    const now = new Date().toISOString();
-    const existing = this.db
-      .select()
-      .from(schema.collectionPolicies)
-      .where(eq(schema.collectionPolicies.id, policy.id))
-      .get();
-    const row = {
-      id: policy.id,
-      name: policy.name,
-      rulesJson: serializeJson(policy.rules) ?? "{}",
-      createdAt: existing?.createdAt ?? policy.createdAt ?? now,
-      updatedAt: now,
-    };
-    this.db
-      .insert(schema.collectionPolicies)
-      .values(row)
-      .onConflictDoUpdate({ target: schema.collectionPolicies.id, set: row })
-      .run();
-    return { id: row.id, name: row.name, rules: policy.rules, createdAt: row.createdAt, updatedAt: now };
-  }
-
-  async deleteCollectionPolicy(id: string): Promise<boolean> {
-    this.db.delete(schema.collectionPolicies).where(eq(schema.collectionPolicies.id, id)).run();
-    return true;
-  }
-
   private rowToJob(row: typeof schema.jobs.$inferSelect): JobRecord {
     return {
       id: row.id,
@@ -2825,145 +2640,6 @@ export class DrizzleLibraryStore implements LibraryStore {
     };
     this.db.update(schema.jobs).set(row).where(eq(schema.jobs.id, id)).run();
     return this.rowToJob(row);
-  }
-
-  private rowToAudit(row: typeof schema.evictionAudits.$inferSelect): EvictionAuditRecord {
-    return {
-      id: row.id,
-      sourceId: row.sourceId,
-      adapter: row.adapter,
-      vendor: row.vendor,
-      sessionIds: parseStringArray(row.sessionIdsJson),
-      counts: (parseJSON(row.countsJson) ?? {}) as JsonObject,
-      manifestHash: row.manifestHash,
-      backupPackId: row.backupPackId,
-      targetPackId: row.targetPackId,
-      status: row.status,
-      error: row.error,
-      results: (parseJSON(row.resultsJson) ?? {}) as JsonObject,
-      startedAt: row.startedAt,
-      completedAt: row.completedAt,
-    };
-  }
-
-
-  async setPackRetention(
-    packId: string,
-    input: { kind?: string; retainUntil?: string | null; status?: string },
-  ): Promise<JsonObject | null> {
-    const existing = this.db.select().from(schema.packs).where(eq(schema.packs.id, packId)).get();
-    if (!existing) return null;
-    const now = new Date().toISOString();
-    const retainUntil = input.retainUntil === undefined ? existing.retentionUntil : input.retainUntil;
-    this.db
-      .update(schema.packs)
-      .set({ retentionUntil: retainUntil })
-      .where(eq(schema.packs.id, packId))
-      .run();
-    const kind = input.kind ?? "backup";
-    const existingRetention = this.db
-      .select()
-      .from(schema.packRetention)
-      .where(eq(schema.packRetention.packId, packId))
-      .all()
-      .find((row) => row.kind === kind);
-    const retentionRow = {
-      id: existingRetention?.id ?? newId("ret"),
-      packId,
-      kind,
-      retainUntil,
-      status: input.status ?? "active",
-      createdAt: existingRetention?.createdAt ?? now,
-      updatedAt: now,
-    };
-    if (existingRetention) {
-      this.db
-        .update(schema.packRetention)
-        .set({
-          retainUntil: retentionRow.retainUntil,
-          status: retentionRow.status,
-          updatedAt: now,
-        })
-        .where(eq(schema.packRetention.id, retentionRow.id))
-        .run();
-    } else {
-      this.db.insert(schema.packRetention).values(retentionRow).run();
-    }
-    return {
-      id: retentionRow.id,
-      packId,
-      kind: retentionRow.kind,
-      retainUntil,
-      status: retentionRow.status,
-      createdAt: now,
-      updatedAt: now,
-    };
-  }
-
-  async listPackRetention(): Promise<JsonObject[]> {
-    const rows = this.db.select().from(schema.packRetention).all();
-    return rows.map((row) => ({
-      id: row.id,
-      packId: row.packId,
-      kind: row.kind,
-      retainUntil: row.retainUntil,
-      status: row.status,
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
-    }));
-  }
-
-  async listEvictionAudits(): Promise<EvictionAuditRecord[]> {
-    const rows = this.db.select().from(schema.evictionAudits).orderBy(desc(schema.evictionAudits.startedAt)).all();
-    return rows.map((row) => this.rowToAudit(row));
-  }
-
-  async createEvictionAudit(
-    audit: Omit<EvictionAuditRecord, "id" | "startedAt"> & { startedAt?: string },
-  ): Promise<EvictionAuditRecord> {
-    const row = {
-      id: newId("evict"),
-      sourceId: audit.sourceId,
-      adapter: audit.adapter,
-      vendor: audit.vendor,
-      sessionIdsJson: JSON.stringify(audit.sessionIds),
-      countsJson: serializeJson(audit.counts) ?? "{}",
-      manifestHash: audit.manifestHash ?? null,
-      backupPackId: audit.backupPackId ?? null,
-      targetPackId: audit.targetPackId ?? null,
-      status: audit.status,
-      error: audit.error ?? null,
-      resultsJson: serializeJson(audit.results) ?? "{}",
-      startedAt: audit.startedAt ?? new Date().toISOString(),
-      completedAt: audit.completedAt ?? null,
-    };
-    this.db.insert(schema.evictionAudits).values(row).run();
-    return this.rowToAudit(row);
-  }
-
-  async updateEvictionAudit(
-    id: string,
-    patch: Partial<EvictionAuditRecord>,
-  ): Promise<EvictionAuditRecord | null> {
-    const existing = this.db
-      .select()
-      .from(schema.evictionAudits)
-      .where(eq(schema.evictionAudits.id, id))
-      .get();
-    if (!existing) return null;
-    const row = {
-      ...existing,
-      status: patch.status ?? existing.status,
-      error: patch.error === undefined ? existing.error : patch.error,
-      manifestHash: patch.manifestHash === undefined ? existing.manifestHash : patch.manifestHash,
-      backupPackId: patch.backupPackId === undefined ? existing.backupPackId : patch.backupPackId,
-      targetPackId: patch.targetPackId === undefined ? existing.targetPackId : patch.targetPackId,
-      countsJson: patch.counts === undefined ? existing.countsJson : (serializeJson(patch.counts) ?? "{}"),
-      resultsJson: patch.results === undefined ? existing.resultsJson : (serializeJson(patch.results) ?? "{}"),
-      completedAt: patch.completedAt === undefined ? existing.completedAt : patch.completedAt,
-    };
-    this.db.update(schema.evictionAudits).set(row).where(eq(schema.evictionAudits.id, id)).run();
-    return this.rowToAudit(row);
   }
 
   private refreshPackCounts(packId: string): void {
@@ -3575,7 +3251,6 @@ export class DrizzleLibraryStore implements LibraryStore {
         .get();
       if (!stillThere) continue;
       deletePackFtsEntries(this.sqlite, packId);
-      this.db.delete(schema.packRetention).where(eq(schema.packRetention.packId, packId)).run();
       this.db.delete(schema.packs).where(eq(schema.packs.id, packId)).run();
       await yieldToEventLoop();
     }
@@ -4195,49 +3870,6 @@ export class DrizzleLibraryStore implements LibraryStore {
       return values.some(matchesOne);
     };
     return rows.filter((row) => matches(row.vendor, row.logicalId)).map((row) => row.id);
-  }
-
-  async previewLibraryCleanup(
-    request: LibraryCleanupRequest,
-    hooks?: LibraryTaskHooks,
-  ): Promise<LibraryCleanupResult> {
-    const exec = await runLibraryCleanup(
-      this.sqlite,
-      { assetsDir: this.assetsDir },
-      request,
-      false,
-      hooks,
-    );
-    return { ...exec.result, previewOnly: true };
-  }
-
-  async applyLibraryCleanup(
-    request: LibraryCleanupRequest,
-    hooks?: LibraryTaskHooks,
-  ): Promise<LibraryCleanupResult> {
-    hooks?.throwIfCanceled?.();
-    const exec = await runLibraryCleanup(
-      this.sqlite,
-      { assetsDir: this.assetsDir },
-      request,
-      true,
-      hooks,
-    );
-    if (exec.changed) {
-      for (const packId of exec.affectedPackIds) this.refreshPackCounts(packId);
-      if (request.recordTransform !== false) {
-        const record = await this.recordCleanupTransform({
-          presetId: exec.result.summary.presetId,
-          presetVersion: exec.result.summary.presetVersion,
-          packId: request.packId ?? null,
-          sourceHash: exec.sourceHash,
-          summary: exec.result.summary,
-          scope: exec.scope,
-        });
-        return { ...exec.result, previewOnly: false, transformRecordId: record.id };
-      }
-    }
-    return { ...exec.result, previewOnly: false };
   }
 
   private expandSessionClosure(

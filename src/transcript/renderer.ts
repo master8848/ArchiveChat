@@ -558,22 +558,6 @@
   function renderPart(part, options) {
     const opts = options || {};
     const type = String(part?.type ?? "text").toLowerCase();
-    const pluginRenderer = opts.getPartRenderer?.(type);
-    if (pluginRenderer) {
-      try {
-        const html = pluginRenderer(part, {
-          escapeHtml,
-          toDisplayString,
-          renderMarkdownLite: (t) => renderMarkdown(t, opts),
-          renderMarkdown: (t) => renderMarkdown(t, opts),
-          renderDiff,
-        });
-        if (html) return html;
-      } catch (error) {
-        console.error("OCV plugin part renderer failed:", error);
-      }
-    }
-
     if (type === "step-start" || type === "snapshot") {
       if (type === "snapshot" && part?.diff) {
         return `<div class="part part-snapshot">${renderDiff(part.diff)}</div>`;

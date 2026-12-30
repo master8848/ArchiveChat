@@ -165,7 +165,6 @@ export function ImportPage() {
           replace: true,
         })
       }
-      onFilterImport={c.handleFilterByImport}
     />
   );
 }

@@ -17,7 +17,6 @@ import { createExporter } from "../core/export";
 import type { ArchiveLimits, DecodeOptions, DecodedPack, LibraryStore, Importer } from "../core/ports";
 import { StoreError } from "../core/registry";
 import type {
-  CleanupPresetRecord,
   CleanupRules,
   CleanupTransformSummary,
   LibraryPackRecord,
@@ -202,16 +201,6 @@ export class ArchiveManager {
     let cleanup: CleanupTransformSummary | undefined;
     if (decoded.manifest.cleanup && !imported.deduplicated) {
       cleanup = decoded.manifest.cleanup;
-      if (this.store.recordCleanupTransform) {
-        await this.store.recordCleanupTransform({
-          presetId: cleanup.presetId,
-          presetVersion: cleanup.presetVersion,
-          packId: imported.pack.id,
-          sourceHash: decoded.rawHash,
-          summary: cleanup,
-          scope: (decoded.manifest.scope as unknown as Record<string, never>) ?? {},
-        });
-      }
     }
     return { pack: imported.pack, deduplicated: imported.deduplicated, warnings, cleanup };
   }
@@ -311,11 +300,6 @@ export class ArchiveManager {
     return this.store.listPacks();
   }
 
-  async listPresets(): Promise<CleanupPresetRecord[]> {
-    if (!this.store.listCleanupPresets) return [];
-    return this.store.listCleanupPresets();
-  }
-
   async collectTagMap(): Promise<Map<string, string[]>> {
     const map = new Map<string, string[]>();
     if (!this.store.listSessionMetadata) return map;
@@ -371,16 +355,6 @@ export class ArchiveManager {
       summary = cleaned.summary;
       preview = cleaned.preview;
       resultPack.manifest.cleanup = cleaned.summary;
-      if (this.store.recordCleanupTransform) {
-        await this.store.recordCleanupTransform({
-          presetId: cleaned.summary.presetId,
-          presetVersion: cleaned.summary.presetVersion,
-          packId: null,
-          sourceHash: decoded.rawHash,
-          summary: cleaned.summary,
-          scope: (options.rules.scope ?? {}) as Record<string, never>,
-        });
-      }
     }
     const repacked = await repackDecodedPack(resultPack, {
       profile: options.profile ?? decoded.manifest.profile,

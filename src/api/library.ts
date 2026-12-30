@@ -1,7 +1,6 @@
 import { fetchJson, waitForJob } from './client';
 import type { JobRecord } from '../types';
 import type {
-  ImportRecord,
   ImportSelectionBody,
   LibraryPruneRequest,
   LibraryPruneResult,
@@ -181,50 +180,6 @@ export async function searchLibrary(request: LibrarySearchRequest): Promise<Libr
   };
 }
 
-function normalizeImport(raw: any): ImportRecord {
-  return {
-    id: String(raw?.id ?? raw?.importId ?? ''),
-    packId: raw?.packId ?? raw?.pack_id ?? null,
-    sourceId: raw?.sourceId ?? raw?.source_id ?? null,
-    vendor: String(raw?.vendor ?? ''),
-    mode: raw?.mode === 'clear' ? 'clear' : 'copy',
-    status: String(raw?.status ?? 'running') as ImportRecord['status'],
-    createdAt: String(raw?.createdAt ?? raw?.created_at ?? ''),
-    startedAt: raw?.startedAt ?? raw?.started_at ?? null,
-    completedAt: raw?.completedAt ?? raw?.completed_at ?? null,
-    updatedAt: raw?.updatedAt ?? raw?.updated_at ?? null,
-    jobId: raw?.jobId ?? raw?.job_id ?? null,
-    totalCount: Number(raw?.totalCount ?? raw?.total_count ?? 0),
-    importedCount: Number(raw?.importedCount ?? raw?.imported_count ?? 0),
-    failedCount: Number(raw?.failedCount ?? raw?.failed_count ?? 0),
-    skippedCount: Number(raw?.skippedCount ?? raw?.skipped_count ?? 0),
-    attemptCount: Number(raw?.attemptCount ?? raw?.attempt_count ?? 1),
-    options:
-      raw?.options && typeof raw.options === 'object'
-        ? raw.options
-        : raw?.optionsJson
-          ? raw.optionsJson
-          : undefined,
-    error: raw?.error ?? raw?.errorJson ?? null,
-    result: raw?.result ?? raw?.resultJson ?? null,
-  };
-}
-
-export async function getImports(): Promise<ImportRecord[]> {
-  const payload = await fetchJson('/api/imports');
-  const rows = Array.isArray(payload?.imports)
-    ? payload.imports
-    : Array.isArray(payload)
-      ? payload
-      : [];
-  return rows.map(normalizeImport);
-}
-
-export async function getImport(id: string): Promise<ImportRecord> {
-  const payload = await fetchJson(`/api/imports/${encodeURIComponent(id)}`);
-  return normalizeImport(payload?.import ?? payload);
-}
-
 export async function previewVendorImport(body: ImportSelectionBody): Promise<any> {
   return fetchJson('/api/imports/preview', jsonBody('POST', body));
 }
@@ -233,27 +188,4 @@ export async function startVendorImport(body: ImportSelectionBody): Promise<any>
   return fetchJson('/api/imports', jsonBody('POST', { ...body, async: body.async !== false }));
 }
 
-export async function retryImport(
-  id: string,
-  body: { async?: boolean; confirmIrreversible?: boolean } = {},
-): Promise<any> {
-  return fetchJson(
-    `/api/imports/${encodeURIComponent(id)}/retry`,
-    jsonBody('POST', {
-      async: body.async !== false,
-      ...(body.confirmIrreversible ? { confirmIrreversible: true } : {}),
-    }),
-  );
-}
 
-export async function deleteImport(id: string): Promise<any> {
-  const payload = await fetchJson(
-    `/api/imports/${encodeURIComponent(id)}?async=1`,
-    { method: 'DELETE' },
-  );
-  if (payload?.job?.id) {
-    const job = await waitForJob(payload.job.id);
-    return job.result ?? payload;
-  }
-  return payload;
-}

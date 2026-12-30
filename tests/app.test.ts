@@ -120,12 +120,6 @@ describe("app injection and capability gating", () => {
     expect(doc.vendor).toBe("fake");
     expect(doc.session.id).toBe("fake_ses");
 
-    const eventsResponse = await handler(new Request("http://localhost/api/events"));
-    expect(((await eventsResponse.json()) as Record<string, any>).available).toBe(false);
-
-    const dbResponse = await handler(new Request("http://localhost/api/db"));
-    expect(dbResponse.status).toBe(403);
-
     const writeResponse = await handler(
       new Request("http://localhost/api/projects", {
         method: "POST",

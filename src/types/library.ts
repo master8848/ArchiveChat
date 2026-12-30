@@ -1,7 +1,5 @@
 import type { CleanupRules } from '../types';
 
-export type ImportStatus = 'running' | 'completed' | 'partial' | 'failed' | 'canceled' | 'stalled';
-
 export type ImportMode = 'copy' | 'clear';
 
 export type ImportUnit = 'days' | 'hours';
@@ -23,28 +21,6 @@ export type ImportSelection = {
   after?: number;
   beforeAt?: number;
   timeBasis?: ImportTimeBasis;
-};
-
-export type ImportRecord = {
-  id: string;
-  packId?: string | null;
-  sourceId?: string | null;
-  vendor: string;
-  mode: ImportMode;
-  status: ImportStatus;
-  createdAt: string;
-  startedAt?: string | null;
-  completedAt?: string | null;
-  updatedAt?: string | null;
-  jobId?: string | null;
-  totalCount: number;
-  importedCount: number;
-  failedCount: number;
-  skippedCount: number;
-  attemptCount: number;
-  options?: Record<string, unknown>;
-  error?: unknown;
-  result?: unknown;
 };
 
 export type ImportSelectionBody = {

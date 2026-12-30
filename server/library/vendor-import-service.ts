@@ -11,7 +11,7 @@ import type {
 import type { JobContext } from "../jobs/service";
 import { ArchiveManager } from "./archive-service";
 import { StreamImportService } from "./stream-import";
-import type { MovePreflight, MovePreflightEntry } from "./move-service";
+import type { MovePreflight, MovePreflightEntry } from "./stream-import";
 
 export type CopyCollectionInput = {
   sourceStore: SessionStore;
@@ -27,8 +27,6 @@ export type CopyCollectionInput = {
   validationMode?: "tolerant" | "strict";
   job?: JobContext;
   now?: number;
-  policyId?: string;
-  policyName?: string;
 };
 
 export type CopyCollectionResult = {
@@ -120,7 +118,7 @@ function parseUpdatedAt(session: Session): number | null {
   return null;
 }
 
-export class CopyCollectionService {
+export class VendorImportService {
   readonly library: LibraryStore;
   readonly archive: ArchiveManager;
 
@@ -299,7 +297,7 @@ export class CopyCollectionService {
         sourceId: preflight.sourceId,
         library: this.library,
         mode: "copy",
-        origin: "collection-policy",
+        origin: "vendor-import",
         ...(input.profile ? { profile: input.profile } : {}),
         sessionIds: preflight.eligibleRoots,
         ...(input.rules ? { rules: input.rules } : {}),
@@ -307,8 +305,6 @@ export class CopyCollectionService {
         ...(input.presetName ? { presetName: input.presetName } : {}),
         ...(input.presetVersion !== undefined ? { presetVersion: input.presetVersion } : {}),
         includeSubagents: input.includeSubagents !== false,
-        ...(input.policyId ? { policyId: input.policyId } : {}),
-        ...(input.policyName ? { policyName: input.policyName } : {}),
         ...(input.now !== undefined ? { now: input.now } : {}),
         ...(input.job ? { job: input.job } : {}),
       });

@@ -277,92 +277,15 @@ describe("library export route removal and vendor import", () => {
       const packs = await library.listPacks();
       expect(packs.length).toBe(1);
       expect(packs[0].sessionCount).toBe(3);
-      expect((await library.listEvictionAudits!()).length).toBe(0);
     } finally {
       store.close?.();
     }
   });
 
-  test("POST /api/import/vendor clear mode evicts eligible roots with backup and audit", async () => {
-    const dir = makeTempDir("ocv-import-clear-");
-    const path = join(dir, "v1.db");
-    const db = createV1Db(path);
-    db.close();
-    const store = new OpenCodeV1Store({ kind: "sqlite", path }, false);
-    const library = new DrizzleLibraryStore(join(dir, "lib.db"));
-    const handler = createHandler({ store, library, fullMode: true });
-    try {
-      const res = await handler(
-        new Request("http://local/api/import/vendor", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            sourceId: "opencode-v1",
-            mode: "clear",
-            sessionIds: ["ses_1"],
-          }),
-        }),
-      );
-      expect(res.status).toBe(200);
-      const body = (await res.json()) as Record<string, any>;
-      expect(body.mode).toBe("clear");
-      expect(body.result.evicted).toEqual(["ses_1"]);
-      expect(await store.getSession("ses_1")).toBeNull();
-      expect(await store.getSession("ses_2")).not.toBeNull();
-      expect((await library.listEvictionAudits!()).length).toBe(1);
-      expect((await library.listPacks()).some((pack) => pack.origin === "backup")).toBe(true);
-    } finally {
-      store.close?.();
-    }
-  });
-
-  test("POST /api/imports/preview filters by absolute dates and explicit chat ids", async () => {
-    const dir = makeTempDir("ocv-import-dates-");
-    const path = join(dir, "v1.db");
-    const db = createV1Db(path);
-    db.close();
-    const store = new OpenCodeV1Store({ kind: "sqlite", path }, false);
-    const library = new DrizzleLibraryStore(join(dir, "lib.db"));
-    const handler = createHandler({ store, library, fullMode: true });
-    const preview = async (body: Record<string, unknown>) => {
-      const res = await handler(
-        new Request("http://local/api/imports/preview", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sourceId: "opencode-v1", ...body }),
-        }),
-      );
-      expect(res.status).toBe(200);
-      return (await res.json()) as Record<string, any>;
-    };
-    try {
-      const ts = 1_700_000_000_000;
-      const after = await preview({ after: ts + 850 });
-      expect(after.preflight.eligibleRoots).toEqual(["ses_1"]);
-      expect(after.selection.after).toBe(ts + 850);
-
-      const before = await preview({ before: ts + 850 });
-      expect(before.preflight.eligibleRoots).toEqual(["ses_2"]);
-      expect(before.selection.beforeAt).toBe(ts + 850);
-
-      const both = await preview({ after: ts + 150, before: ts + 850 });
-      expect(both.preflight.eligibleRoots).toEqual(["ses_2"]);
-
-      const created = await preview({ after: ts + 150, timeBasis: "created" });
-      expect(created.preflight.eligibleRoots).toEqual(["ses_2"]);
-
-      const picked = await preview({
-        selection: { mode: "chats", sessionIds: ["ses_2"] },
-      });
-      expect(picked.preflight.eligibleRoots).toEqual(["ses_2"]);
-    } finally {
-      store.close?.();
-    }
-  });
 });
 
 describe("job retry", () => {
-  test("marks orphaned running jobs and imports stalled after restart", async () => {
+  test("marks orphaned running jobs as stalled after restart", async () => {
     const dir = makeTempDir("ocv-stalled-");
     const path = join(dir, "v1.db");
     const db = createV1Db(path);
@@ -380,34 +303,18 @@ describe("job retry", () => {
         startedAt: new Date().toISOString(),
         progress: 1,
       });
-      const old = new Date(Date.now() - 60_000).toISOString();
-      const staleImport = await library.createImport!({
-        vendor: "opencode-v1",
-        mode: "copy",
-        status: "running",
-        createdAt: old,
-        startedAt: old,
-        updatedAt: old,
-        jobId: staleJob.id,
-      });
       const handler = createHandler({ store, library, fullMode: true });
       const jobsRes = await handler(new Request("http://local/api/jobs"));
       const jobsBody = (await jobsRes.json()) as Record<string, any>;
       const job = jobsBody.jobs.find((item: any) => item.id === staleJob.id);
       expect(job?.status).toBe("stalled");
       expect(job?.completedAt).toBeTruthy();
-
-      const importsRes = await handler(new Request("http://local/api/imports"));
-      const importsBody = (await importsRes.json()) as Record<string, any>;
-      const record = importsBody.imports.find((item: any) => item.id === staleImport.id);
-      expect(record?.status).toBe("stalled");
-      expect(record?.completedAt).toBeTruthy();
     } finally {
       store.close?.();
     }
   });
 
-  test("POST /api/jobs/:id/retry recreates and completes a failed move job", async () => {
+  test("POST /api/jobs/:id/retry recreates and completes a failed import-vendor job", async () => {
     const dir = makeTempDir("ocv-retry-");
     const path = join(dir, "v1.db");
     const db = createV1Db(path);
@@ -417,9 +324,9 @@ describe("job retry", () => {
     const handler = createHandler({ store, library, fullMode: true });
     try {
       const failed = await library.createJob!(
-        "move-evict",
+        "import-vendor",
         { sourceId: "opencode-v1", sessionIds: ["ses_1"] },
-        { total: 8, message: "Queued move/evict" },
+        { total: 8, message: "Queued vendor import" },
       );
       await library.updateJob!(failed.id, {
         status: "failed",
@@ -446,8 +353,8 @@ describe("job retry", () => {
         await Bun.sleep(10);
       }
       expect(job?.status).toBe("completed");
-      expect(job?.result?.evicted).toEqual(["ses_1"]);
-      expect(await store.getSession("ses_1")).toBeNull();
+      expect(job?.result?.copied).toEqual(["ses_1"]);
+      expect(await store.getSession("ses_1")).not.toBeNull();
     } finally {
       store.close?.();
     }

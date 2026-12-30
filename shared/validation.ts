@@ -45,18 +45,6 @@ export const importSearchSchema = Type.Object({
 });
 export type ImportSearch = Static<typeof importSearchSchema>;
 
-export const retentionDaysSchema = Type.Number({ exclusiveMinimum: 0 });
-export type RetentionDays = Static<typeof retentionDaysSchema>;
-
-export function validateRetentionDays(value: unknown): ValidationResult<RetentionDays> {
-  let candidate = value;
-  if (typeof candidate === "string") {
-    const trimmed = candidate.trim();
-    candidate = trimmed === "" ? undefined : Number(trimmed);
-  }
-  return validateWithSchema(retentionDaysSchema, candidate);
-}
-
 export const listNameSchema = Type.String({ minLength: 1, pattern: /\S/ });
 export const createListNameSchema = listNameSchema;
 export const createListSchema = Type.Object({

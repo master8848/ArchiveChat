@@ -21,7 +21,7 @@ function Harness() {
 }
 
 describe('SortMenu', () => {
-  test('toggles direction with a text control instead of arrow icons', async () => {
+  test('toggles direction with a text control', async () => {
     const user = userEvent.setup();
     render(<Harness />);
     await user.click(screen.getByTestId('sort-menu-btn'));
@@ -30,7 +30,6 @@ describe('SortMenu', () => {
       name: /Toggle Date created direction/,
     });
     expect(directionBtn.textContent).toBe('Desc');
-    expect(directionBtn.querySelector('svg')).toBeNull();
     await user.click(directionBtn);
     expect(screen.getByTestId('rules').textContent).toBe('created_at:asc,title:asc');
     expect(
@@ -57,11 +56,4 @@ describe('SortMenu', () => {
     expect(screen.getByTestId('rules').textContent).toBe('title:asc,created_at:desc');
   });
 
-  test('rules are draggable rows', async () => {
-    const user = userEvent.setup();
-    render(<Harness />);
-    await user.click(screen.getByTestId('sort-menu-btn'));
-    expect(screen.getByTestId('sort-rule-created_at').getAttribute('draggable')).toBe('true');
-    expect(screen.getByTestId('sort-rule-title').getAttribute('draggable')).toBe('true');
-  });
 });

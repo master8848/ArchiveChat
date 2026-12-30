@@ -57,6 +57,13 @@
       "when": 1798608000004,
       "tag": "0007_job_settled",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1798608000005,
+      "tag": "0008_drop_dead_feature_tables",
+      "breakpoints": true
     }
   ]
 }

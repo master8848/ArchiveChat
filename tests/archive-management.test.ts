@@ -1,30 +1,24 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { OpenCodeV1Store } from "../server/adapters/opencode-v1";
-import { PiSessionStore } from "../server/adapters/pi";
 import { applyCleanupToPack } from "../server/cleanup";
 import { createHandler } from "../server/app";
-import type { DecodedPack, SessionStore } from "../server/core/ports";
+import type { DecodedPack } from "../server/core/ports";
 import type {
   CanonicalMessage,
   CanonicalSession,
   CleanupRules,
   JsonObject,
-  Message,
-  Project,
-  Session,
-  SessionQuery,
 } from "../server/core/types";
 import { sha256Hex } from "../server/core/util";
 import { createExporter } from "../server/core/export";
 import { buildManifest } from "../server/export/manifest";
 import { ZipContainerCodec } from "../server/export/zip-codec";
 import { ArchiveManager } from "../server/library/archive-service";
-import { MoveEvictService } from "../server/library/move-service";
 import { DrizzleLibraryStore } from "../server/library/store";
-import { createPiFixture, createV1Db, makeTempDir } from "./helpers";
+import { createV1Db, makeTempDir } from "./helpers";
 
 function v1Store(write = false) {
   const dir = makeTempDir("ocv-am-");
@@ -152,58 +146,6 @@ function makePack(assetSha?: string): DecodedPack {
   };
 }
 
-function fakeMoveStore(sessions: Session[], childrenByParent: Record<string, Session[]> = {}) {
-  let evictCalls = 0;
-  const store: SessionStore = {
-    id: "fake-vendor",
-    label: "Fake vendor",
-    source: { kind: "sqlite", path: "/tmp/fake.db" },
-    capabilities: {
-      read: true,
-      write: false,
-      delete: false,
-      search: true,
-      subagents: true,
-      toolCalls: true,
-      images: false,
-      events: true,
-      vacuum: false,
-      checkpoint: false,
-      live: false,
-      evict: true,
-    },
-    async listProjects(): Promise<Project[]> {
-      return [];
-    },
-    async listProjectSessions(): Promise<{ total: number; sessions: Session[] }> {
-      return { total: sessions.length, sessions };
-    },
-    async searchSessions(): Promise<{ total: number; sessions: Session[] }> {
-      return { total: sessions.length, sessions };
-    },
-    async listSessions(): Promise<Session[]> {
-      return sessions;
-    },
-    async getSession(id: string): Promise<Session | null> {
-      return sessions.find((s) => s.id === id) ?? null;
-    },
-    async getTranscript(): Promise<Message[]> {
-      return [];
-    },
-    async listSubagents(id: string): Promise<Session[]> {
-      return childrenByParent[id] ?? [];
-    },
-    async listEvents() {
-      return [];
-    },
-    async evictSessions(ids: string[]) {
-      evictCalls += 1;
-      return { evicted: ids, failed: [] };
-    },
-  };
-  return { store, evictCalls: () => evictCalls };
-}
-
 describe("archive management", () => {
   test("cleanup transforms tool output, reasoning, subagent transcript and assets", async () => {
     const assetSha = sha256Hex(new Uint8Array([1, 2, 3]));
@@ -325,177 +267,7 @@ describe("archive management", () => {
     }
   });
 
-  test("move/evict imports verified cleaned copy, preserves backup and audits, then deletes source", async () => {
-    const { dir, path, store } = v1Store();
-    const library = new DrizzleLibraryStore(join(dir, "lib.db"));
-    const archive = new ArchiveManager({ store: library });
-    const service = new MoveEvictService({ library, archive });
-    const result = await service.execute({
-      sourceStore: store,
-      sourceId: "opencode-v1",
-      sessionIds: ["ses_1"],
-      rules: {
-        toolCalls: "drop_output",
-        reasoning: "drop",
-        subagents: { collapseTranscript: true, dropEvents: true },
-      },
-      retentionDays: 7,
-    });
-    expect(result.status).toBe("completed");
-    expect(result.ok).toBe(true);
-    expect(result.evicted).toEqual(["ses_1"]);
-    expect(result.backupPackId).toBeTruthy();
-    expect(result.targetPackId).toBeTruthy();
-    expect(result.retentionUntil).toBeTruthy();
-    expect(await store.getSession("ses_1")).toBeNull();
-    expect(await store.getSession("ses_sub")).toBeNull();
-    expect(await store.getSession("ses_2")).not.toBeNull();
-    expect(await store.getProject("proj_1")).not.toBeNull();
-
-    const packs = await library.listPacks();
-    const backup = packs.find((p) => p.id === result.backupPackId)!;
-    const target = packs.find((p) => p.id === result.targetPackId)!;
-    expect(backup.origin).toBe("backup");
-    expect(backup.retentionUntil).toBe(result.retentionUntil!);
-    expect(target.origin).toBe("move-evict");
-    expect(target.cleanup?.operations).toContain("drop_tool_output");
-    const audit = (await library.listEvictionAudits!())[0];
-    expect(audit.status).toBe("completed");
-    expect(audit.backupPackId).toBe(result.backupPackId!);
-    expect(audit.targetPackId).toBe(result.targetPackId!);
-    const meta = await library.getSessionMetadata!("opencode-v1:ses_1");
-    expect(meta?.provenance.origin).toBe("move-evict");
-    expect((await library.listPackRetention!()).some((r) => r.packId === result.backupPackId)).toBe(true);
-
-    const targetTranscript = await library.getTranscript(`${result.targetPackId}:ses:ses_1`);
-    const serialized = JSON.stringify(targetTranscript);
-    expect(serialized).not.toContain("reasoning needle");
-    const backupTranscript = await library.getTranscript(`${result.backupPackId}:ses:ses_1`);
-    expect(JSON.stringify(backupTranscript)).toContain("reasoning needle");
-    const db = new (await import("bun:sqlite")).Database(path, { readonly: true });
-    expect(db.query("SELECT COUNT(*) AS c FROM session WHERE id = 'ses_1'").get()).toEqual({ c: 0 });
-    db.close();
-  });
-
-  test("move preflight skips active trees and applies age policy to last activity", async () => {
-    const now = 1_800_000_000_000;
-    const root: Session = {
-      id: "old-root",
-      projectId: "p",
-      parentId: null,
-      title: "Old",
-      summary: null,
-      directory: null,
-      vendor: "fake-vendor",
-      createdAt: 1_000,
-      updatedAt: 1_000,
-    };
-    const childActive: Session = {
-      id: "active-child",
-      projectId: "p",
-      parentId: "recent-root",
-      title: "Child",
-      summary: null,
-      directory: null,
-      vendor: "fake-vendor",
-      status: "active",
-      createdAt: 1_000,
-      updatedAt: now,
-    };
-    const recentRoot: Session = {
-      id: "recent-root",
-      projectId: "p",
-      parentId: null,
-      title: "Recent activity old creation",
-      summary: null,
-      directory: null,
-      vendor: "fake-vendor",
-      createdAt: 1_000,
-      updatedAt: now,
-    };
-    const fake = fakeMoveStore([root, recentRoot], { "recent-root": [childActive] });
-    const library = new DrizzleLibraryStore(join(makeTempDir("ocv-move-skip-"), "lib.db"));
-    const service = new MoveEvictService({ library });
-    const preflight = await service.preflight({
-      sourceStore: fake.store,
-      rules: { scope: { olderThanDays: 10 } },
-      now,
-    });
-    const oldEntry = preflight.entries.find((e) => e.rootId === "old-root")!;
-    const recentEntry = preflight.entries.find((e) => e.rootId === "recent-root")!;
-    expect(oldEntry.eligible).toBe(true);
-    expect(recentEntry.eligible).toBe(false);
-    expect(recentEntry.active).toBe(true);
-    expect(preflight.eligibleRoots).toEqual(["old-root"]);
-    const result = await service.execute({
-      sourceStore: fake.store,
-      rules: { scope: { olderThanDays: 10 } },
-      now,
-      dryRun: true,
-    });
-    expect(result.status).toBe("dry_run");
-    expect(fake.evictCalls()).toBe(0);
-
-    const skipped = await service.execute({
-      sourceStore: fake.store,
-      sessionIds: ["recent-root"],
-      dryRun: false,
-    });
-    expect(skipped.status).toBe("skipped");
-    expect(fake.evictCalls()).toBe(0);
-  });
-
-  test("failure before deletion leaves vendor source untouched", async () => {
-    const { dir, store } = v1Store();
-    const library = new DrizzleLibraryStore(join(dir, "lib.db"));
-    const targetImports = new Set<string>();
-    const originalBegin = library.beginImport!.bind(library);
-    library.beginImport = async (input) => {
-      const started = await originalBegin(input);
-      if (input.origin === "move-evict") targetImports.add(started.import.id);
-      return started;
-    };
-    const originalAppend = library.appendImportSession!.bind(library);
-    library.appendImportSession = async (importId, input) => {
-      if (targetImports.has(importId)) throw new Error("simulated target import failure");
-      return originalAppend(importId, input);
-    };
-    const archive = new ArchiveManager({ store: library });
-    const service = new MoveEvictService({ library, archive });
-    const result = await service.execute({
-      sourceStore: store,
-      sessionIds: ["ses_1"],
-      rules: { toolCalls: "drop_output" },
-    });
-    expect(result.status).toBe("failed");
-    expect(result.evicted).toEqual([]);
-    expect(result.failed.length).toBeGreaterThan(0);
-    expect(result.backupPackId).toBeTruthy();
-    expect(result.targetPackId).toBeNull();
-    expect(await store.getSession("ses_1")).not.toBeNull();
-    expect(await store.getSession("ses_sub")).not.toBeNull();
-    const audit = (await library.listEvictionAudits!())[0];
-    expect(audit.status).toBe("failed");
-  });
-
-  test("Pi adapter safely evicts root and subagent files", async () => {
-    const root = makeTempDir("ocv-pi-evict-");
-    createPiFixture(root);
-    const store = new PiSessionStore({ kind: "jsonl-dir", path: root });
-    const rootEntry = await store.getEntry("sess-pi-1");
-    const subEntry = await store.getEntry("sess-pi-sub");
-    expect(rootEntry?.sourcePath && existsSync(rootEntry.sourcePath)).toBe(true);
-    expect(subEntry?.sourcePath && existsSync(subEntry.sourcePath)).toBe(true);
-    const result = await store.evictSessions(["sess-pi-1"]);
-    expect(result.evicted).toEqual(["sess-pi-1"]);
-    expect(result.failed).toEqual([]);
-    expect(existsSync(rootEntry!.sourcePath)).toBe(false);
-    expect(existsSync(subEntry!.sourcePath)).toBe(false);
-    expect(await store.getSession("sess-pi-1")).toBeNull();
-    expect(await store.getSession("sess-pi-sub")).toBeNull();
-  });
-
-  test("app routes expose sources, archives, metadata and cleanup presets", async () => {
+  test("app routes expose sources, archive import, and library metadata", async () => {
     const { dir, path, store } = v1Store();
     const library = new DrizzleLibraryStore(join(dir, "lib.db"));
     const handler = createHandler({ store, library, fullMode: true });
@@ -529,10 +301,6 @@ describe("archive management", () => {
     );
     const imported = (await importRes.json()) as Record<string, any>;
     expect(imported.pack.sessionCount).toBe(2);
-    const archives = (await (await handler(new Request("http://local/api/archives"))).json()) as Record<string, any>;
-    expect(archives.packs.length).toBe(1);
-    expect(archives.stats.sessions).toBe(2);
-
     const libSessions = (await (
       await handler(new Request("http://local/api/sessions/search?q=&source=library"))
     ).json()) as Record<string, any>;
@@ -587,33 +355,9 @@ describe("archive management", () => {
     ).json()) as Record<string, any>;
     expect(afterRestore.total).toBe(2);
 
-    const presetRes = await handler(
-      new Request("http://local/api/cleanup/presets", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: "No reasoning",
-          rules: { reasoning: "drop", toolCalls: "keep_full" },
-        }),
-      }),
-    );
-    expect(presetRes.status).toBe(201);
-    const presets = (await (
-      await handler(new Request("http://local/api/cleanup/presets"))
-    ).json()) as Record<string, any>;
-    expect(presets.presets.some((p: any) => p.name === "No reasoning")).toBe(true);
-    const deletePack = await handler(
-      new Request(`http://local/api/archives/${encodeURIComponent(imported.pack.id)}`, {
-        method: "DELETE",
-      }),
-    );
-    expect(deletePack.status).toBe(200);
-    expect((await (await handler(new Request("http://local/api/archives"))).json()).packs.length).toBe(0);
     expect(readFileSync(path).length).toBeGreaterThan(0);
     const assetRes = await handler(new Request("http://local/api/assets/" + "0".repeat(64)));
     expect(assetRes.status).toBe(404);
-    void unlinkSync;
-    void writeFileSync;
   });
 
   test("tags and lifecycle metadata persist across pack deletion and re-import", async () => {
@@ -677,131 +421,4 @@ describe("archive management", () => {
     expect(missing.status).toBe(404);
   });
 
-  test("retention cleanup removes expired backup packs and keeps target packs", async () => {
-    const { dir, store } = v1Store();
-    const library = new DrizzleLibraryStore(join(dir, "lib.db"));
-    const handler = createHandler({ store, library, fullMode: true });
-    const moveRes = await handler(
-      new Request("http://local/api/move", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sourceId: "opencode-v1",
-          sessionIds: ["ses_2"],
-          retentionDays: 1,
-          rules: { toolCalls: "drop_output" },
-        }),
-      }),
-    );
-    expect(moveRes.status).toBe(200);
-    const moveBody = (await moveRes.json()) as Record<string, any>;
-    expect(moveBody.result.status).toBe("completed");
-    const backupId = moveBody.result.backupPackId;
-    const targetId = moveBody.result.targetPackId;
-    const future = Date.now() + 3 * 86400000;
-    const applyRes = await handler(
-      new Request("http://local/api/retention", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ days: 5 }),
-      }),
-    );
-    expect(applyRes.status).toBe(200);
-    const cleanupRes = await handler(
-      new Request("http://local/api/retention/cleanup", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ now: future }),
-      }),
-    );
-    const cleanup = (await cleanupRes.json()) as Record<string, any>;
-    expect(cleanup.removed).toContain(backupId);
-    expect(cleanup.kept).toContain(targetId);
-    expect(await library.getPack(backupId)).toBeNull();
-    expect(await library.getPack(targetId)).not.toBeNull();
-  });
-
-  test("async move route creates a persistent job and completes", async () => {
-    const { dir, store } = v1Store();
-    const library = new DrizzleLibraryStore(join(dir, "lib.db"));
-    const handler = createHandler({ store, library, fullMode: true });
-    const res = await handler(
-      new Request("http://local/api/move?async=1", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sourceId: "opencode-v1",
-          sessionIds: ["ses_1"],
-          rules: { reasoning: "drop" },
-        }),
-      }),
-    );
-    expect(res.status).toBe(202);
-    const payload = (await res.json()) as Record<string, any>;
-    const jobId = payload.job.id;
-    let job: Record<string, any> | null = null;
-    for (let i = 0; i < 200; i += 1) {
-      const poll = await handler(new Request(`http://local/api/jobs/${jobId}`));
-      job = ((await poll.json()) as Record<string, any>).job;
-      if (job && ["completed", "failed", "canceled"].includes(job.status)) break;
-      await Bun.sleep(10);
-    }
-    expect(job?.status).toBe("completed");
-    expect(await store.getSession("ses_1")).toBeNull();
-    expect((await library.listEvictionAudits!()).length).toBe(1);
-    const listed = (await (await handler(new Request("http://local/api/jobs"))).json()) as Record<string, any>;
-    expect(listed.jobs.some((item: any) => item.id === jobId)).toBe(true);
-  });
-
-  test("cleanup scope tags works on library packs and preserves logical ids", async () => {
-    const { dir, store } = v1Store();
-    const library = new DrizzleLibraryStore(join(dir, "lib.db"));
-    const handler = createHandler({ store, library, fullMode: true });
-    const exported = await createExporter(store).exportLibrary([store], { sessionIds: ["ses_1"] });
-    const imported = await library.importDecodedPack(
-      await new ArchiveManager({ store: library }).importer.decodeBytes(exported.bytes),
-      "tagged.mbsksacc",
-    );
-    await library.setSessionTags("opencode-v1:ses_1", ["cleanup-me"]);
-    const patch = await handler(
-      new Request(
-        `http://local/api/sessions/${encodeURIComponent(`${imported.pack.id}:ses:ses_1`)}/metadata?source=library`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ hidden: true }),
-        },
-      ),
-    );
-    expect(patch.status).toBe(200);
-    const apply = await handler(
-      new Request("http://local/api/cleanup/apply", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          packId: imported.pack.id,
-          rules: {
-            toolCalls: "drop_output",
-            reasoning: "drop",
-            scope: { tags: ["cleanup-me"] },
-          },
-        }),
-      }),
-    );
-    expect(apply.status).toBe(200);
-    const body = (await apply.json()) as Record<string, any>;
-    expect(body.ok).toBe(true);
-    expect(body.preview.removed.reasoning).toBeGreaterThan(0);
-    const updatedPack = await library.getPack(imported.pack.id);
-    expect(updatedPack?.sessionCount).toBe(2);
-    const sessions = await library.listPackSessions!(imported.pack.id);
-    expect(sessions.length).toBe(2);
-    expect(sessions.every((s) => s.logicalId === "opencode-v1:ses_1" || s.logicalId === "opencode-v1:ses_sub")).toBe(true);
-    const root = sessions.find((s) => s.id.endsWith(":ses_1"))!;
-    expect(root.tags).toContain("cleanup-me");
-    const transcript = await library.getTranscript(root.id);
-    expect(JSON.stringify(transcript)).not.toContain("reasoning needle");
-    const preservedHidden = await library.getSession(imported.pack.id + ":ses:ses_1");
-    expect(preservedHidden?.hidden).toBe(true);
-  });
 });

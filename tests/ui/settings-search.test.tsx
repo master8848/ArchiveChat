@@ -9,7 +9,6 @@ function renderSettings(activeTab: "general" | "storage" | "export" = "general")
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  queryClient.setQueryData(["retention"], { settings: { days: 7 } });
   queryClient.setQueryData(["library-stats"], { dbSizeBytes: 0 });
   const onSelectTab = mock(() => {});
   render(

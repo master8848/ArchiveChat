@@ -106,7 +106,6 @@ export class SourceHub {
         readOnly: true,
         capabilities: {
           ...readOnlyCapabilities(options.library.capabilities),
-          evict: false,
         },
       };
       const libId = this.entries.has("library")

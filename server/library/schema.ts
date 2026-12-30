@@ -19,7 +19,6 @@ export const packs = sqliteTable("packs", {
   importedAt: text("imported_at").notNull(),
   sourceMetaJson: text("source_meta_json").notNull().default("{}"),
   origin: text("origin").notNull().default("import"),
-  retentionUntil: text("retention_until"),
   cleanupJson: text("cleanup_json"),
   deletedAt: text("deleted_at"),
   importId: text("import_id"),
@@ -83,7 +82,6 @@ export const sessions = sqliteTable(
     hiddenAt: integer("hidden_at"),
     trashedAt: integer("trashed_at"),
     purgedAt: integer("purged_at"),
-    evictedAt: integer("evicted_at"),
     starred: integer("starred").notNull().default(0),
     pinned: integer("pinned").notNull().default(0),
     importedAt: text("imported_at"),
@@ -270,40 +268,6 @@ export const sessionMetadata = sqliteTable("session_metadata", {
   updatedAt: text("updated_at").notNull(),
 });
 
-export const cleanupPresets = sqliteTable("cleanup_presets", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  description: text("description").notNull().default(""),
-  version: integer("version").notNull().default(1),
-  rulesJson: text("rules_json").notNull(),
-  builtin: integer("builtin").notNull().default(0),
-  createdAt: text("created_at").notNull(),
-  updatedAt: text("updated_at").notNull(),
-});
-
-export const cleanupTransforms = sqliteTable(
-  "cleanup_transforms",
-  {
-    id: text("id").primaryKey(),
-    presetId: text("preset_id").notNull(),
-    presetVersion: integer("preset_version").notNull().default(1),
-    packId: text("pack_id"),
-    sourceHash: text("source_hash").notNull(),
-    summaryJson: text("summary_json").notNull(),
-    scopeJson: text("scope_json").notNull().default("{}"),
-    appliedAt: text("applied_at").notNull(),
-  },
-  (table) => [index("cleanup_transforms_preset_idx").on(table.presetId)],
-);
-
-export const collectionPolicies = sqliteTable("collection_policies", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  rulesJson: text("rules_json").notNull(),
-  createdAt: text("created_at").notNull(),
-  updatedAt: text("updated_at").notNull(),
-});
-
 export const jobs = sqliteTable(
   "jobs",
   {
@@ -325,33 +289,6 @@ export const jobs = sqliteTable(
   },
   (table) => [index("jobs_status_idx").on(table.status)],
 );
-
-export const evictionAudits = sqliteTable("eviction_audits", {
-  id: text("id").primaryKey(),
-  sourceId: text("source_id").notNull(),
-  adapter: text("adapter").notNull(),
-  vendor: text("vendor").notNull(),
-  sessionIdsJson: text("session_ids_json").notNull(),
-  countsJson: text("counts_json").notNull().default("{}"),
-  manifestHash: text("manifest_hash"),
-  backupPackId: text("backup_pack_id"),
-  targetPackId: text("target_pack_id"),
-  status: text("status").notNull(),
-  error: text("error"),
-  resultsJson: text("results_json").notNull().default("{}"),
-  startedAt: text("started_at").notNull(),
-  completedAt: text("completed_at"),
-});
-
-export const packRetention = sqliteTable("pack_retention", {
-  id: text("id").primaryKey(),
-  packId: text("pack_id").notNull(),
-  kind: text("kind").notNull().default("import"),
-  retainUntil: text("retain_until"),
-  status: text("status").notNull().default("active"),
-  createdAt: text("created_at").notNull(),
-  updatedAt: text("updated_at").notNull(),
-});
 
 export const imports = sqliteTable(
   "imports",

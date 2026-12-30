@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useForm } from '@tanstack/react-form';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
-  Archive,
   Download,
   HardDrive,
   LayoutGrid,
@@ -12,7 +10,6 @@ import {
   Sliders,
   X,
 } from 'lucide-react';
-import { getRetention, saveRetention } from '../../api/client';
 import { getLibraryStats } from '../../api/library';
 import type {
   Chat,
@@ -28,10 +25,6 @@ import { formatBytes } from '../../utils/format';
 import { SegmentedControl } from '../ui/Primitives';
 import { AccentPicker } from '../ui/accent-picker';
 import { Button } from '../ui/button';
-import { Field, FieldError } from '../ui/field';
-import { Input } from '../ui/input';
-import { validateRetentionDays } from '../../../shared/validation';
-import { errorMessage, Notice } from '../library/shared';
 import { ExportScreen } from './ExportScreen';
 import { StorageScreen } from './StorageScreen';
 import {
@@ -103,14 +96,6 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     description: 'Place the collapsible file-browser rail on the left or right edge.',
     targetId: settingRowId('Sidebar dock position'),
     keywords: 'layout sidebar dock rail left right position file browser',
-  },
-  {
-    tab: 'general',
-    section: 'Backup',
-    title: 'Backup pack retention',
-    description: 'Server-side retention for raw backup packs created by Move/Evict.',
-    targetId: settingRowId('Backup pack retention'),
-    keywords: 'backup retention days packs cleanup evict move',
   },
   {
     tab: 'storage',
@@ -197,14 +182,10 @@ export function SettingsScreen({
   chats: Chat[];
   onTriggerExport: (summary: string) => void;
 }) {
-  const queryClient = useQueryClient();
-  const retentionQuery = useQuery({ queryKey: ['retention'], queryFn: getRetention });
   const libraryStatsQuery = useQuery({
     queryKey: ['library-stats'],
     queryFn: getLibraryStats,
   });
-  const [retentionMessage, setRetentionMessage] = useState<string | null>(null);
-  const [retentionError, setRetentionError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [pendingTarget, setPendingTarget] = useState<string | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -225,34 +206,6 @@ export function SettingsScreen({
       return searchTerms.every((term) => haystack.includes(term));
     });
   }, [normalizedQuery]);
-
-  const saveRetentionMutation = useMutation({
-    mutationFn: (days: number) => saveRetention(days),
-    onMutate: () => {
-      setRetentionError(null);
-      setRetentionMessage(null);
-    },
-    onSuccess: async (_data, days) => {
-      setRetentionMessage(`Backup retention set to ${Math.floor(days)} day(s).`);
-      await queryClient.invalidateQueries({ queryKey: ['retention'] });
-    },
-    onError: (err) => setRetentionError(errorMessage(err)),
-  });
-
-  const retentionForm = useForm({
-    defaultValues: { backupDays: '7' },
-    onSubmit: ({ value }) => {
-      const parsed = validateRetentionDays(value.backupDays);
-      if (!parsed.ok) return;
-      saveRetentionMutation.mutate(parsed.value);
-    },
-  });
-
-  useEffect(() => {
-    if (retentionQuery.data?.settings?.days) {
-      retentionForm.setFieldValue('backupDays', String(retentionQuery.data.settings.days));
-    }
-  }, [retentionQuery.data?.settings?.days, retentionForm]);
 
   useEffect(() => {
     if (!pendingTarget) return;
@@ -412,7 +365,7 @@ export function SettingsScreen({
             <div className="space-y-8">
               <SettingsPageHeader
                 title="General"
-                description="Appearance, layout, and backup preferences for the workspace."
+                description="Appearance and layout preferences for the workspace."
               />
 
               <SettingsGroup title="Theme" icon={Palette}>
@@ -514,80 +467,7 @@ export function SettingsScreen({
                 </SettingsRow>
               </SettingsGroup>
 
-              <SettingsGroup title="Backup" icon={Archive}>
-                <SettingsRow
-                  title="Backup pack retention"
-                  description="Server-side retention for raw backup packs created by Move/Evict"
-                >
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      retentionForm.handleSubmit();
-                    }}
-                    className="flex items-start gap-2"
-                  >
-                    <retentionForm.Field
-                      name="backupDays"
-                      validators={{
-                        onChange: ({ value }) => {
-                          const parsed = validateRetentionDays(value);
-                          return parsed.ok ? undefined : parsed.error;
-                        },
-                      }}
-                    >
-                      {(field) => (
-                        <Field
-                          data-invalid={field.state.meta.errors.length > 0}
-                          className="w-24 gap-1"
-                        >
-                          <Input
-                            id="settings-backup-retention-input"
-                            type="number"
-                            min={1}
-                            value={field.state.value}
-                            onChange={(e) => field.handleChange(e.target.value)}
-                            onBlur={field.handleBlur}
-                            aria-label="Backup pack retention days"
-                            aria-invalid={field.state.meta.errors.length > 0}
-                            data-testid="settings-backup-retention-input"
-                            className="w-20"
-                          />
-                          <FieldError
-                            errors={field.state.meta.errors.map((error) => ({
-                              message:
-                                typeof error === 'string'
-                                  ? error
-                                  : error
-                                    ? String(error)
-                                    : undefined,
-                            }))}
-                          />
-                        </Field>
-                      )}
-                    </retentionForm.Field>
-                    <retentionForm.Subscribe
-                      selector={(state) => state.values.backupDays}
-                    >
-                      {(backupDays) => {
-                        const parsed = validateRetentionDays(backupDays);
-                        return (
-                          <Button
-                            type="submit"
-                            size="sm"
-                            disabled={!parsed.ok || saveRetentionMutation.isPending}
-                            data-testid="settings-backup-retention-save"
-                          >
-                            {saveRetentionMutation.isPending ? 'Saving…' : 'Save'}
-                          </Button>
-                        );
-                      }}
-                    </retentionForm.Subscribe>
-                  </form>
-                </SettingsRow>
-              </SettingsGroup>
 
-              {retentionError && <Notice>{retentionError}</Notice>}
-              {retentionMessage && <Notice kind="success">{retentionMessage}</Notice>}
             </div>
           )}
 

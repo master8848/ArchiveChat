@@ -10,11 +10,6 @@ import type {
   LibraryImportDeleteResult,
   LibraryImportPatch,
   LibraryImportRecord,
-  LibraryCleanupPreview,
-  LibraryCleanupRemoved,
-  LibraryCleanupRequest,
-  LibraryCleanupResult,
-  LibraryCleanupStats,
   LibraryPackRecord,
   LibraryPruneRequest,
   LibraryPruneResult,
@@ -51,11 +46,6 @@ export type {
   LibraryImportDeleteResult,
   LibraryImportPatch,
   LibraryImportRecord,
-  LibraryCleanupPreview,
-  LibraryCleanupRemoved,
-  LibraryCleanupRequest,
-  LibraryCleanupResult,
-  LibraryCleanupStats,
   LibraryPackRecord,
   LibraryPruneClass,
   LibraryPrunePartClass,
@@ -266,27 +256,6 @@ export interface LibraryStore extends SessionStore {
     },
   ): Promise<import("./types").SmartListRecord | null>;
   deleteSmartList?(id: string): Promise<boolean>;
-  listCleanupPresets?(): Promise<import("./types").CleanupPresetRecord[]>;
-  getCleanupPreset?(id: string): Promise<import("./types").CleanupPresetRecord | null>;
-  saveCleanupPreset?(
-    preset: Omit<import("./types").CleanupPresetRecord, "createdAt" | "updatedAt"> & {
-      createdAt?: string;
-    },
-  ): Promise<import("./types").CleanupPresetRecord>;
-  deleteCleanupPreset?(id: string): Promise<boolean>;
-  recordCleanupTransform?(
-    record: Omit<import("./types").CleanupTransformRecord, "id" | "appliedAt"> & {
-      appliedAt?: string;
-    },
-  ): Promise<import("./types").CleanupTransformRecord>;
-  listCleanupTransforms?(): Promise<import("./types").CleanupTransformRecord[]>;
-  listCollectionPolicies?(): Promise<import("./types").CollectionPolicyRecord[]>;
-  saveCollectionPolicy?(
-    policy: Omit<import("./types").CollectionPolicyRecord, "createdAt" | "updatedAt"> & {
-      createdAt?: string;
-    },
-  ): Promise<import("./types").CollectionPolicyRecord>;
-  deleteCollectionPolicy?(id: string): Promise<boolean>;
   listJobs?(): Promise<import("./types").JobRecord[]>;
   getJob?(id: string): Promise<import("./types").JobRecord | null>;
   createJob?(
@@ -308,19 +277,6 @@ export interface LibraryStore extends SessionStore {
       canceledAt: string | null;
     }>,
   ): Promise<import("./types").JobRecord | null>;
-  listEvictionAudits?(): Promise<import("./types").EvictionAuditRecord[]>;
-  createEvictionAudit?(
-    audit: Omit<import("./types").EvictionAuditRecord, "id" | "startedAt"> & { startedAt?: string },
-  ): Promise<import("./types").EvictionAuditRecord>;
-  updateEvictionAudit?(
-    id: string,
-    patch: Partial<import("./types").EvictionAuditRecord>,
-  ): Promise<import("./types").EvictionAuditRecord | null>;
-  setPackRetention?(
-    packId: string,
-    input: { kind?: string; retainUntil?: string | null; status?: string },
-  ): Promise<import("./types").JsonObject | null>;
-  listPackRetention?(): Promise<import("./types").JsonObject[]>;
   listImports?(): Promise<LibraryImportRecord[]>;
   getImport?(id: string): Promise<LibraryImportRecord | null>;
   getImportPackId?(importId: string): Promise<string | null>;
@@ -419,14 +375,6 @@ export interface LibraryStore extends SessionStore {
     request: LibraryPruneRequest,
     hooks?: LibraryTaskHooks,
   ): Promise<LibraryPruneResult>;
-  previewLibraryCleanup?(
-    request: LibraryCleanupRequest,
-    hooks?: LibraryTaskHooks,
-  ): Promise<LibraryCleanupResult>;
-  applyLibraryCleanup?(
-    request: LibraryCleanupRequest,
-    hooks?: LibraryTaskHooks,
-  ): Promise<LibraryCleanupResult>;
   searchLibrary?(request: LibrarySearchRequest): Promise<LibrarySearchResult>;
 }
 

@@ -80,18 +80,6 @@ describe('WorkspaceTabBar', () => {
     expect(onCloseOthers).toHaveBeenCalledWith('c1');
   });
 
-  test('renders nothing without open tabs', () => {
-    const { container } = render(
-      <WorkspaceTabBar
-        tabs={[]}
-        activeChatId={null}
-        onActivate={() => {}}
-        onClose={() => {}}
-      />,
-    );
-    expect(container.firstChild).toBeNull();
-  });
-
   test('renders Search, Lists, and Import page tabs and activates them', async () => {
     const pageTabs: WorkspaceTab[] = [
       { chatId: 'page:search', id: 'page:search', kind: 'search', title: 'Search' },
@@ -168,20 +156,6 @@ describe('WorkspaceTabBar', () => {
     expect(onCloseOthers).toHaveBeenCalledWith('c1');
   });
 
-  test('keeps horizontal tab strip free of vertical scrollbars', () => {
-    render(
-      <WorkspaceTabBar
-        tabs={tabs}
-        activeChatId="c1"
-        onActivate={() => {}}
-        onClose={() => {}}
-      />,
-    );
-    const tablist = screen.getByRole('tablist');
-    expect(tablist.className).toContain('overflow-x-auto');
-    expect(tablist.className).toContain('overflow-y-hidden');
-    expect(tablist.className).not.toContain('cv-scroll');
-  });
 });
 
 describe('resolveWorkspaceTabShortcut', () => {

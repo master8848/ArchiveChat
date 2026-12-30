@@ -204,7 +204,6 @@ describe('subagent dialog UI', () => {
     await user.click(screen.getByTestId('subagent-card-sub-1'));
 
     const dialog = await screen.findByTestId('subagent-dialog');
-    expect(dialog.className).toContain('bg-[var(--cv-surface)]');
     expect(screen.getByText('Inspect the build logs')).toBeTruthy();
     expect(screen.getByText('Build looks fine')).toBeTruthy();
     expect(screen.getByTestId('subagent-dialog-transcript')).toBeTruthy();

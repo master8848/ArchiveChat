@@ -4,7 +4,6 @@ import { join } from "node:path";
 import type { LibraryStore, SessionStore } from "../server/core/ports";
 import type {
   CanonicalSession,
-  EvictionAuditRecord,
   JsonObject,
   LibraryImportPatch,
   LibraryImportRecord,
@@ -69,7 +68,6 @@ type FakeSourceOptions = {
   transcripts?: Record<string, Message[]>;
   events?: Record<string, SessionEvent[]>;
   projects?: Project[];
-  evict?: boolean;
 };
 
 function fakeSource(options: FakeSourceOptions) {
@@ -87,7 +85,6 @@ function fakeSource(options: FakeSourceOptions) {
       updatedAt: 2_000,
     },
   ];
-  const evictCalls: Array<{ ids: string[]; includeSubagents?: boolean }> = [];
   const store: SessionStore = {
     id: "fake-vendor",
     label: "Fake vendor",
@@ -104,7 +101,6 @@ function fakeSource(options: FakeSourceOptions) {
       vacuum: false,
       checkpoint: false,
       live: false,
-      evict: options.evict !== false,
     },
     async listProjects(): Promise<Project[]> {
       return projects;
@@ -133,39 +129,10 @@ function fakeSource(options: FakeSourceOptions) {
     async listEvents(sessionId: string): Promise<SessionEvent[]> {
       return events[sessionId] ?? [];
     },
-    ...(options.evict !== false
-      ? {
-          async evictSessions(
-            ids: string[],
-            opts?: { includeSubagents?: boolean },
-          ): Promise<{ evicted: string[]; failed: Array<{ sessionId: string; error: string }> }> {
-            evictCalls.push({ ids: [...ids], includeSubagents: opts?.includeSubagents });
-            const evicted: string[] = [];
-            for (const id of ids) {
-              const index = sessions.findIndex((s) => s.id === id);
-              if (index < 0) {
-                continue;
-              }
-              sessions.splice(index, 1);
-              evicted.push(id);
-              if (opts?.includeSubagents !== false) {
-                const childList = children[id] ?? [];
-                for (const child of childList) {
-                  const childIndex = sessions.findIndex((s) => s.id === child.id);
-                  if (childIndex >= 0) sessions.splice(childIndex, 1);
-                }
-              }
-            }
-            return { evicted, failed: [] };
-          },
-        }
-      : {}),
   };
   return {
     store,
     sessions,
-    evictCalls,
-    hasSession: (id: string) => sessions.some((s) => s.id === id),
   };
 }
 
@@ -173,11 +140,9 @@ class FakeStreamLibrary {
   readonly imports = new Map<string, LibraryImportRecord>();
   readonly appended: Array<{ importId: string; input: StreamImportSessionInput }> = [];
   readonly packages = new Map<string, CanonicalSession[]>();
-  readonly audits: EvictionAuditRecord[] = [];
   readonly failFor = new Set<string>();
   beginCalls = 0;
   private seq = 0;
-  private auditSeq = 0;
 
   beginImport(input: {
     sourceId?: string;
@@ -287,29 +252,6 @@ class FakeStreamLibrary {
     Object.assign(record, patch);
     record.updatedAt = new Date().toISOString();
     return Promise.resolve(record);
-  }
-
-  createEvictionAudit(
-    audit: Omit<EvictionAuditRecord, "id" | "startedAt"> & { startedAt?: string },
-  ): Promise<EvictionAuditRecord> {
-    this.auditSeq += 1;
-    const created: EvictionAuditRecord = {
-      ...audit,
-      id: `audit-${this.auditSeq}`,
-      startedAt: audit.startedAt ?? new Date().toISOString(),
-    };
-    this.audits.push(created);
-    return Promise.resolve(created);
-  }
-
-  updateEvictionAudit(
-    id: string,
-    patch: Partial<EvictionAuditRecord>,
-  ): Promise<EvictionAuditRecord | null> {
-    const index = this.audits.findIndex((a) => a.id === id);
-    if (index < 0) return Promise.resolve(null);
-    this.audits[index] = { ...this.audits[index], ...patch };
-    return Promise.resolve(this.audits[index]);
   }
 
   asLibrary(): LibraryStore {
@@ -555,7 +497,6 @@ describe("StreamImportService execute", () => {
     expect(dryRun.ok).toBe(true);
     expect(library.beginCalls).toBe(0);
     expect(library.appended).toHaveLength(0);
-    expect(source.evictCalls).toHaveLength(0);
     expect(source.sessions.length).toBe(5);
   });
 
@@ -766,132 +707,6 @@ describe("StreamImportService execute", () => {
   });
 });
 
-describe("StreamImportService clear mode", () => {
-  const now = Date.UTC(2026, 5, 15, 12, 0, 0);
-
-  test("requires confirmIrreversible and evict-capable source", async () => {
-    const source = buildFixture(now);
-    const library = new FakeStreamLibrary();
-    const service = new StreamImportService();
-
-    await expect(
-      service.execute({
-        sourceStore: source.store,
-        library: library.asLibrary(),
-        mode: "clear",
-        now,
-      }),
-    ).rejects.toMatchObject({ status: 400 });
-    expect(library.beginCalls).toBe(0);
-
-    const noEvict = fakeSource({ sessions: source.sessions, evict: false });
-    await expect(
-      service.execute({
-        sourceStore: noEvict.store,
-        library: library.asLibrary(),
-        mode: "clear",
-        confirmIrreversible: true,
-        now,
-      }),
-    ).rejects.toMatchObject({ status: 403 });
-    expect(library.beginCalls).toBe(0);
-  });
-
-  test("evicts only successfully imported chats and records an audit", async () => {
-    const now = Date.now();
-    const source = buildFixture(now);
-    const library = new FakeStreamLibrary();
-    library.failFor.add("s-mid");
-    const service = new StreamImportService();
-
-    const result = await service.execute({
-      sourceStore: source.store,
-      library: library.asLibrary(),
-      mode: "clear",
-      confirmIrreversible: true,
-      now,
-    });
-
-    expect(result.status).toBe("partial");
-    expect(result.evicted?.sort()).toEqual(["s-old", "s-recent"]);
-    expect(result.evictionFailed ?? []).toHaveLength(0);
-    expect(source.evictCalls).toHaveLength(1);
-    expect([...source.evictCalls[0].ids].sort()).toEqual(["s-old", "s-recent"]);
-    expect(source.hasSession("s-mid")).toBe(true);
-    expect(source.hasSession("s-old")).toBe(false);
-    expect(source.hasSession("s-old-sub")).toBe(false);
-    expect(source.hasSession("s-recent")).toBe(false);
-    expect(library.audits).toHaveLength(1);
-    expect(library.audits[0].status).toBe("completed");
-    expect(library.audits[0].sessionIds.sort()).toEqual(["s-old", "s-recent"]);
-    expect(result.auditId).toBe(library.audits[0].id);
-    expect(result.auditSummary?.recorded).toBe(true);
-  });
-
-  test("retry in clear mode evicts newly imported chats without re-evicting prior ones", async () => {
-    const now = Date.now();
-    const source = buildFixture(now);
-    const library = new FakeStreamLibrary();
-    library.failFor.add("s-mid");
-    const service = new StreamImportService();
-
-    const first = await service.execute({
-      sourceStore: source.store,
-      library: library.asLibrary(),
-      mode: "clear",
-      confirmIrreversible: true,
-      now,
-    });
-    expect(first.status).toBe("partial");
-    expect(first.evicted?.sort()).toEqual(["s-old", "s-recent"]);
-
-    library.failFor.delete("s-mid");
-    source.evictCalls.length = 0;
-
-    const retry = await service.retry({
-      importId: first.importId!,
-      sourceStore: source.store,
-      library: library.asLibrary(),
-      mode: "clear",
-      confirmIrreversible: true,
-      now,
-    });
-    expect(retry.status).toBe("completed");
-    expect(retry.evicted?.sort()).toEqual(["s-mid", "s-old", "s-recent"]);
-    expect(source.evictCalls).toHaveLength(1);
-    expect(source.evictCalls[0].ids).toEqual(["s-mid"]);
-    expect(source.hasSession("s-mid")).toBe(false);
-    expect(library.audits).toHaveLength(1);
-    expect(library.audits[0].status).toBe("completed");
-  });
-
-  test("includes an audit summary when library has no audit methods", async () => {
-    const now = Date.now();
-    const source = buildFixture(now);
-    const baseLibrary = new FakeStreamLibrary();
-    const libraryWithoutAudits = Object.assign(Object.create(Object.getPrototypeOf(baseLibrary)), baseLibrary, {
-      createEvictionAudit: undefined,
-      updateEvictionAudit: undefined,
-    });
-    const service = new StreamImportService();
-
-    const result = await service.execute({
-      sourceStore: source.store,
-      library: libraryWithoutAudits.asLibrary(),
-      mode: "clear",
-      confirmIrreversible: true,
-      sessionIds: ["s-mid"],
-      now,
-    });
-    expect(result.status).toBe("completed");
-    expect(result.evicted).toEqual(["s-mid"]);
-    expect(result.auditId).toBeNull();
-    expect(result.auditSummary).toBeDefined();
-    expect(result.auditSummary?.recorded).toBe(false);
-    expect(result.auditSummary?.evictedRoots).toEqual(["s-mid"]);
-  });
-});
-
 describe("StreamImportService manual-only behavior", () => {
   test("exposes no scheduled execution and only writes on explicit execute", async () => {
     const now = Date.now();
@@ -906,7 +721,6 @@ describe("StreamImportService manual-only behavior", () => {
     await service.preview({ sourceStore: source.store, now });
     expect(library.beginCalls).toBe(0);
     expect(library.appended).toHaveLength(0);
-    expect(source.evictCalls).toHaveLength(0);
 
     await service.execute({ sourceStore: source.store, library: library.asLibrary(), sessionIds: ["s-mid"], now });
     expect(library.beginCalls).toBe(1);

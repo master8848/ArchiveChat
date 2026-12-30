@@ -77,18 +77,13 @@ function JobRow({
     !active &&
     (job.status === 'failed' || job.status === 'canceled' || job.status === 'stalled') &&
     [
-      'move-evict',
-      'collection-policy',
       'import-vendor',
       'prune-parts',
-      'cleanup-apply',
       'delete-session',
       'delete-sessions',
       'delete-message',
       'delete-provider',
       'delete-list',
-      'delete-pack',
-      'delete-import',
       'import-archive',
       'export-library',
       'export-session',
@@ -287,7 +282,7 @@ export function JobsTab() {
                   <Info className="h-3.5 w-3.5" />
                 </TooltipTrigger>
                 <TooltipContent>
-                  Imports, exports, cleanup/pruning, deletes and move/evict run one at a time
+                  Imports, exports, pruning and deletes run one at a time
                   from the SQLite background queue with live progress.
                 </TooltipContent>
               </Tooltip>
@@ -311,7 +306,7 @@ export function JobsTab() {
             <XCircle className="mb-2 h-5 w-5 text-[var(--cv-ink-muted)]" />
             <div className="text-sm font-medium text-[var(--cv-ink)]">No jobs yet</div>
             <div className="mt-1 text-xs text-[var(--cv-ink-muted)]">
-              Background imports and Move/Evict runs will appear here.
+              Background imports, exports, pruning and deletes will appear here.
             </div>
           </div>
         )}

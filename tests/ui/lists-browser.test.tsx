@@ -127,18 +127,6 @@ describe('lists folder browser', () => {
     expect(screen.queryByTestId('list-folder-smart:smart-pi')).toBeNull();
   });
 
-  test('has no smart list folder or search UI', () => {
-    renderLists();
-    expect(screen.queryByText(/smart/i)).toBeNull();
-    expect(screen.queryByText(/open in search/i)).toBeNull();
-    expect(screen.queryByText(/pin smart list/i)).toBeNull();
-    expect(screen.queryByText(/delete smart list/i)).toBeNull();
-
-    fireEvent.click(screen.getByText('Reading'));
-    expect(screen.queryByText('Pi chats')).toBeNull();
-    expect(screen.queryByText(/smart/i)).toBeNull();
-  });
-
   test('navigates nested lists and opens items inside them', () => {
     renderLists();
     fireEvent.click(screen.getByText('Reading'));

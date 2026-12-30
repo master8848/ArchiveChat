@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
 import { join } from "node:path";
 
 import { createDefaultRegistry, normalizeVendorName, openStore } from "../server/adapters/index";
@@ -127,28 +126,6 @@ describe("OpenCode v2 adapter and selection", () => {
     store.close?.();
   });
 
-  test("evicts only the v2 chat tree and leaves v1 tables intact", async () => {
-    const path = setupMixed();
-    const store = await openStore({ vendor: "opencode-v2", source: { kind: "sqlite", path } });
-    expect(store.capabilities.evict).toBe(true);
-
-    const result = await store.evictSessions!(["ses_v2"], { includeSubagents: true });
-    expect(result.evicted).toEqual(["ses_v2"]);
-    expect(result.failed).toEqual([]);
-    expect(await store.getSession("ses_v2")).toBeNull();
-    expect(await store.listSubagents("ses_v2")).toEqual([]);
-
-    const db = new Database(path, { readonly: true });
-    expect(db.query("SELECT COUNT(*) as c FROM session_v2").get()).toEqual({ c: 0 });
-    expect(db.query("SELECT COUNT(*) as c FROM session_message").get()).toEqual({ c: 0 });
-    expect(db.query("SELECT COUNT(*) as c FROM session_part").get()).toEqual({ c: 0 });
-    expect(
-      db.query("SELECT COUNT(*) as c FROM session WHERE id = ?").get("ses_1"),
-    ).toEqual({ c: 1 });
-    db.close();
-    store.close?.();
-  });
-
   test("v2 is read-only and exports canonical document", async () => {
     const path = setupMixed();
     const store = await openStore({ vendor: "opencode-v2", source: { kind: "sqlite", path } });
@@ -174,10 +151,6 @@ describe("OpenCode v2 adapter and selection", () => {
       new Request("http://localhost/api/vacuum", { method: "POST" }),
     );
     expect(maintenance.status).toBe(403);
-
-    const eventsResponse = await handler(new Request("http://localhost/api/events"));
-    const events = (await eventsResponse.json()) as Record<string, unknown>;
-    expect(events.available).toBe(false);
 
     const exportResponse = await handler(
       new Request("http://localhost/api/sessions/ses_v2/export?format=json"),

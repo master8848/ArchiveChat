@@ -347,7 +347,6 @@ export class OpenCodeV2Store implements SessionStore {
     vacuum: false,
     checkpoint: false,
     live: true,
-    evict: true,
   };
 
   private readonly db: Database;
@@ -759,83 +758,6 @@ export class OpenCodeV2Store implements SessionStore {
     };
   }
 
-  async evictSessions(
-    sessionIds: string[],
-    options?: { includeSubagents?: boolean },
-  ): Promise<{ evicted: string[]; failed: Array<{ sessionId: string; error: string }> }> {
-    const targetDb = new Database(this.dbPath);
-    targetDb.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
-    const evicted: string[] = [];
-    const failed: Array<{ sessionId: string; error: string }> = [];
-    try {
-      const hasTable = (name: string) =>
-        Boolean(
-          targetDb
-            .query<{ name: string }, SQLQueryBindings[]>(
-              "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
-            )
-            .get(name),
-        );
-      if (!hasTable("session_v2")) throw new StoreError("OpenCode v2 session table missing", 400);
-      const hasMessage = hasTable("session_message");
-      const hasPart = hasTable("session_part");
-      const optionalSessionTables = ["session_inbox", "session_pending"].filter(hasTable);
-      const childStmt = targetDb.query<{ id: string }, SQLQueryBindings[]>(
-        "SELECT id FROM session_v2 WHERE parent_id = ?",
-      );
-      const sessionExists = targetDb.query<{ id: string }, SQLQueryBindings[]>(
-        "SELECT id FROM session_v2 WHERE id = ?",
-      );
-      const includeSubagents = options?.includeSubagents !== false;
-      for (const rootId of sessionIds) {
-        try {
-          if (!sessionExists.get(rootId)) {
-            failed.push({ sessionId: rootId, error: "Session not found" });
-            continue;
-          }
-          const tree = new Set<string>([rootId]);
-          if (includeSubagents) {
-            const queue = [rootId];
-            while (queue.length) {
-              const current = queue.shift() as string;
-              for (const child of childStmt.all(current)) {
-                if (tree.has(child.id)) continue;
-                tree.add(child.id);
-                queue.push(child.id);
-              }
-            }
-          }
-          const run = targetDb.transaction((ids: string[]) => {
-            for (const id of ids) {
-              if (hasPart) targetDb.query("DELETE FROM session_part WHERE session_id = ?").run(id);
-              if (hasMessage) {
-                targetDb.query("DELETE FROM session_message WHERE session_id = ?").run(id);
-              }
-              for (const table of optionalSessionTables) {
-                targetDb.query(`DELETE FROM ${table} WHERE session_id = ?`).run(id);
-              }
-              targetDb.query("DELETE FROM session_v2 WHERE id = ?").run(id);
-            }
-          });
-          run(Array.from(tree));
-          evicted.push(rootId);
-        } catch (error) {
-          failed.push({
-            sessionId: rootId,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-      }
-      try {
-        targetDb.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-      } catch {
-        /* best effort */
-      }
-    } finally {
-      targetDb.close();
-    }
-    return { evicted, failed };
-  }
 
   close(): void {
     try {

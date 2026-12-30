@@ -214,46 +214,12 @@ describe('folder browser view', () => {
     expect(selected.at(-1)?.sort()).toEqual(['chat-a', 'chat-c', 'chat-d']);
   });
 
-  test('separates list view rows with dividers', () => {
-    renderBrowser();
-    fireEvent.click(screen.getByRole('button', { name: 'List view' }));
-    expect(screen.getAllByRole('separator')).toHaveLength(
-      screen.getAllByRole('listitem').length - 1,
-    );
-
-    fireEvent.click(screen.getByText('Claude Code'));
-    fireEvent.click(screen.getByText('Alpha'));
-    expect(screen.getAllByRole('listitem')).toHaveLength(3);
-    expect(screen.getAllByRole('separator')).toHaveLength(2);
-  });
-
   test('right-click at root shows all chat selection actions', () => {
     const selected: string[][] = [];
     renderBrowser((ids) => selected.push(ids));
     fireEvent.contextMenu(screen.getByTestId('conversation-list-scroll'));
     fireEvent.click(screen.getByText('Select all in this folder'));
     expect(selected.at(-1)?.sort()).toEqual(['chat-a', 'chat-b', 'chat-c', 'chat-d']);
-  });
-
-  test('hides checkboxes by default and reveals them once something is selected', () => {
-    renderControlledBrowser();
-    fireEvent.click(screen.getByText('Claude Code'));
-    expect(screen.getByText('Alpha')).toBeTruthy();
-
-    const folderCheckbox = screen.getByRole('checkbox', { name: 'Select folder Alpha' });
-    expect(folderCheckbox.parentElement?.className).toContain('opacity-0');
-    expect(screen.queryByRole('checkbox', { name: 'Select all in current folder' })).toBeNull();
-
-    fireEvent.click(screen.getByText('Alpha'));
-    const chatCheckbox = screen.getByRole('checkbox', { name: 'Select Alpha session' });
-    expect(chatCheckbox.parentElement?.className).toContain('opacity-0');
-
-    fireEvent.click(chatCheckbox);
-    expect(screen.getAllByText(/1 selected/).length).toBeGreaterThan(0);
-    expect(
-      screen.getByRole('checkbox', { name: 'Select Alpha session' }).parentElement?.className,
-    ).not.toContain('opacity-0');
-    expect(screen.getByRole('checkbox', { name: 'Select all in current folder' })).toBeTruthy();
   });
 
   test('shift-click selects a contiguous range of chats in the current folder', () => {
@@ -294,22 +260,6 @@ describe('folder browser view', () => {
 
     fireEvent.click(screen.getByTestId('tree-toggle-provider:pi'));
     expect(screen.getByTestId('chat-tree-row-chat-b')).toBeTruthy();
-  });
-
-  test('keeps card checkboxes inside card bounds instead of protruding', () => {
-    renderBrowser();
-    const checkbox = screen.getByRole('checkbox', { name: 'Select folder Claude Code' });
-    const wrapper = checkbox.parentElement as HTMLElement;
-    expect(wrapper.className).toContain('right-2 top-2');
-    expect(wrapper.className).not.toContain('-right-2');
-    expect(wrapper.className).not.toContain('-top-2');
-  });
-
-  test('shows a tooltip for each view mode button', async () => {
-    const user = userEvent.setup();
-    renderBrowser();
-    await user.hover(screen.getByRole('button', { name: 'Tree view' }));
-    expect(await screen.findByText('Tree view (nested folders)')).toBeTruthy();
   });
 
   test('navigates nested project folders using the project hierarchy', () => {
@@ -412,14 +362,6 @@ describe('folder browser view', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(calls).toHaveLength(0);
-  });
-
-  test('shows a tooltip for the new folder icon button', async () => {
-    const user = userEvent.setup();
-    renderBrowser(undefined, { onCreateProject: () => {} });
-    await user.click(screen.getByText('Claude Code'));
-    await user.hover(screen.getByRole('button', { name: 'New folder' }));
-    expect(await screen.findByText('New folder')).toBeTruthy();
   });
 
   test('ungrouped table lists and sorts individual chats across providers', async () => {

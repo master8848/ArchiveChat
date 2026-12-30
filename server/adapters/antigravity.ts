@@ -1,5 +1,5 @@
 import { Database, type SQLQueryBindings } from "bun:sqlite";
-import { existsSync, rmSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -440,8 +440,6 @@ export class AntigravityStore implements SessionStore {
     vacuum: false,
     checkpoint: false,
     live: true,
-    evict: true,
-    evictAlpha: true,
   };
 
   private readonly root: string;
@@ -748,128 +746,6 @@ export class AntigravityStore implements SessionStore {
     };
   }
 
-  async evictSessions(
-    sessionIds: string[],
-    options?: { includeSubagents?: boolean },
-  ): Promise<{ evicted: string[]; failed: Array<{ sessionId: string; error: string }> }> {
-    const evicted: string[] = [];
-    const failed: Array<{ sessionId: string; error: string }> = [];
-    const includeSubagents = options?.includeSubagents !== false;
-    const writeDb = new Database(this.summariesDbPath);
-    writeDb.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
-    try {
-      const hasTable = (name: string) =>
-        Boolean(
-          writeDb
-            .query<{ name: string }, SQLQueryBindings[]>(
-              "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
-            )
-            .get(name),
-        );
-      const hasSummaries = hasTable("conversation_summaries");
-      const hasParents = hasTable("conversation_parents");
-      const hasFts = hasTable("conversations_fts");
-      if (!hasSummaries) throw new StoreError("Antigravity summaries table missing", 400);
-      const summaryExists = writeDb.query<{ conversation_id: string }, SQLQueryBindings[]>(
-        "SELECT conversation_id FROM conversation_summaries WHERE conversation_id = ?",
-      );
-      const childByParent = writeDb.query<{ conversation_id: string }, SQLQueryBindings[]>(
-        "SELECT conversation_id FROM conversation_summaries WHERE parent_conversation_id = ?",
-      );
-      const childBySpawner = writeDb.query<{ conversation_id: string }, SQLQueryBindings[]>(
-        "SELECT conversation_id FROM conversation_summaries WHERE spawner_conversation_id = ?",
-      );
-      const childByParents = hasParents
-        ? writeDb.query<{ conversation_id: string }, SQLQueryBindings[]>(
-            "SELECT conversation_id FROM conversation_parents WHERE parent_id = ?",
-          )
-        : null;
-      for (const rootId of sessionIds) {
-        try {
-          const rootDbPath = safeChildPath(this.conversationsDir, `${rootId}.db`);
-          if (!summaryExists.get(rootId) && !existsSync(rootDbPath)) {
-            failed.push({ sessionId: rootId, error: "Conversation not found" });
-            continue;
-          }
-          const tree = new Set<string>([rootId]);
-          if (includeSubagents) {
-            const queue = [rootId];
-            while (queue.length) {
-              const current = queue.shift() as string;
-              const children = [
-                ...childByParent.all(current),
-                ...childBySpawner.all(current),
-                ...(childByParents ? childByParents.all(current) : []),
-              ];
-              for (const child of children) {
-                if (!child.conversation_id || tree.has(child.conversation_id)) continue;
-                safeChildPath(this.conversationsDir, `${child.conversation_id}.db`);
-                tree.add(child.conversation_id);
-                queue.push(child.conversation_id);
-              }
-            }
-          }
-          const run = writeDb.transaction((ids: string[]) => {
-            for (const id of ids) {
-              if (hasFts) {
-                writeDb.query("DELETE FROM conversations_fts WHERE conversation_id = ?").run(id);
-              }
-              if (hasParents) {
-                writeDb
-                  .query(
-                    "DELETE FROM conversation_parents WHERE conversation_id = ? OR parent_id = ?",
-                  )
-                  .run(id, id);
-              }
-              writeDb
-                .query("DELETE FROM conversation_summaries WHERE conversation_id = ?")
-                .run(id);
-            }
-          });
-          run(Array.from(tree));
-          let cleanupError: string | null = null;
-          for (const id of tree) {
-            try {
-              const dbPath = safeChildPath(this.conversationsDir, `${id}.db`);
-              for (const suffix of ["", "-wal", "-shm", "-journal"]) {
-                rmSync(`${dbPath}${suffix}`, { force: true });
-              }
-              const annotation = safeChildPath(join(this.root, "annotations"), `${id}.pbtxt`);
-              rmSync(annotation, { force: true });
-              const brainDir = safeChildPath(join(this.root, "brain"), id);
-              rmSync(brainDir, { recursive: true, force: true });
-              this.transcriptCache.delete(id);
-            } catch (error) {
-              if (!cleanupError) {
-                cleanupError = error instanceof Error ? error.message : String(error);
-              }
-            }
-          }
-          if (cleanupError) {
-            failed.push({
-              sessionId: rootId,
-              error: `Index deleted, but artifact cleanup failed: ${cleanupError}`,
-            });
-          } else {
-            evicted.push(rootId);
-          }
-        } catch (error) {
-          failed.push({
-            sessionId: rootId,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-      }
-      try {
-        writeDb.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-      } catch {
-        /* best effort */
-      }
-    } finally {
-      writeDb.close();
-    }
-    return { evicted, failed };
-  }
 
   close(): void {
     try {

@@ -30,8 +30,6 @@ export type Capabilities = {
   vacuum: boolean;
   checkpoint: boolean;
   live: boolean;
-  evict?: boolean;
-  evictAlpha?: boolean;
 };
 
 export type Project = {
@@ -60,7 +58,7 @@ export type SessionBranch = {
   messages: Message[];
 };
 
-export type SessionLifecycle = "imported" | "evicted" | "hidden" | "trashed" | "purged";
+export type SessionLifecycle = "imported" | "hidden" | "trashed" | "purged";
 
 export type Session = {
   id: string;
@@ -501,50 +499,6 @@ export type CleanupTransformSummary = {
   sourceSnapshotHash: string;
 };
 
-export type LibraryCleanupRequest = {
-  packId?: string;
-  sessionIds?: string[];
-  projectIds?: string[];
-  rules: CleanupRules;
-  presetId?: string;
-  presetName?: string;
-  presetVersion?: number;
-  preview?: boolean;
-  recordTransform?: boolean;
-  now?: number;
-};
-
-export type LibraryCleanupStats = {
-  sessions: number;
-  messages: number;
-  events: number;
-  assets: number;
-  bytes: number;
-};
-
-export type LibraryCleanupRemoved = {
-  toolCalls: number;
-  reasoning: number;
-  messages: number;
-  events: number;
-  assets: number;
-  subagentMessages: number;
-};
-
-export type LibraryCleanupPreview = {
-  before: LibraryCleanupStats;
-  after: LibraryCleanupStats;
-  removed: LibraryCleanupRemoved;
-  operations: string[];
-};
-
-export type LibraryCleanupResult = {
-  preview: LibraryCleanupPreview;
-  summary: CleanupTransformSummary;
-  previewOnly: boolean;
-  transformRecordId?: string;
-};
-
 export type MbsksaccManifest = {
   format: "mbsksacc";
   formatVersion: 1;
@@ -600,7 +554,6 @@ export type LibraryPackRecord = {
   importedAt: string;
   sourceMeta: JsonObject;
   origin?: string;
-  retentionUntil?: string | null;
   cleanup?: CleanupTransformSummary | null;
   deletedAt?: string | null;
   importId?: string | null;
@@ -824,11 +777,6 @@ export type ValidationIssue = {
   recordIndex?: number;
 };
 
-export type SessionEvictionResult = {
-  evicted: string[];
-  failed: Array<{ sessionId: string; error: string }>;
-};
-
 export type LibraryTag = {
   id: string;
   name: string;
@@ -880,53 +828,6 @@ export type LibrarySessionMetadata = {
   updatedAt: string;
   tags: string[];
   provenance: JsonObject;
-};
-
-export type CleanupPresetRecord = {
-  id: string;
-  name: string;
-  description: string;
-  version: number;
-  rules: CleanupRules;
-  builtin: boolean;
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type CleanupTransformRecord = {
-  id: string;
-  presetId: string;
-  presetVersion: number;
-  packId: string | null;
-  sourceHash: string;
-  summary: CleanupTransformSummary;
-  scope: JsonObject;
-  appliedAt: string;
-};
-
-export type CollectionPolicyRecord = {
-  id: string;
-  name: string;
-  rules: JsonObject;
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type EvictionAuditRecord = {
-  id: string;
-  sourceId: string;
-  adapter: string;
-  vendor: string;
-  sessionIds: string[];
-  counts: JsonObject;
-  manifestHash: string | null;
-  backupPackId: string | null;
-  targetPackId: string | null;
-  status: string;
-  error: string | null;
-  results: JsonObject;
-  startedAt: string;
-  completedAt: string | null;
 };
 
 export type JobStatus = "queued" | "running" | "completed" | "failed" | "canceled" | "stalled";
@@ -1049,11 +950,6 @@ export type SessionStore = {
     checkpointedPages: number;
     walSize: number;
   }>;
-
-  evictSessions?(
-    sessionIds: string[],
-    options?: { includeSubagents?: boolean },
-  ): Promise<SessionEvictionResult>;
 
   close?(): void;
 };

@@ -535,40 +535,43 @@ export function SidebarBrowser({
             </div>
 
             {sources && sources.length > 0 && onSwitchSource && (
-              <div className="px-2 pb-2">
-                <select
-                  aria-label="Active source"
-                  data-testid="source-switcher"
-                  value={activeSourceId ?? ''}
-                  disabled={switchingSource}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    if (next) onSwitchSource(next);
-                  }}
-                  className="h-7 w-full rounded-md border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] px-1.5 text-[11px] text-[var(--cv-ink)] focus:border-[var(--cv-accent)] focus:outline-none disabled:opacity-60 cursor-pointer"
-                >
-                  {sources.map((source) => {
-                    const label = source.label ?? source.vendor ?? source.id;
-                    const suffix =
-                      source.available === false
-                        ? ' · unavailable'
-                        : source.kind === 'library'
-                          ? ' · library'
-                          : source.kind === 'archive'
-                            ? ' · archive'
-                            : '';
-                    return (
-                      <option
-                        key={source.id}
-                        value={source.id}
-                        disabled={source.available === false && source.id !== activeSourceId}
-                      >
-                        {label}
-                        {suffix}
-                      </option>
-                    );
-                  })}
-                </select>
+              <div className="space-y-0.5 px-1 pb-2" data-testid="source-switcher">
+                {sources.map((source) => {
+                  const label = source.label ?? source.vendor ?? source.id;
+                  const active = source.id === activeSourceId;
+                  const kindLabel =
+                    source.kind === 'library'
+                      ? 'library'
+                      : source.kind === 'archive'
+                        ? 'archive'
+                        : source.vendor ?? '';
+                  return (
+                    <button
+                      key={source.id}
+                      type="button"
+                      title={source.path ?? label}
+                      disabled={switchingSource || (source.available === false && !active)}
+                      onClick={() => onSwitchSource(source.id)}
+                      className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors cursor-pointer disabled:opacity-45 ${
+                        active
+                          ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
+                          : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        {active ? (
+                          <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                        ) : (
+                          <Folder className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span className="truncate font-medium">{label}</span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-[var(--cv-ink-subtle)]">
+                        {source.available === false ? 'offline' : active ? visibleChats.length : kindLabel}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             )}
 

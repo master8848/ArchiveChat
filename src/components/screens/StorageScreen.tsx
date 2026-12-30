@@ -64,7 +64,7 @@ export function StorageScreen({
             {formatBytes(stats.totalCompressedBytes)}
           </div>
           <div className="mt-1 text-xs text-[var(--cv-ink-subtle)] tabular-nums">
-            {stats.liveChats} active · {stats.coldChats} cold
+            {stats.liveChats} active
           </div>
         </div>
 
@@ -363,14 +363,6 @@ export function StorageScreen({
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onToggleTier(chat.chat_id)}
-                          className="inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] whitespace-nowrap cursor-pointer"
-                        >
-                          <Snowflake className="h-3 w-3" />
-                          <span>{chat.tier === 'cold' ? 'Set Active' : 'Archive Cold'}</span>
-                        </button>
                         <button
                           type="button"
                           onClick={() => onOpenChat(chat.chat_id)}

@@ -66,13 +66,14 @@ export function VendorImportPanel({
 
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [ageDays, setAgeDays] = useState('7');
+  const [ageDays, setAgeDays] = useState('0');
   const [mode, setMode] = useState<'copy' | 'clear'>('copy');
   const [presetId, setPresetId] = useState('');
   const [asyncMode, setAsyncMode] = useState(true);
   const [preview, setPreview] = useState<any | null>(null);
   const [result, setResult] = useState<any | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [selectedSessionIds, setSelectedSessionIds] = useState<string[]>([]);
 
   const vendorSources = useMemo(() => {
     const sources = configQuery.data?.sources ?? [];
@@ -91,8 +92,10 @@ export function VendorImportPanel({
     if (selectedId) body.sourceId = selectedId;
     const age = Number(ageDays);
     if (Number.isFinite(age) && age > 0) body.olderThanDays = age;
+    else body.includeAll = true;
     if (presetId) body.presetId = presetId;
     body.mode = mode;
+    if (selectedSessionIds.length > 0) body.sessionIds = selectedSessionIds;
     return body;
   };
 
@@ -103,7 +106,17 @@ export function VendorImportPanel({
       setPreview(null);
       setResult(null);
     },
-    onSuccess: (payload) => setPreview(payload),
+    onSuccess: (payload) => {
+      setPreview(payload);
+      const entries = Array.isArray(payload?.preflight?.entries)
+        ? payload.preflight.entries
+        : [];
+      setSelectedSessionIds(
+        entries
+          .filter((entry: { eligible?: boolean; rootId?: string }) => entry.eligible && entry.rootId)
+          .map((entry: { rootId: string }) => entry.rootId),
+      );
+    },
     onError: (err) => setError(errorMessage(err)),
   });
 
@@ -129,6 +142,7 @@ export function VendorImportPanel({
     setPreview(null);
     setResult(null);
     setError(null);
+    setSelectedSessionIds([]);
   };
 
   const resetSelection = () => {
@@ -136,6 +150,7 @@ export function VendorImportPanel({
     setPreview(null);
     setResult(null);
     setError(null);
+    setSelectedSessionIds([]);
   };
 
   if (pendingFile) {
@@ -266,7 +281,7 @@ export function VendorImportPanel({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-xs">
             <span className="block font-medium text-[var(--cv-ink-muted)]">
-              Older than (days)
+              Older than (days, 0 = all)
             </span>
             <input
               type="number"
@@ -356,7 +371,13 @@ export function VendorImportPanel({
           </button>
           <button
             type="button"
-            disabled={runMutation.isPending}
+            disabled={
+              runMutation.isPending ||
+              (Boolean(preview) &&
+                Array.isArray(preflight?.entries) &&
+                preflight!.entries.length > 0 &&
+                selectedSessionIds.length === 0)
+            }
             onClick={() => {
               if (mode === 'clear') {
                 const ok = window.confirm(
@@ -418,26 +439,76 @@ export function VendorImportPanel({
             </div>
 
             {preflight?.entries?.length ? (
-              <div className="max-h-64 divide-y divide-[var(--cv-border)] overflow-auto rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/30">
-                {preflight.entries.slice(0, 200).map((entry) => (
-                  <div
-                    key={entry.rootId}
-                    className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
-                  >
-                    <span className="min-w-0 truncate font-medium text-[var(--cv-ink)]">
-                      {(entry as { title?: string | null }).title || entry.rootId}
-                    </span>
-                    {entry.eligible ? (
-                      <span className="shrink-0 font-mono text-[10px] text-[var(--cv-live)]">
-                        eligible
-                      </span>
-                    ) : (
-                      <span className="shrink-0 font-mono text-[10px] text-[var(--cv-ink-subtle)]">
-                        {entry.reason ?? 'skipped'}
-                      </span>
-                    )}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-[var(--cv-ink)]">
+                    Select chats to import ({selectedSessionIds.length} selected)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedSessionIds(
+                          (preflight.entries ?? [])
+                            .filter((entry) => entry.eligible)
+                            .map((entry) => entry.rootId),
+                        )
+                      }
+                      className="rounded-md border border-[var(--cv-border)] px-2 py-1 text-[11px] text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+                    >
+                      Select all
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSessionIds([])}
+                      className="rounded-md border border-[var(--cv-border)] px-2 py-1 text-[11px] text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+                    >
+                      Clear
+                    </button>
                   </div>
-                ))}
+                </div>
+                <div className="max-h-64 divide-y divide-[var(--cv-border)] overflow-auto rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/30">
+                  {(preflight.entries ?? []).slice(0, 200).map((entry) => {
+                    const checked = selectedSessionIds.includes(entry.rootId);
+                    const title = (entry as { title?: string | null }).title || entry.rootId;
+                    return (
+                      <label
+                        key={entry.rootId}
+                        className={`flex items-center justify-between gap-3 px-3 py-2 text-xs ${
+                          entry.eligible ? 'cursor-pointer hover:bg-[var(--cv-surface-tonal)]' : 'opacity-60'
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <input
+                            type="checkbox"
+                            disabled={!entry.eligible}
+                            checked={entry.eligible && checked}
+                            onChange={(e) =>
+                              setSelectedSessionIds((prev) =>
+                                e.target.checked
+                                  ? Array.from(new Set([...prev, entry.rootId]))
+                                  : prev.filter((id) => id !== entry.rootId),
+                              )
+                            }
+                            className="h-3.5 w-3.5 rounded accent-[var(--cv-accent)]"
+                          />
+                          <span className="min-w-0 truncate font-medium text-[var(--cv-ink)]">
+                            {title}
+                          </span>
+                        </span>
+                        {entry.eligible ? (
+                          <span className="shrink-0 font-mono text-[10px] text-[var(--cv-live)]">
+                            eligible
+                          </span>
+                        ) : (
+                          <span className="shrink-0 font-mono text-[10px] text-[var(--cv-ink-subtle)]">
+                            {entry.reason ?? 'skipped'}
+                          </span>
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
             ) : null}
 

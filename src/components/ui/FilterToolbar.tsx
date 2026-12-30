@@ -168,7 +168,7 @@ export function FilterToolbar({
       const v = raw.slice(colonIdx + 1).trim();
       if (
         v &&
-        ['provider', 'tag', 'project', 'tier', 'is', 'has', 'before', 'after'].includes(k)
+        ['provider', 'tag', 'project', 'is', 'has', 'before', 'after'].includes(k)
       ) {
         if (k === 'before') {
           onSetDateTokens(afterDate || undefined, v);
@@ -554,32 +554,6 @@ export function FilterToolbar({
                     })}
                   </div>
                 )}
-
-                {/* Bottom Cold archive toggle inside popover */}
-                <div className="border-t border-[var(--cv-border)] pt-2.5">
-                  <button
-                    type="button"
-                    onClick={onToggleIncludeCold}
-                    data-testid="filter-toggle-cold"
-                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
-                      includeCold
-                        ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
-                        : 'bg-[var(--cv-surface-tonal)]/60 text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)]'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Snowflake className="h-3.5 w-3.5" />
-                      <span>Include Cold archive</span>
-                    </span>
-                    <span className="font-mono text-[10px]">
-                      {includeCold
-                        ? 'On'
-                        : skippedColdCount > 0
-                          ? `+${skippedColdCount} hidden`
-                          : 'Off'}
-                    </span>
-                  </button>
-                </div>
               </div>
             </div>
           )}

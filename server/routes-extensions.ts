@@ -405,7 +405,7 @@ async function resolveCollectionPolicy(
       raw.strategy === "age" ||
       raw.selection === "age";
     const hasBodySelection = Boolean(sessionIds && sessionIds.length);
-    if (scope.olderThanDays === undefined && (ageBased || (!hasSelectionScope && !hasBodySelection))) {
+    if (raw.includeAll !== true && scope.olderThanDays === undefined && (ageBased || (!hasSelectionScope && !hasBodySelection))) {
       rules = { ...rules, scope: { ...scope, olderThanDays: 7 } };
     }
   }
@@ -1304,7 +1304,7 @@ async function handleMoveAndExportRoutes(
       scope.tags = body.tags.filter((tag): tag is string => typeof tag === "string");
     }
     const ageDays = body.olderThanDays ?? body.ageDays;
-    if (typeof ageDays === "number" && Number.isFinite(ageDays)) {
+    if (typeof ageDays === "number" && Number.isFinite(ageDays) && ageDays > 0) {
       scope.olderThanDays = ageDays;
     }
     if (body.includeSubagents !== undefined) {

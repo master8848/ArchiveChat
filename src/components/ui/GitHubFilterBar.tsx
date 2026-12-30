@@ -111,32 +111,12 @@ export function GitHubFilterBar({
           .filter((s) => s.insertValue!.toLowerCase().includes(rawVal));
       }
 
-      if (rawKey === 'tier') {
-        return [
-          {
-            kind: 'value' as const,
-            insertKey: 'tier' as const,
-            insertValue: 'live',
-            label: 'tier:live',
-            description: 'Included in instant search',
-          },
-          {
-            kind: 'value' as const,
-            insertKey: 'tier' as const,
-            insertValue: 'cold',
-            label: 'tier:cold',
-            description: 'Compressed cold archive',
-          },
-        ].filter((s) => s.insertValue!.includes(rawVal));
-      }
-
       if (rawKey === 'is') {
         return [
           { value: 'ascii', desc: 'Contains ASCII diagrams or tables' },
           { value: 'non-ascii', desc: 'Exclude ASCII-heavy chats' },
           { value: 'pinned', desc: 'Pinned conversations' },
           { value: 'hidden', desc: 'Hidden from default view' },
-          { value: 'cold', desc: 'Hard-archived (Cold tier)' },
           { value: 'stub', desc: 'Contains dropped metadata stubs' },
         ]
           .filter((o) => o.value.includes(rawVal))
@@ -230,7 +210,7 @@ export function GitHubFilterBar({
       const v = raw.slice(colonIdx + 1).trim();
       if (
         v &&
-        ['provider', 'tag', 'project', 'tier', 'is', 'has'].includes(k)
+        ['provider', 'tag', 'project', 'is', 'has'].includes(k)
       ) {
         onAddToken({ key: k as FilterKey, value: v });
         onChangeFreeText('');
@@ -326,32 +306,6 @@ export function GitHubFilterBar({
             Clear
           </button>
         )}
-
-        <div className="h-4 w-px bg-[var(--cv-border)] mx-0.5" />
-
-        <button
-          type="button"
-          onClick={onToggleIncludeCold}
-          data-testid="filter-toggle-cold"
-          title={
-            includeCold
-              ? 'Deep search active (includes Cold archive)'
-              : 'Instant search (excludes Cold archive)'
-          }
-          className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            includeCold
-              ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
-              : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
-          }`}
-        >
-          <Snowflake className="h-3 w-3" />
-          <span>{includeCold ? 'Deep +Cold' : 'Instant'}</span>
-          {!includeCold && skippedColdCount > 0 && (
-            <span className="font-mono text-[10px] text-[var(--cv-accent)]">
-              +{skippedColdCount}
-            </span>
-          )}
-        </button>
       </div>
 
       {/* Suggestion Popup */}

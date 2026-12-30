@@ -426,9 +426,6 @@ export function sessionToChat(
     raw.contains_ascii === true ||
     false;
   const asciiRatioRaw = Number(raw.ascii_ratio ?? raw.asciiRatio ?? 0);
-  const tierValue =
-    raw.tier === 'cold' || lifecycle === 'cold' || lifecycle === 'evicted' ? 'cold' : 'live';
-
   return {
     chat_id: encodeChatId(sourceId, session.id),
     title: session.title || 'Untitled',
@@ -442,7 +439,7 @@ export function sessionToChat(
     import_tags: Array.isArray(tags) ? tags : [],
     created_at: createdIso,
     imported_at: toIso(importedMs, createdMs),
-    tier: tierValue satisfies ChatTier,
+    tier: 'live',
     hidden,
     trashed,
     trashed_at: trashed ? toIso(session.updatedAt ?? createdMs, createdMs) : undefined,
@@ -636,8 +633,14 @@ export function useVault() {
       setSourceResolved(true);
       return;
     }
+    const librarySource = sources.find(
+      (source) =>
+        source.available !== false &&
+        (source.kind === 'library' || String(source.vendor ?? '').toLowerCase() === 'library'),
+    );
     const serverActive = sourcesQuery.data?.activeSourceId;
     const candidate =
+      (librarySource ? librarySource.id : null) ??
       (serverActive && sources.some((source) => source.id === serverActive)
         ? serverActive
         : null) ??

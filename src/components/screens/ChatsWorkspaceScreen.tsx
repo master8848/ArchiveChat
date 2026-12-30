@@ -1587,18 +1587,6 @@ export function ChatsWorkspaceScreen({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onToggleTier(selectedChat.chat_id)}
-                  className="flex w-full items-center gap-2 rounded-lg border border-[var(--cv-border)] px-3 py-2 text-xs font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
-                >
-                  <Snowflake className="h-3.5 w-3.5 text-[var(--cv-accent)]" />
-                  <span>
-                    {selectedChat.tier === 'cold'
-                      ? 'Restore to Live tier'
-                      : 'Archive to Cold'}
-                  </span>
-                </button>
-                <button
-                  type="button"
                   onClick={() => onToggleHidden(selectedChat.chat_id)}
                   className="flex w-full items-center gap-2 rounded-lg border border-[var(--cv-border)] px-3 py-2 text-xs font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
                 >
@@ -1734,18 +1722,6 @@ export function ChatsWorkspaceScreen({
                 </option>
               ))}
             </select>
-
-            <button
-              type="button"
-              onClick={() => {
-                onBulkSetTier(selectedIds, 'cold');
-                setSelectedIds([]);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--cv-border)] bg-[var(--cv-surface)] px-3 py-1.5 text-xs font-medium text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
-            >
-              <Snowflake className="h-3.5 w-3.5" />
-              <span>Archive Cold</span>
-            </button>
             <button
               type="button"
               onClick={() => {
@@ -1897,17 +1873,6 @@ export function ChatsWorkspaceScreen({
                             ·
                           </span>
                           <span className="truncate">{chat.project_name}</span>
-                          {chat.tier === 'cold' && (
-                            <>
-                              <span className="text-[var(--cv-ink-subtle)]" aria-hidden="true">
-                                ·
-                              </span>
-                              <span className="inline-flex items-center gap-1 text-[var(--cv-accent-ink)]">
-                                <Snowflake className="h-3 w-3" />
-                                Cold
-                              </span>
-                            </>
-                          )}
                           {chat.hidden && (
                             <>
                               <span className="text-[var(--cv-ink-subtle)]" aria-hidden="true">
@@ -2053,20 +2018,6 @@ export function ChatsWorkspaceScreen({
                                 >
                                   <Info className="h-3 w-3 text-[var(--cv-ink-muted)]" />
                                   <span>Details & edit</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setOpenRowMenuId(null);
-                                    onToggleTier(chat.chat_id);
-                                  }}
-                                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
-                                >
-                                  <Snowflake className="h-3 w-3 text-[var(--cv-ink-muted)]" />
-                                  <span>
-                                    {chat.tier === 'cold' ? 'Move to Live' : 'Archive Cold'}
-                                  </span>
                                 </button>
                                 <button
                                   type="button"

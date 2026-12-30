@@ -1,17 +1,19 @@
 import { useMemo, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { Download, FolderTree, FileArchive } from 'lucide-react';
+import { Download, FileArchive, FileText } from 'lucide-react';
 import {
   downloadBlob,
   exportLibraryArchive,
   exportSessionFile,
 } from '../../api/client';
+import { decodeChatId } from '../../state/vault';
 import type { Chat } from '../../types/vault';
-import { formatBytes, getChatByteTotals } from '../../utils/format';
-import { SegmentedControl, ToggleSwitch } from '../ui/Primitives';
-import { errorMessage, Notice } from '../library/shared';
+import { formatBytes } from '../../utils/format';
+import { SegmentedControl } from '../ui/Primitives';
+import { errorMessage, Notice, selectClass } from '../library/shared';
 
-type ExportFormat = 'bin' | 'markdown_zip';
+type ExportScope = 'library' | 'single';
+type SingleFormat = 'html' | 'md';
 
 export function ExportScreen({
   chats,
@@ -22,188 +24,159 @@ export function ExportScreen({
 }) {
   const activeChats = useMemo(() => chats.filter((c) => !c.trashed), [chats]);
 
-  const [format, setFormat] = useState<ExportFormat>('bin');
-  const [includeThinking, setIncludeThinking] = useState(false);
-  const [includeTools, setIncludeTools] = useState(true);
-  const [keepStubs, setKeepStubs] = useState(true);
-  const [includeHidden, setIncludeHidden] = useState(false);
-  const [redactSecrets, setRedactSecrets] = useState(true);
+  const [scope, setScope] = useState<ExportScope>('library');
+  const [singleFormat, setSingleFormat] = useState<SingleFormat>('html');
+  const [selectedChatId, setSelectedChatId] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  const includedChats = useMemo(
-    () => activeChats.filter((c) => includeHidden || !c.hidden),
-    [activeChats, includeHidden]
+  const selectedChat = useMemo(
+    () =>
+      activeChats.find((c) => c.chat_id === selectedChatId) ?? activeChats[0] ?? null,
+    [activeChats, selectedChatId],
   );
-
-  const estimatedBytes = useMemo(() => {
-    let bytes = 0;
-    for (const c of includedChats) {
-      const t = getChatByteTotals(c);
-      bytes +=
-        format === 'bin'
-          ? Math.round(
-              t.compressed *
-                (includeThinking ? 1 : 0.72) *
-                (includeTools ? 1 : 0.78)
-            )
-          : Math.round(
-              t.raw *
-                (includeThinking ? 1 : 0.65) *
-                (includeTools ? 1 : 0.72) *
-                0.42
-            );
-    }
-    return bytes;
-  }, [includedChats, format, includeThinking, includeTools]);
 
   const exportMutation = useMutation({
     mutationFn: async () => {
-      const serverFormat = format === 'bin' ? 'mbsksacc' : 'md';
-      const rules: Record<string, unknown> = {};
-      if (!includeThinking) rules.reasoning = 'drop';
-      if (!includeTools) rules.toolCalls = 'drop';
-      const hasRules = Object.keys(rules).length > 0;
-
-      if (includedChats.length === 1) {
-        const chat = includedChats[0];
-        return exportSessionFile(chat.source_session_id || chat.chat_id, {
-          format: serverFormat,
-          profile: 'readable',
-          includeSubagents: true,
-        });
+      if (scope === 'library') {
+        return {
+          result: await exportLibraryArchive({
+            format: 'mbsksacc',
+            profile: 'readable',
+            includeSubagents: true,
+          }),
+          summary: (filename: string, size: number) =>
+            `Exported entire Library to ${filename} (${formatBytes(size)})`,
+        };
       }
-      return exportLibraryArchive({
-        format: serverFormat,
-        profile: 'readable',
-        includeSubagents: true,
-        sessionIds: includedChats.map((c) => c.source_session_id || c.chat_id),
-        ...(hasRules ? { rules } : {}),
-      });
+      if (!selectedChat) throw new Error('Select a chat to export');
+      const sessionId =
+        selectedChat.source_session_id || decodeChatId(selectedChat.chat_id).sessionId;
+      const title = selectedChat.title;
+      return {
+        result: await exportSessionFile(sessionId, {
+          format: singleFormat,
+          includeSubagents: true,
+        }),
+        summary: (filename: string, size: number) =>
+          `Exported "${title}" to ${filename} (${formatBytes(size)})`,
+      };
     },
     onMutate: () => {
       setError(null);
     },
-    onSuccess: (result) => {
+    onSuccess: ({ result, summary }) => {
       downloadBlob(result.blob, result.filename, result.blob.type);
-      onTriggerExport(
-        `Exported ${includedChats.length} ${
-          includedChats.length === 1 ? 'chat' : 'chats'
-        } to ${result.filename} (${formatBytes(result.blob.size)})`
-      );
+      onTriggerExport(summary(result.filename, result.blob.size));
     },
     onError: (err) => setError(errorMessage(err)),
   });
 
+  const canExport = scope === 'library' || selectedChat !== null;
+
   return (
     <div className="max-w-xl">
-      <section className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-6 space-y-6">
+      <section className="space-y-6 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-6">
         <div>
           <h2 className="font-display text-base font-semibold text-[var(--cv-ink)]">
-            Export all chats
+            Export
           </h2>
           <p className="mt-1 text-xs text-[var(--cv-ink-muted)]">
-            Exports your vault archive ({includedChats.length}{' '}
-            {includedChats.length === 1 ? 'chat' : 'chats'}). To export a single
-            folder or list, use its export button.
+            Export the entire Library as an archive, or a single chat as HTML or Markdown.
           </p>
         </div>
 
         <div className="space-y-3 border-t border-[var(--cv-border)] pt-5">
-          <h3 className="font-display text-sm font-semibold text-[var(--cv-ink)]">
-            Format
-          </h3>
-          <SegmentedControl<ExportFormat>
-            ariaLabel="Export output format"
-            testId="export-format-tabs"
-            value={format}
-            onChange={setFormat}
+          <h3 className="font-display text-sm font-semibold text-[var(--cv-ink)]">Scope</h3>
+          <SegmentedControl<ExportScope>
+            ariaLabel="Export scope"
+            testId="export-scope-tabs"
+            value={scope}
+            onChange={setScope}
             options={[
-              { value: 'bin', label: 'Archive (.mbsksacc)' },
-              { value: 'markdown_zip', label: 'Markdown (.md)' },
+              { value: 'library', label: 'Entire Library' },
+              { value: 'single', label: 'Single chat' },
             ]}
           />
-          <div className="flex items-start gap-2.5 rounded-lg bg-[var(--cv-surface-tonal)]/70 px-3.5 py-2.5 text-xs text-[var(--cv-ink-muted)]">
-            {format === 'bin' ? (
-              <>
-                <FileArchive className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
-                <span>
-                  ChatVault .mbsksacc archive preserving metadata, folders, tags,
-                  and message parts. Reopenable inside ChatVault or the standalone
-                  viewer.
-                </span>
-              </>
-            ) : (
-              <>
-                <FolderTree className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
-                <span>
-                  Generates a Markdown document of the selected conversations and
-                  downloads it directly.
-                </span>
-              </>
-            )}
-          </div>
-        </div>
 
-        <div className="divide-y divide-[var(--cv-border)] border-t border-[var(--cv-border)] pt-2">
-          <ToggleSwitch
-            checked={includeThinking}
-            onChange={setIncludeThinking}
-            label="Include thinking traces"
-          />
-          <ToggleSwitch
-            checked={includeTools}
-            onChange={setIncludeTools}
-            label="Include tool calls & outputs"
-          />
-          <ToggleSwitch
-            checked={keepStubs}
-            onChange={setKeepStubs}
-            label="Keep stub markers"
-            description="Show [dropped class: N bytes] for omitted parts"
-          />
-          <ToggleSwitch
-            checked={redactSecrets}
-            onChange={setRedactSecrets}
-            label="Redact detected secrets"
-            description="Mask API keys, bearer tokens, and .env values before writing files"
-          />
-          <ToggleSwitch
-            checked={includeHidden}
-            onChange={setIncludeHidden}
-            label="Include hidden chats"
-          />
-        </div>
+          {scope === 'library' ? (
+            <div className="flex items-start gap-2.5 rounded-lg bg-[var(--cv-surface-tonal)]/70 px-3.5 py-2.5 text-xs text-[var(--cv-ink-muted)]">
+              <FileArchive className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
+              <span>
+                Exports all {activeChats.length}{' '}
+                {activeChats.length === 1 ? 'chat' : 'chats'} in the Library as a
+                .mbsksacc archive (zip or tar.xz container, handled by the backend).
+                Reopenable in the Library or standalone viewer.
+              </span>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="export-single-chat"
+                  className="block text-xs font-medium text-[var(--cv-ink-muted)]"
+                >
+                  Chat
+                </label>
+                <select
+                  id="export-single-chat"
+                  value={selectedChat?.chat_id ?? ''}
+                  onChange={(event) => setSelectedChatId(event.target.value)}
+                  disabled={activeChats.length === 0}
+                  className={`${selectClass} w-full`}
+                >
+                  {activeChats.length === 0 && <option value="">No chats available</option>}
+                  {activeChats.map((chat) => (
+                    <option key={chat.chat_id} value={chat.chat_id}>
+                      {chat.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-        <div className="flex items-center justify-between gap-4 rounded-lg bg-[var(--cv-surface-tonal)] px-4 py-3.5">
-          <div>
-            <div className="text-xs text-[var(--cv-ink-muted)]">
-              Estimated compressed size
+              <div className="space-y-2">
+                <div className="text-xs font-medium text-[var(--cv-ink-muted)]">Format</div>
+                <SegmentedControl<SingleFormat>
+                  ariaLabel="Single chat export format"
+                  testId="export-format-tabs"
+                  value={singleFormat}
+                  onChange={setSingleFormat}
+                  options={[
+                    { value: 'html', label: 'HTML' },
+                    { value: 'md', label: 'Markdown' },
+                  ]}
+                />
+              </div>
+
+              <div className="flex items-start gap-2.5 rounded-lg bg-[var(--cv-surface-tonal)]/70 px-3.5 py-2.5 text-xs text-[var(--cv-ink-muted)]">
+                <FileText className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
+                <span>
+                  {singleFormat === 'html'
+                    ? 'Self-contained HTML document of the selected chat, including subagents.'
+                    : 'Markdown (.md) document of the selected chat, including subagents.'}
+                </span>
+              </div>
             </div>
-            <div className="font-mono text-lg font-semibold tabular-nums text-[var(--cv-ink)]">
-              {formatBytes(estimatedBytes)}
-            </div>
-          </div>
-          <div className="text-right font-mono text-xs text-[var(--cv-ink-subtle)] tabular-nums">
-            {format === 'bin' ? '.mbsksacc archive' : '.md document'}
-          </div>
+          )}
         </div>
 
         {error && <Notice>{error}</Notice>}
 
         <button
           type="button"
-          disabled={includedChats.length === 0 || exportMutation.isPending}
+          disabled={!canExport || exportMutation.isPending}
           onClick={() => exportMutation.mutate()}
           data-testid="export-run-btn"
-          className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--cv-accent)] px-4 py-2.5 text-sm font-medium text-white hover:bg-[var(--cv-accent-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+          className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--cv-accent)] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[var(--cv-accent-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
         >
           <Download className="h-4 w-4" />
           <span>
             {exportMutation.isPending
               ? 'Exporting…'
-              : format === 'bin'
-                ? 'Export all as .mbsksacc'
-                : 'Export all as Markdown (.md)'}
+              : scope === 'library'
+                ? 'Export entire Library (.mbsksacc)'
+                : singleFormat === 'html'
+                  ? 'Export chat as HTML'
+                  : 'Export chat as Markdown (.md)'}
           </span>
         </button>
       </section>

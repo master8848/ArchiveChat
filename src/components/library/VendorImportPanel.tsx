@@ -1,22 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  AlertTriangle,
-  ArrowLeft,
-  Bot,
-  CheckCircle2,
-  Code2,
-  Database,
-  Sparkles,
-  Terminal,
-  Upload,
-} from 'lucide-react';
-import {
-  getCleanupPresets,
-  getConfig,
-  importFromVendor,
-  previewImportFromVendor,
-} from '../../api/client';
+import { ArrowLeft, Bot, CheckCircle2, Code2, Database, Sparkles, Terminal, Upload } from 'lucide-react';
+import { getCleanupPresets, getConfig } from '../../api/client';
+import { previewVendorImport, startVendorImport } from '../../api/library';
+import type { ImportMode, ImportSelectionBody, ImportSelectionMode, ImportUnit } from '../../types/library';
 import type { MovePreflight, SourceRegistration } from '../../types';
 import {
   btnPrimary,
@@ -46,6 +33,13 @@ function SourceIcon({ vendor }: { vendor: string }) {
   return <Database className="h-4 w-4 text-[var(--cv-ink-muted)]" />;
 }
 
+const SELECTION_MODES: { id: ImportSelectionMode; label: string; hint: string }[] = [
+  { id: 'all', label: 'All chats', hint: 'Every chat in the source' },
+  { id: 'last', label: 'Recent', hint: 'Last N hours or days' },
+  { id: 'before', label: 'Older', hint: 'Older than N hours or days' },
+  { id: 'chats', label: 'Select chats', hint: 'Pick from preview' },
+];
+
 export function VendorImportPanel({
   onImported,
 }: {
@@ -59,48 +53,68 @@ export function VendorImportPanel({
   const queryClient = useQueryClient();
   const configQuery = useQuery({ queryKey: ['config'], queryFn: getConfig });
   const presetsQuery = useQuery({ queryKey: ['cleanup-presets'], queryFn: getCleanupPresets });
-  const presets = useMemo(
-    () => (presetsQuery.data ?? []).filter((preset) => !preset.builtin),
-    [presetsQuery.data]
-  );
+  const presets = (presetsQuery.data ?? []).filter((preset) => !preset.builtin);
 
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [ageDays, setAgeDays] = useState('0');
-  const [mode, setMode] = useState<'copy' | 'clear'>('copy');
+  const [selectionMode, setSelectionMode] = useState<ImportSelectionMode>('chats');
+  const [lastValue, setLastValue] = useState('24');
+  const [lastUnit, setLastUnit] = useState<ImportUnit>('hours');
+  const [beforeValue, setBeforeValue] = useState('7');
+  const [beforeUnit, setBeforeUnit] = useState<ImportUnit>('days');
+  const [clearSource, setClearSource] = useState(false);
   const [presetId, setPresetId] = useState('');
+  const [includeSubagents, setIncludeSubagents] = useState(true);
   const [asyncMode, setAsyncMode] = useState(true);
   const [preview, setPreview] = useState<any | null>(null);
   const [result, setResult] = useState<any | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selectedSessionIds, setSelectedSessionIds] = useState<string[]>([]);
+  const [checkedIds, setCheckedIds] = useState<string[]>([]);
 
-  const vendorSources = useMemo(() => {
-    const sources = configQuery.data?.sources ?? [];
-    return sources.filter((source) => {
-      const vendor = sourceVendor(source);
-      if (vendor === 'library' || source.kind === 'library') return false;
-      return source.available !== false;
-    });
-  }, [configQuery.data]);
+  const vendorSources = (configQuery.data?.sources ?? []).filter((source) => {
+    const vendor = sourceVendor(source);
+    if (vendor === 'library' || source.kind === 'library') return false;
+    return source.available !== false;
+  });
 
   const selectedSource = vendorSources.find((source) => source.id === selectedId) ?? null;
   const evictCapable = selectedSource?.capabilities?.evict === true;
+  const mode: ImportMode = clearSource && evictCapable ? 'clear' : 'copy';
 
-  const importBody = () => {
-    const body: Record<string, unknown> = {};
+  const windowValue = (raw: string, fallback: number) => {
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : fallback;
+  };
+
+  const buildBody = (forPreview: boolean): ImportSelectionBody => {
+    const body: ImportSelectionBody = {};
     if (selectedId) body.sourceId = selectedId;
-    const age = Number(ageDays);
-    if (Number.isFinite(age) && age > 0) body.olderThanDays = age;
-    else body.includeAll = true;
-    if (presetId) body.presetId = presetId;
     body.mode = mode;
-    if (selectedSessionIds.length > 0) body.sessionIds = selectedSessionIds;
+    if (presetId) body.presetId = presetId;
+    body.includeSubagents = includeSubagents;
+
+    const effectiveMode: ImportSelectionMode = forPreview && selectionMode === 'chats' ? 'all' : selectionMode;
+    const selection: NonNullable<ImportSelectionBody['selection']> = { mode: effectiveMode };
+    if (effectiveMode === 'last') {
+      selection.last = { value: windowValue(lastValue, 24), unit: lastUnit };
+    } else if (effectiveMode === 'before') {
+      selection.before = { value: windowValue(beforeValue, 7), unit: beforeUnit };
+    }
+    if (!forPreview && checkedIds.length > 0) {
+      selection.sessionIds = checkedIds;
+      body.sessionIds = checkedIds;
+    }
+    if (selectionMode === 'chats' && forPreview && checkedIds.length > 0) {
+      selection.sessionIds = checkedIds;
+    }
+    body.selection = selection;
+    if (selection.last) body.newerThan = selection.last;
+    if (selection.before) body.olderThan = selection.before;
     return body;
   };
 
   const previewMutation = useMutation({
-    mutationFn: () => previewImportFromVendor(importBody()),
+    mutationFn: () => previewVendorImport({ ...buildBody(true), dryRun: true, async: false }),
     onMutate: () => {
       setError(null);
       setPreview(null);
@@ -108,10 +122,8 @@ export function VendorImportPanel({
     },
     onSuccess: (payload) => {
       setPreview(payload);
-      const entries = Array.isArray(payload?.preflight?.entries)
-        ? payload.preflight.entries
-        : [];
-      setSelectedSessionIds(
+      const entries = Array.isArray(payload?.preflight?.entries) ? payload.preflight.entries : [];
+      setCheckedIds(
         entries
           .filter((entry: { eligible?: boolean; rootId?: string }) => entry.eligible && entry.rootId)
           .map((entry: { rootId: string }) => entry.rootId),
@@ -121,7 +133,7 @@ export function VendorImportPanel({
   });
 
   const runMutation = useMutation({
-    mutationFn: () => importFromVendor({ ...importBody(), async: asyncMode }),
+    mutationFn: (body: ImportSelectionBody) => startVendorImport(body),
     onMutate: () => {
       setError(null);
       setResult(null);
@@ -131,18 +143,23 @@ export function VendorImportPanel({
       if (selectedSource) {
         onImported?.({ source: selectedSource, mode, preview, result: payload });
       }
-      await queryClient.invalidateQueries();
+      await Promise.all(
+        ['imports', 'jobs', 'archives', 'projects', 'sessions', 'chats', 'config'].map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
     },
     onError: (err) => setError(errorMessage(err)),
   });
 
   const pickSource = (source: SourceRegistration) => {
     setSelectedId(source.id);
-    setMode('copy');
+    setSelectionMode('chats');
+    setClearSource(false);
     setPreview(null);
     setResult(null);
     setError(null);
-    setSelectedSessionIds([]);
+    setCheckedIds([]);
   };
 
   const resetSelection = () => {
@@ -150,7 +167,7 @@ export function VendorImportPanel({
     setPreview(null);
     setResult(null);
     setError(null);
-    setSelectedSessionIds([]);
+    setCheckedIds([]);
   };
 
   if (pendingFile) {
@@ -180,7 +197,7 @@ export function VendorImportPanel({
             Import chats
           </h2>
           <p className="text-sm text-[var(--cv-ink-muted)]">
-            Choose an available local source to preview a copy into the library, or drop an archive file.
+            Nothing is imported automatically. Pick a source to choose chats manually or by time window, or drop an archive file.
           </p>
         </div>
 
@@ -215,7 +232,7 @@ export function VendorImportPanel({
                         evict
                       </span>
                     )}
-                    <span className="font-mono">read-only</span>
+                    <span className="font-mono">manual</span>
                   </span>
                 </button>
               );
@@ -276,25 +293,61 @@ export function VendorImportPanel({
 
       <SectionCard
         title={`Import from ${sourceLabel(selectedSource)}`}
-        description="Preview the matching sessions, then copy them into the library. The live source is always opened read-only unless Move/Evict is enabled."
+        description="Choose which chats to import. Nothing loads until you preview and import."
       >
+        <div className="space-y-1.5">
+          <span className="text-xs font-medium text-[var(--cv-ink-muted)]">Which chats</span>
+          <div className="flex flex-wrap gap-1.5 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/40 p-1">
+            {SELECTION_MODES.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                title={item.hint}
+                onClick={() => {
+                  setSelectionMode(item.id);
+                  setPreview(null);
+                  setResult(null);
+                  setCheckedIds([]);
+                }}
+                className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                  selectionMode === item.id
+                    ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
+                    : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {selectionMode === 'last' && (
+          <WindowInputs
+            label="Imported chats newer than"
+            value={lastValue}
+            unit={lastUnit}
+            onValue={setLastValue}
+            onUnit={setLastUnit}
+          />
+        )}
+        {selectionMode === 'before' && (
+          <WindowInputs
+            label="Imported chats older than"
+            value={beforeValue}
+            unit={beforeUnit}
+            onValue={setBeforeValue}
+            onUnit={setBeforeUnit}
+          />
+        )}
+        {selectionMode === 'chats' && (
+          <Notice kind="info">
+            Run Preview to list chats from this source, then tick the ones to import.
+          </Notice>
+        )}
+
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-xs">
-            <span className="block font-medium text-[var(--cv-ink-muted)]">
-              Older than (days, 0 = all)
-            </span>
-            <input
-              type="number"
-              min={0}
-              value={ageDays}
-              onChange={(e) => setAgeDays(e.target.value)}
-              className={`${inputClass} w-full`}
-            />
-          </label>
-          <label className="space-y-1 text-xs">
-            <span className="block font-medium text-[var(--cv-ink-muted)]">
-              Cleanup preset
-            </span>
+            <span className="block font-medium text-[var(--cv-ink-muted)]">Cleanup preset</span>
             <select
               value={presetId}
               onChange={(e) => setPresetId(e.target.value)}
@@ -308,56 +361,53 @@ export function VendorImportPanel({
               ))}
             </select>
           </label>
-        </div>
-
-        <div className="space-y-1.5">
-          <span className="text-xs font-medium text-[var(--cv-ink-muted)]">
-            Source handling
-          </span>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <button
-              type="button"
-              onClick={() => setMode('copy')}
-              className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
-                mode === 'copy'
-                  ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-container)]/50 text-[var(--cv-accent-ink)]'
-                  : 'border-[var(--cv-border)] text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)]'
-              }`}
-            >
-              <div className="font-medium">Copy to library</div>
-              <div className="mt-0.5 text-[11px] opacity-75">
-                Leave the vendor source untouched
-              </div>
-            </button>
-            <button
-              type="button"
-              disabled={!evictCapable}
-              onClick={() => setMode('clear')}
-              className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer ${
-                mode === 'clear'
-                  ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-container)]/50 text-[var(--cv-accent-ink)]'
-                  : 'border-[var(--cv-border)] text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)]'
-              }`}
-            >
-              <div className="font-medium">Import &amp; clear source</div>
-              <div className="mt-0.5 text-[11px] opacity-75">
-                {evictCapable
-                  ? 'Verify a backup copy, then evict imported sessions'
-                  : 'Requires an adapter with safe-eviction capability'}
-              </div>
-            </button>
+          <div className="flex flex-col justify-end gap-1.5 text-xs">
+            <label className="flex items-center gap-2 text-[var(--cv-ink)]">
+              <input
+                type="checkbox"
+                checked={includeSubagents}
+                onChange={(e) => setIncludeSubagents(e.target.checked)}
+                className="h-3.5 w-3.5 rounded accent-[var(--cv-accent)]"
+              />
+              <span>Include subagent transcripts</span>
+            </label>
+            <label className="flex items-center gap-2 text-[var(--cv-ink)]">
+              <input
+                type="checkbox"
+                checked={asyncMode}
+                onChange={(e) => setAsyncMode(e.target.checked)}
+                className="h-3.5 w-3.5 rounded accent-[var(--cv-accent)]"
+              />
+              <span>Run as a background job</span>
+            </label>
           </div>
         </div>
 
-        <label className="flex items-center gap-2 text-xs text-[var(--cv-ink)]">
-          <input
-            type="checkbox"
-            checked={asyncMode}
-            onChange={(e) => setAsyncMode(e.target.checked)}
-            className="h-3.5 w-3.5 rounded accent-[var(--cv-accent)]"
-          />
-          <span>Run as a background job</span>
-        </label>
+        <div className="space-y-1.5">
+          <label
+            className={`flex items-start gap-2 rounded-lg border border-[var(--cv-border)] px-3 py-2.5 text-xs ${
+              evictCapable ? 'cursor-pointer' : 'opacity-60'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={clearSource && evictCapable}
+              disabled={!evictCapable}
+              onChange={(e) => setClearSource(e.target.checked)}
+              className="mt-0.5 h-3.5 w-3.5 rounded accent-[var(--cv-danger)]"
+            />
+            <span className="space-y-0.5">
+              <span className="block font-medium text-[var(--cv-ink)]">
+                Import + remove from source
+              </span>
+              <span className="block text-[11px] text-[var(--cv-ink-muted)]">
+                {evictCapable
+                  ? 'Off = Copy only (vendor source untouched). On = permanently removes imported chats from source after import. Irreversible, no backup.'
+                  : 'Copy only: this source does not support safe removal of chats.'}
+              </span>
+            </span>
+          </label>
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -367,30 +417,31 @@ export function VendorImportPanel({
             className={btnSecondary}
             data-testid="vendor-preview-btn"
           >
-            {previewMutation.isPending ? 'Preparing preview…' : 'Preview import'}
+            {previewMutation.isPending ? 'Preparing preview…' : 'Preview'}
           </button>
           <button
             type="button"
             disabled={
               runMutation.isPending ||
-              (Boolean(preview) &&
-                Array.isArray(preflight?.entries) &&
-                preflight!.entries.length > 0 &&
-                selectedSessionIds.length === 0)
+              (selectionMode === 'chats' && checkedIds.length === 0)
             }
             onClick={() => {
+              const body = buildBody(false);
+              if (selectionMode === 'chats' && checkedIds.length === 0) return;
               if (mode === 'clear') {
                 const ok = window.confirm(
-                  'Import from the vendor and clear the selected sessions from the source?\n\nA verified library copy and backup are committed before any vendor rows are deleted. Projects are never deleted.'
+                  'Import + remove from source?\n\nThis permanently removes the imported chats from the vendor source after import. It is irreversible and no backup is kept.'
                 );
                 if (!ok) return;
+                body.confirmIrreversible = true;
               } else if (!preview) {
                 const ok = window.confirm(
-                  'Import the matching sessions into the library? Use Preview first to review what will be copied.'
+                  'Import the selected chats into the library? Use Preview first to review what will be copied.'
                 );
                 if (!ok) return;
               }
-              runMutation.mutate();
+              body.async = asyncMode;
+              runMutation.mutate(body);
             }}
             className={btnPrimary}
             data-testid="vendor-import-btn"
@@ -398,16 +449,11 @@ export function VendorImportPanel({
             {runMutation.isPending
               ? 'Importing…'
               : mode === 'clear'
-                ? 'Import & clear source'
+                ? 'Import + remove from source'
                 : 'Import into library'}
           </button>
         </div>
 
-        {!evictCapable && (
-          <Notice kind="info">
-            This source does not support safe eviction. Import copies sessions into the library only.
-          </Notice>
-        )}
         {error && <Notice>{error}</Notice>}
         {runMutation.isPending && <Notice kind="info">Starting vendor import…</Notice>}
 
@@ -415,7 +461,7 @@ export function VendorImportPanel({
           <div className="space-y-3 border-t border-[var(--cv-border)] pt-4">
             <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--cv-ink)]">
               <span className="rounded-md bg-[var(--cv-surface-tonal)] px-2 py-1 font-mono">
-                mode: {String(preview?.mode ?? mode)}
+                mode: {mode === 'clear' ? 'Import + remove from source' : 'Copy only'}
               </span>
               {preflight && (
                 <>
@@ -429,8 +475,7 @@ export function VendorImportPanel({
                     messages: {preflight.counts?.messages ?? 0}
                   </span>
                   {preflight.skipped?.length ? (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-[var(--cv-warn)]/10 px-2 py-1 font-mono text-[var(--cv-warn)]">
-                      <AlertTriangle className="h-3 w-3" />
+                    <span className="rounded-md bg-[var(--cv-warn)]/10 px-2 py-1 font-mono text-[var(--cv-warn)]">
                       skipped: {preflight.skipped.length}
                     </span>
                   ) : null}
@@ -442,13 +487,13 @@ export function VendorImportPanel({
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-medium text-[var(--cv-ink)]">
-                    Select chats to import ({selectedSessionIds.length} selected)
+                    Chats ({checkedIds.length} selected)
                   </span>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() =>
-                        setSelectedSessionIds(
+                        setCheckedIds(
                           (preflight.entries ?? [])
                             .filter((entry) => entry.eligible)
                             .map((entry) => entry.rootId),
@@ -460,7 +505,7 @@ export function VendorImportPanel({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setSelectedSessionIds([])}
+                      onClick={() => setCheckedIds([])}
                       className="rounded-md border border-[var(--cv-border)] px-2 py-1 text-[11px] text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
                     >
                       Clear
@@ -469,7 +514,7 @@ export function VendorImportPanel({
                 </div>
                 <div className="max-h-64 divide-y divide-[var(--cv-border)] overflow-auto rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/30">
                   {(preflight.entries ?? []).slice(0, 200).map((entry) => {
-                    const checked = selectedSessionIds.includes(entry.rootId);
+                    const checked = checkedIds.includes(entry.rootId);
                     const title = (entry as { title?: string | null }).title || entry.rootId;
                     return (
                       <label
@@ -484,7 +529,7 @@ export function VendorImportPanel({
                             disabled={!entry.eligible}
                             checked={entry.eligible && checked}
                             onChange={(e) =>
-                              setSelectedSessionIds((prev) =>
+                              setCheckedIds((prev) =>
                                 e.target.checked
                                   ? Array.from(new Set([...prev, entry.rootId]))
                                   : prev.filter((id) => id !== entry.rootId),
@@ -510,7 +555,9 @@ export function VendorImportPanel({
                   })}
                 </div>
               </div>
-            ) : null}
+            ) : (
+              <Notice kind="info">No chats matched this selection.</Notice>
+            )}
 
             <details className="text-xs text-[var(--cv-ink-muted)]">
               <summary className="cursor-pointer select-none hover:text-[var(--cv-ink)]">
@@ -529,7 +576,7 @@ export function VendorImportPanel({
               <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
               <span>
                 {result?.job?.id
-                  ? `Import queued as job ${result.job.id}. Track progress in the Jobs tab.`
+                  ? `Import queued as job ${result.job.id}. Track progress in Jobs or Import history.`
                   : 'Import completed.'}
               </span>
             </div>
@@ -537,6 +584,43 @@ export function VendorImportPanel({
           </div>
         )}
       </SectionCard>
+    </div>
+  );
+}
+
+function WindowInputs({
+  label,
+  value,
+  unit,
+  onValue,
+  onUnit,
+}: {
+  label: string;
+  value: string;
+  unit: ImportUnit;
+  onValue: (v: string) => void;
+  onUnit: (u: ImportUnit) => void;
+}) {
+  return (
+    <div className="space-y-1 text-xs">
+      <span className="block font-medium text-[var(--cv-ink-muted)]">{label}</span>
+      <div className="flex items-center gap-2">
+        <input
+          type="number"
+          min={1}
+          value={value}
+          onChange={(e) => onValue(e.target.value)}
+          className={`${inputClass} w-24`}
+        />
+        <select
+          value={unit}
+          onChange={(e) => onUnit(e.target.value === 'days' ? 'days' : 'hours')}
+          className={selectClass}
+        >
+          <option value="hours">hours</option>
+          <option value="days">days</option>
+        </select>
+      </div>
     </div>
   );
 }

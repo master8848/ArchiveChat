@@ -19,9 +19,10 @@ import {
   Scissors,
   Search,
   Settings,
+  Trash2,
   Upload,
 } from 'lucide-react';
-import type { SourceRegistration } from '../../types';
+import type { Project, SourceRegistration } from '../../types';
 import type {
   Chat,
   RailSide,
@@ -41,6 +42,7 @@ import {
 export interface FolderCleanupScope {
   source?: SourcePlatform;
   project?: string;
+  projectId?: string;
   tag?: string;
   label: string;
 }
@@ -71,6 +73,8 @@ export function SidebarBrowser({
   onMoveChatToTag,
   onPruneFolderByClass,
   onExportFolderMarkdown,
+  projects,
+  onDeleteChat,
 }: {
   chats: Chat[];
   savedLists: SavedList[];
@@ -90,16 +94,19 @@ export function SidebarBrowser({
   onOpenAllChats: () => void;
   onOpenCommandPalette: () => void;
   sources?: SourceRegistration[];
+  projects?: Project[];
   activeSourceId?: string | null;
   switchingSource?: boolean;
   onSwitchSource?: (sourceId: string) => void;
   onApplySmartList: (list: SmartList) => void;
   onFilterByTag: (tag: string) => void;
-  onRenameProject: (oldName: string, newName: string) => void;
+  onRenameProject: (oldName: string, newName: string, projectId?: string) => void;
   onMoveChatToProject: (
     chatId: string,
     targetProject: string,
-    targetSource?: SourcePlatform
+    targetSource?: SourcePlatform,
+    targetProjectId?: string,
+    targetWorktree?: string
   ) => void;
   onMoveChatToTag: (chatId: string, fromTag: string, toTag: string) => void;
   onPruneFolderByClass: (
@@ -107,6 +114,7 @@ export function SidebarBrowser({
     targetClass: 'thinking' | 'all_tools'
   ) => void;
   onExportFolderMarkdown: (scope: FolderCleanupScope) => void;
+  onDeleteChat?: (chatId: string) => void;
 }) {
   const [collapsedKeys, setCollapsedKeys] = useState<Record<string, boolean>>({});
   const [renamingKey, setRenamingKey] = useState<string | null>(null);
@@ -135,6 +143,14 @@ export function SidebarBrowser({
     [chats]
   );
 
+  const projectIdByName = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const project of projects ?? []) {
+      if (project.name) map.set(project.name, project.id);
+    }
+    return map;
+  }, [projects]);
+
   const visibleChats = useMemo(
     () => nonTrashedChats.filter((c) => !c.hidden),
     [nonTrashedChats]
@@ -150,7 +166,7 @@ export function SidebarBrowser({
               c,
               list.tokens,
               list.freeText,
-              list.includeCold,
+              false,
               list.tagMatchMode
             ).matched
         ).length,
@@ -192,12 +208,13 @@ export function SidebarBrowser({
           projects: Array.from(projectsMap.entries()).map(([name, info]) => ({
             name,
             path: info.path,
+            projectId: projectIdByName.get(name),
             chats: info.chats,
           })),
         };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
-  }, [visibleChats]);
+  }, [visibleChats, projectIdByName]);
 
   const tagTree = useMemo(() => {
     const map = new Map<string, Chat[]>();
@@ -218,10 +235,10 @@ export function SidebarBrowser({
     setCollapsedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const commitRename = (oldName: string) => {
+  const commitRename = (oldName: string, projectId?: string) => {
     const next = renameValue.trim();
     if (next && next !== oldName) {
-      onRenameProject(oldName, next);
+      onRenameProject(oldName, next, projectId);
     }
     setRenamingKey(null);
   };
@@ -637,7 +654,9 @@ export function SidebarBrowser({
                                   onMoveChatToProject(
                                     dragChatId,
                                     proj.name,
-                                    prov.source
+                                    prov.source,
+                                    proj.projectId,
+                                    proj.path
                                   );
                                 }
                                 setDragChatId(null);
@@ -653,9 +672,11 @@ export function SidebarBrowser({
                                   autoFocus
                                   value={renameValue}
                                   onChange={(e) => setRenameValue(e.target.value)}
-                                  onBlur={() => commitRename(proj.name)}
+                                  onBlur={() => commitRename(proj.name, proj.projectId)}
                                   onKeyDown={(e) => {
-                                    if (e.key === 'Enter') commitRename(proj.name);
+                                    if (e.key === 'Enter') {
+                                      commitRename(proj.name, proj.projectId);
+                                    }
                                     if (e.key === 'Escape') setRenamingKey(null);
                                   }}
                                   aria-label="Rename workspace folder"
@@ -687,6 +708,7 @@ export function SidebarBrowser({
                                     {
                                       source: prov.source,
                                       project: proj.name,
+                                      projectId: proj.projectId,
                                       label: proj.name,
                                     },
                                     () => {
@@ -704,9 +726,8 @@ export function SidebarBrowser({
                                       activeScreen === 'chats' &&
                                       selectedChatId === chat.chat_id;
                                     return (
-                                      <button
+                                      <div
                                         key={chat.chat_id}
-                                        type="button"
                                         draggable
                                         onDragStart={() => {
                                           setDragChatId(chat.chat_id);
@@ -716,15 +737,34 @@ export function SidebarBrowser({
                                           setDragChatId(null);
                                           setDropTarget(null);
                                         }}
-                                        onClick={() => onOpenChat(chat.chat_id)}
-                                        className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] transition-colors cursor-pointer ${
+                                        className={`group/chat flex w-full items-center gap-1 rounded-md pr-1 transition-colors ${
                                           active
                                             ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)] font-medium'
                                             : 'text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)]'
                                         }`}
                                       >
-                                        <span className="truncate">{chat.title}</span>
-                                      </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => onOpenChat(chat.chat_id)}
+                                          className="min-w-0 flex-1 px-2 py-1.5 text-left text-[13px] cursor-pointer"
+                                        >
+                                          <span className="truncate">{chat.title}</span>
+                                        </button>
+                                        {onDeleteChat && (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              onDeleteChat(chat.chat_id);
+                                            }}
+                                            aria-label={`Delete ${chat.title}`}
+                                            title="Delete chat permanently"
+                                            className="rounded p-1 text-[var(--cv-ink-subtle)] opacity-0 hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)] group-hover/chat:opacity-100 cursor-pointer"
+                                          >
+                                            <Trash2 className="h-3 w-3" />
+                                          </button>
+                                        )}
+                                      </div>
                                     );
                                   })}
                                 </div>
@@ -823,9 +863,8 @@ export function SidebarBrowser({
                             activeScreen === 'chats' &&
                             selectedChatId === chat.chat_id;
                           return (
-                            <button
+                            <div
                               key={`${group.tag}-${chat.chat_id}`}
-                              type="button"
                               draggable
                               onDragStart={() => {
                                 setDragChatId(chat.chat_id);
@@ -836,15 +875,34 @@ export function SidebarBrowser({
                                 setDragFromTag(null);
                                 setDropTarget(null);
                               }}
-                              onClick={() => onOpenChat(chat.chat_id)}
-                              className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] transition-colors cursor-pointer ${
+                              className={`group/chat flex w-full items-center gap-1 rounded-md pr-1 transition-colors ${
                                 active
                                   ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)] font-medium'
                                   : 'text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)]'
                               }`}
                             >
-                              <span className="truncate">{chat.title}</span>
-                            </button>
+                              <button
+                                type="button"
+                                onClick={() => onOpenChat(chat.chat_id)}
+                                className="min-w-0 flex-1 px-2 py-1.5 text-left text-[13px] cursor-pointer"
+                              >
+                                <span className="truncate">{chat.title}</span>
+                              </button>
+                              {onDeleteChat && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onDeleteChat(chat.chat_id);
+                                  }}
+                                  aria-label={`Delete ${chat.title}`}
+                                  title="Delete chat permanently"
+                                  className="rounded p-1 text-[var(--cv-ink-subtle)] opacity-0 hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)] group-hover/chat:opacity-100 cursor-pointer"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              )}
+                            </div>
                           );
                         })}
                       </div>

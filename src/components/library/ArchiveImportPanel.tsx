@@ -55,7 +55,11 @@ export function ArchiveImportPanel({
       onImported?.(payload, label);
       setFile(null);
       onClearInitial?.();
-      await queryClient.invalidateQueries();
+      await Promise.all(
+        ['imports', 'jobs', 'archives', 'projects', 'sessions', 'chats', 'config'].map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
     },
     onError: (err) => setError(errorMessage(err)),
   });

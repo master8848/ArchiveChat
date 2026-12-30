@@ -1,5 +1,5 @@
 export type ScreenId = 'chats' | 'lists' | 'import' | 'storage' | 'settings';
-export type SettingsTabId = 'general' | 'storage' | 'trash' | 'export';
+export type SettingsTabId = 'general' | 'storage' | 'export';
 export type SidebarGroupMode = 'provider' | 'tag';
 export type SidebarTabId = 'sources' | 'tags' | 'lists';
 export type SearchScope = 'title' | 'all';

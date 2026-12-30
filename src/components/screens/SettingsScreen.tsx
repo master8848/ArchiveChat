@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, HardDrive, Sliders, Trash2 } from 'lucide-react';
+import { Download, HardDrive, Sliders } from 'lucide-react';
 import { getRetention, saveRetention } from '../../api/client';
+import { getLibraryStats } from '../../api/library';
 import type {
   Chat,
   ChatLayoutMode,
   RailSide,
   SettingsTabId,
-  StorageStats,
   ThemeMode,
 } from '../../types/vault';
 import { formatBytes } from '../../utils/format';
@@ -15,7 +15,6 @@ import { SegmentedControl } from '../ui/Primitives';
 import { btnPrimary, errorMessage, inputClass, Notice } from '../library/shared';
 import { ExportScreen } from './ExportScreen';
 import { StorageScreen } from './StorageScreen';
-import { TrashScreen } from './TrashScreen';
 
 export function SettingsScreen({
   activeTab,
@@ -26,18 +25,7 @@ export function SettingsScreen({
   onChangeRailSide,
   chatLayout,
   onChangeChatLayout,
-  trashAutoCleanDays,
-  onChangeTrashAutoCleanDays,
   chats,
-  storageStats,
-  onOpenChat,
-  onToggleTier,
-  onCompactReclaimable,
-  onPruneAllThinking,
-  onPruneAllToolOutputs,
-  onRestoreChat,
-  onPurgeChat,
-  onEmptyTrash,
   onTriggerExport,
 }: {
   activeTab: SettingsTabId;
@@ -48,22 +36,15 @@ export function SettingsScreen({
   onChangeRailSide: (next: RailSide) => void;
   chatLayout: ChatLayoutMode;
   onChangeChatLayout: (next: ChatLayoutMode) => void;
-  trashAutoCleanDays: number | null;
-  onChangeTrashAutoCleanDays: (days: number | null) => void;
   chats: Chat[];
-  storageStats: StorageStats;
-  onOpenChat: (chatId: string) => void;
-  onToggleTier: (chatId: string) => void;
-  onCompactReclaimable: () => void;
-  onPruneAllThinking: () => void;
-  onPruneAllToolOutputs: () => void;
-  onRestoreChat: (chatId: string) => void;
-  onPurgeChat: (chat: Chat) => void;
-  onEmptyTrash: () => void;
   onTriggerExport: (summary: string) => void;
 }) {
   const queryClient = useQueryClient();
   const retentionQuery = useQuery({ queryKey: ['retention'], queryFn: getRetention });
+  const libraryStatsQuery = useQuery({
+    queryKey: ['library-stats'],
+    queryFn: getLibraryStats,
+  });
   const [backupDays, setBackupDays] = useState('7');
   const [retentionMessage, setRetentionMessage] = useState<string | null>(null);
   const [retentionError, setRetentionError] = useState<string | null>(null);
@@ -89,8 +70,6 @@ export function SettingsScreen({
 
   const backupDaysValid = Number.isFinite(Number(backupDays)) && Number(backupDays) > 0;
 
-  const trashedCount = chats.filter((c) => c.trashed).length;
-
   const tabs: {
     id: SettingsTabId;
     label: string;
@@ -102,13 +81,7 @@ export function SettingsScreen({
       id: 'storage',
       label: 'Storage',
       icon: HardDrive,
-      meta: formatBytes(storageStats.totalCompressedBytes),
-    },
-    {
-      id: 'trash',
-      label: 'Trash',
-      icon: Trash2,
-      meta: trashedCount > 0 ? String(trashedCount) : undefined,
+      meta: formatBytes(libraryStatsQuery.data?.dbSizeBytes ?? 0),
     },
     { id: 'export', label: 'Export', icon: Download },
   ];
@@ -157,7 +130,7 @@ export function SettingsScreen({
                   Appearance & Layout
                 </h2>
                 <p className="mt-1 text-xs text-[var(--cv-ink-muted)]">
-                  Customize theme, sidebar side, chat alignment, and Trash retention.
+                  Customize theme, sidebar side, and chat alignment.
                 </p>
               </div>
 
@@ -228,35 +201,6 @@ export function SettingsScreen({
                 <div className="flex flex-wrap items-center justify-between gap-4 py-4">
                   <div>
                     <div className="text-sm font-medium text-[var(--cv-ink)]">
-                      Auto-clean Trash
-                    </div>
-                    <div className="text-xs text-[var(--cv-ink-subtle)]">
-                      Automatically purge deleted chats after a retention window
-                    </div>
-                  </div>
-                  <select
-                    value={trashAutoCleanDays === null ? 'off' : String(trashAutoCleanDays)}
-                    onChange={(e) =>
-                      onChangeTrashAutoCleanDays(
-                        e.target.value === 'off' ? null : Number(e.target.value)
-                      )
-                    }
-                    aria-label="Auto-clean trash retention days"
-                    data-testid="settings-trash-autoclean-select"
-                    className="h-9 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] px-3 text-xs font-medium text-[var(--cv-ink)] focus:border-[var(--cv-accent)] focus:outline-none"
-                  >
-                    <option value="off">Never (manual only)</option>
-                    <option value="7">After 7 days</option>
-                    <option value="14">After 14 days</option>
-                    <option value="30">After 30 days</option>
-                    <option value="60">After 60 days</option>
-                    <option value="90">After 90 days</option>
-                  </select>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-4 py-4">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--cv-ink)]">
                       Backup pack retention
                     </div>
                     <div className="text-xs text-[var(--cv-ink-subtle)]">
@@ -292,53 +236,7 @@ export function SettingsScreen({
           )}
 
           {activeTab === 'storage' && (
-            <StorageScreen
-              stats={storageStats}
-              onOpenChat={onOpenChat}
-              onToggleTier={onToggleTier}
-              onCompactReclaimable={onCompactReclaimable}
-              onPruneAllThinking={onPruneAllThinking}
-              onPruneAllToolOutputs={onPruneAllToolOutputs}
-              onOpenTrash={() => onSelectTab('trash')}
-            />
-          )}
-
-          {activeTab === 'trash' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] px-5 py-3.5">
-                <div className="text-xs text-[var(--cv-ink-muted)]">
-                  <span className="font-medium text-[var(--cv-ink)]">
-                    Auto-clean:
-                  </span>{' '}
-                  {trashAutoCleanDays === null
-                    ? 'Manual cleanup only'
-                    : `Remove chats after ${trashAutoCleanDays} days in Trash`}
-                </div>
-                <select
-                  value={trashAutoCleanDays === null ? 'off' : String(trashAutoCleanDays)}
-                  onChange={(e) =>
-                    onChangeTrashAutoCleanDays(
-                      e.target.value === 'off' ? null : Number(e.target.value)
-                    )
-                  }
-                  aria-label="Trash auto-clean schedule"
-                  className="h-8 rounded-md border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] px-2.5 text-xs text-[var(--cv-ink)]"
-                >
-                  <option value="off">Never</option>
-                  <option value="7">7 days</option>
-                  <option value="14">14 days</option>
-                  <option value="30">30 days</option>
-                  <option value="60">60 days</option>
-                  <option value="90">90 days</option>
-                </select>
-              </div>
-              <TrashScreen
-                chats={chats}
-                onRestoreChat={onRestoreChat}
-                onPurgeChat={onPurgeChat}
-                onEmptyTrash={onEmptyTrash}
-              />
-            </div>
+            <StorageScreen />
           )}
 
           {activeTab === 'export' && (

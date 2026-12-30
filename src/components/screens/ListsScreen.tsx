@@ -117,7 +117,7 @@ export function ListsScreen({
                 c,
                 list.tokens,
                 list.freeText,
-                list.includeCold,
+                false,
                 list.tagMatchMode
               ).matched
           );
@@ -341,7 +341,6 @@ export function ListsScreen({
                     </div>
                     <div className="mt-1 text-[11px] text-[var(--cv-ink-subtle)] tabular-nums">
                       {matching.length} matching {matching.length === 1 ? 'chat' : 'chats'}
-                      {list.includeCold ? ' · includes Cold' : ''}
                       {list.pinned ? ' · Pinned' : ''}
                     </div>
                   </div>

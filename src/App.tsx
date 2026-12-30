@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import {
   type FolderCleanupScope,
@@ -16,27 +17,33 @@ import {
   SnackbarHost,
 } from './components/ui/Primitives';
 import {
-  applyCleanup,
   downloadBlob,
   exportLibraryArchive,
   exportSessionFile,
 } from './api/client';
 import {
+  deleteLibraryMessage,
+  deleteLibrarySession,
+  pruneLibraryMessageParts,
+  pruneLibraryParts,
+  updateLibraryProject,
+  updateLibrarySession,
+} from './api/library';
+import {
   applyMetadataToChat,
   decodeChatId,
   mapSessionDetailToMessages,
-  useServerSearch,
+  useLibrarySearch,
   useSessionDetail,
   useSessionMetadataFor,
   useLists,
   useVault,
   useVaultActions,
+  vaultKeys,
 } from './state/vault';
 import type {
-  BatchSummary,
   Chat,
   ChatLayoutMode,
-  ChatTier,
   ConfirmDialogConfig,
   ParsedFilterToken,
   Part,
@@ -54,7 +61,8 @@ import type {
   TagMatchMode,
   ThemeMode,
 } from './types/vault';
-import { computeStorageStats, formatBytes } from './utils/format';
+import type { LibraryPruneClass, LibraryPruneScope } from './types/library';
+import { formatBytes } from './utils/format';
 
 type CleanupClass = 'thinking' | 'tool_call' | 'tool_output' | 'all_tools';
 
@@ -63,6 +71,22 @@ function cleanupClassForPart(partClass: PartClass): CleanupClass | null {
   if (partClass === 'tool_call') return 'tool_call';
   if (partClass === 'tool_output') return 'tool_output';
   return null;
+}
+
+function pruneClassesForClass(targetClass: CleanupClass): LibraryPruneClass[] {
+  if (targetClass === 'thinking') return ['thinking'];
+  if (targetClass === 'tool_call') return ['tool_call'];
+  if (targetClass === 'tool_output') return ['tool_output'];
+  return ['tool_call', 'tool_output'];
+}
+
+function pruneClassLabel(classes: LibraryPruneClass[]): string {
+  if (classes.length === 1) {
+    if (classes[0] === 'thinking') return 'thinking blocks';
+    if (classes[0] === 'tool_call') return 'tool calls';
+    return 'tool outputs';
+  }
+  return 'tool blocks';
 }
 
 export default function App() {
@@ -76,16 +100,10 @@ export default function App() {
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [highlightMessageId, setHighlightMessageId] = useState<string | null>(null);
   const [openInspectorToken, setOpenInspectorToken] = useState(0);
-  const [trashAutoCleanDays, setTrashAutoCleanDays] = useState<number | null>(30);
-
-  const [batches, setBatches] = useState<BatchSummary[]>([]);
-  const [extraDedupSaved, setExtraDedupSaved] = useState(0);
-  const [compactedOffset] = useState(0);
 
   // Controlled Search / Filter state (shared across FilterToolbar, Smart Lists & Command Palette)
   const [filterTokens, setFilterTokens] = useState<ParsedFilterToken[]>([]);
   const [filterFreeText, setFilterFreeText] = useState('');
-  const [filterIncludeCold, setFilterIncludeCold] = useState(false);
   const [filterTagMatchMode, setFilterTagMatchMode] = useState<TagMatchMode>('all');
   const [searchScope, setSearchScope] = useState<SearchScope>('all');
   const [searchRole, setSearchRole] = useState<SearchRole>('all');
@@ -127,6 +145,7 @@ export default function App() {
   const lists = useLists();
   const savedLists = lists.savedLists;
   const smartLists = lists.smartLists;
+  const queryClient = useQueryClient();
 
   const detailQuery = useSessionDetail(selectedChatId);
   const metadataQuery = useSessionMetadataFor(selectedChatId);
@@ -134,10 +153,6 @@ export default function App() {
   const [detailCache, setDetailCache] = useState<
     Record<string, ReturnType<typeof mapSessionDetailToMessages>>
   >({});
-  const [titleOverrides, setTitleOverrides] = useState<Record<string, string>>({});
-  const [tierOverrides, setTierOverrides] = useState<Record<string, ChatTier>>({});
-  const [projectOverrides, setProjectOverrides] = useState<Record<string, string>>({});
-  const [projectRenames, setProjectRenames] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (!selectedChatId || !detailQuery.data) return;
@@ -164,18 +179,6 @@ export default function App() {
             ascii_ratio: cached.hasAscii ? cached.asciiRatio : next.ascii_ratio,
           };
         }
-        if (titleOverrides[chat.chat_id]) {
-          next = { ...next, title: titleOverrides[chat.chat_id] };
-        }
-        if (tierOverrides[chat.chat_id]) {
-          next = { ...next, tier: tierOverrides[chat.chat_id] };
-        }
-        if (projectOverrides[chat.chat_id]) {
-          next = { ...next, project_name: projectOverrides[chat.chat_id] };
-        }
-        if (projectRenames[next.project_name]) {
-          next = { ...next, project_name: projectRenames[next.project_name] };
-        }
         return next;
       }),
     [
@@ -183,20 +186,51 @@ export default function App() {
       selectedChatId,
       metadataQuery.data,
       detailCache,
-      titleOverrides,
-      tierOverrides,
-      projectOverrides,
-      projectRenames,
     ]
   );
 
-  const serverSearch = useServerSearch({
+  const librarySearch = useLibrarySearch({
     sourceId: vault.activeSourceId,
     query: filterFreeText,
+    tokens: filterTokens,
+    tagMatchMode: filterTagMatchMode,
+    searchScope,
     role: searchRole,
-    enabled: activeScreen === 'chats' && !selectedChatId && searchScope === 'all',
+    enabled: activeScreen === 'chats' && !selectedChatId,
     projects: vault.projects,
   });
+
+  const invalidateLibraryData = useCallback(
+    (detail?: { sourceId: string | null; sessionId: string }) => {
+      void queryClient.invalidateQueries({ queryKey: ['vault'] });
+      for (const key of ['projects', 'sessions', 'chats', 'library-stats']) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+      if (detail) {
+        void queryClient.invalidateQueries({
+          queryKey: vaultKeys.detail(detail.sourceId, detail.sessionId),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: vaultKeys.metadata(detail.sourceId, detail.sessionId),
+        });
+      }
+    },
+    [queryClient],
+  );
+
+  const resolveProjectByName = useCallback(
+    (name: string) => vault.projects.find((project) => project.name === name) ?? null,
+    [vault.projects],
+  );
+
+  const sessionIdsForChatIds = useCallback((chatIds: string[]) => {
+    const ids = new Set<string>();
+    for (const chatId of chatIds) {
+      const { sessionId } = decodeChatId(chatId);
+      if (sessionId) ids.add(sessionId);
+    }
+    return Array.from(ids);
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -236,18 +270,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', onGlobalKey);
   }, []);
 
-  const storageStats = useMemo(
-    () =>
-      computeStorageStats(
-        chats,
-        [],
-        extraDedupSaved,
-        0,
-        compactedOffset
-      ),
-    [chats, extraDedupSaved, compactedOffset]
-  );
-
   const openChatInReader = (chatId: string, messageId?: string) => {
     setSelectedChatId(chatId);
     setHighlightMessageId(messageId ?? null);
@@ -274,10 +296,6 @@ export default function App() {
     setSelectedChatId(null);
     setHighlightMessageId(null);
     setDetailCache({});
-    setTitleOverrides({});
-    setTierOverrides({});
-    setProjectOverrides({});
-    setProjectRenames({});
     showSnackbar('Switched source');
   };
 
@@ -288,31 +306,6 @@ export default function App() {
     setHighlightMessageId(null);
     setActiveScreen('chats');
     setFocusSearchToken((t) => t + 1);
-  };
-
-  const handleToggleTier = (chatId: string) => {
-    const chat = chats.find((c) => c.chat_id === chatId);
-    if (!chat) return;
-    const nextTier: ChatTier = chat.tier === 'cold' ? 'live' : 'cold';
-    setTierOverrides((prev) => ({ ...prev, [chatId]: nextTier }));
-    showSnackbar(
-      nextTier === 'cold'
-        ? 'Moved conversation to Cold archive'
-        : 'Restored conversation to Active tier'
-    );
-  };
-
-  const handleBulkSetTier = (chatIds: string[], tier: ChatTier) => {
-    setTierOverrides((prev) => {
-      const next = { ...prev };
-      for (const id of chatIds) next[id] = tier;
-      return next;
-    });
-    showSnackbar(
-      `Marked ${chatIds.length} ${chatIds.length === 1 ? 'chat' : 'chats'} as ${
-        tier === 'cold' ? 'Cold' : 'Active'
-      }`
-    );
   };
 
   const handleToggleHidden = async (chatId: string) => {
@@ -331,14 +324,30 @@ export default function App() {
     }
   };
 
-  const handleRenameProject = (oldName: string, newName: string) => {
-    setProjectRenames((prev) => ({ ...prev, [oldName]: newName }));
-    showSnackbar(`Renamed folder "${oldName}" to "${newName}"`);
+  const handleRenameProject = async (
+    oldName: string,
+    newName: string,
+    projectId?: string
+  ) => {
+    const targetId = projectId ?? resolveProjectByName(oldName)?.id ?? oldName;
+    try {
+      await updateLibraryProject(targetId, { name: newName });
+      invalidateLibraryData();
+      showSnackbar(`Renamed folder "${oldName}" to "${newName}"`);
+    } catch (error) {
+      showSnackbar(`Could not rename folder: ${(error as Error).message}`);
+    }
   };
 
-  const handleRenameChat = (chatId: string, nextTitle: string) => {
-    setTitleOverrides((prev) => ({ ...prev, [chatId]: nextTitle }));
-    showSnackbar('Updated chat title');
+  const handleRenameChat = async (chatId: string, nextTitle: string) => {
+    const { sourceId, sessionId } = decodeChatId(chatId);
+    try {
+      await updateLibrarySession(sessionId, { title: nextTitle });
+      invalidateLibraryData({ sourceId, sessionId });
+      showSnackbar('Updated chat title');
+    } catch (error) {
+      showSnackbar(`Could not rename chat: ${(error as Error).message}`);
+    }
   };
 
   const handleUpdateChatTags = async (chatId: string, nextTags: string[]) => {
@@ -371,7 +380,7 @@ export default function App() {
         name,
         tokens: filterTokens,
         freeText: filterFreeText,
-        includeCold: filterIncludeCold,
+        includeCold: false,
         tagMatchMode: filterTagMatchMode,
       });
       showSnackbar(`Saved smart list "${name}"`);
@@ -383,11 +392,13 @@ export default function App() {
   const handleApplySmartList = (list: SmartList) => {
     setFilterTokens(list.tokens);
     setFilterFreeText(list.freeText);
-    setFilterIncludeCold(list.includeCold);
     setFilterTagMatchMode(list.tagMatchMode);
+    setSearchScope('all');
+    setSearchRole('all');
     setSelectedChatId(null);
     setHighlightMessageId(null);
     setActiveScreen('chats');
+    setFocusSearchToken((t) => t + 1);
   };
 
   const handleTogglePinSmartList = async (smartId: string) => {
@@ -468,19 +479,35 @@ export default function App() {
     showSnackbar('Saved edit for this view (source remains read-only)');
   };
 
-  const handleMoveChatsToProject = (
+  const handleMoveChatsToProject = async (
     chatIds: string[],
     targetProject: string,
-    _targetSource?: SourcePlatform
+    _targetSource?: SourcePlatform,
+    targetProjectId?: string,
+    targetWorktree?: string
   ) => {
-    setProjectOverrides((prev) => {
-      const next = { ...prev };
-      for (const id of chatIds) next[id] = targetProject;
-      return next;
-    });
-    showSnackbar(
-      `Moved ${chatIds.length} ${chatIds.length === 1 ? 'chat' : 'chats'} to ${targetProject}`
-    );
+    const project = targetProjectId
+      ? vault.projects.find((item) => item.id === targetProjectId) ?? null
+      : resolveProjectByName(targetProject);
+    const projectId = targetProjectId ?? project?.id;
+    const worktree = targetWorktree ?? project?.worktree;
+    try {
+      for (const chatId of chatIds) {
+        const { sessionId } = decodeChatId(chatId);
+        await updateLibrarySession(sessionId, {
+          projectName: targetProject,
+          ...(projectId ? { projectId } : {}),
+          ...(worktree ? { worktree } : {}),
+        });
+      }
+      invalidateLibraryData();
+      showSnackbar(
+        `Moved ${chatIds.length} ${chatIds.length === 1 ? 'chat' : 'chats'} to ${targetProject}`
+      );
+    } catch (error) {
+      invalidateLibraryData();
+      showSnackbar(`Could not move chats: ${(error as Error).message}`);
+    }
   };
 
   const handleMoveChatToTag = async (
@@ -593,76 +620,158 @@ export default function App() {
     }
   };
 
-  const runCleanupForChatIds = useCallback(
-    async (
-      chatIds: string[],
-      targetClass: CleanupClass,
-      scopeLabel?: string
-    ) => {
-      const idSet = new Set(chatIds);
-      const targets = chats.filter((c) => idSet.has(c.chat_id));
-      if (targets.length === 0) {
-        showSnackbar(
-          `No matching chats${scopeLabel ? ` in ${scopeLabel}` : ''}`
-        );
-        return;
-      }
-      const bySource = new Map<string | null, string[]>();
-      for (const chat of targets) {
-        const { sourceId, sessionId } = decodeChatId(chat.chat_id);
-        const list = bySource.get(sourceId) ?? [];
-        list.push(sessionId);
-        bySource.set(sourceId, list);
-      }
-      const rules =
-        targetClass === 'thinking'
-          ? { reasoning: 'drop' }
-          : targetClass === 'tool_output'
-            ? { toolCalls: 'drop_output' }
-            : { toolCalls: 'drop' };
-      const targetName =
-        targetClass === 'thinking'
-          ? 'thinking traces'
-          : targetClass === 'tool_output'
-            ? 'tool outputs'
-            : targetClass === 'tool_call'
-              ? 'tool calls'
-              : 'tool parts';
-      try {
-        let downloads = 0;
-        for (const [sourceId, sessionIds] of bySource) {
-          const result = await applyCleanup(
-            { sourceId, sessionIds, rules },
-            'download'
-          );
-          if (result.blob) {
-            downloadBlob(
-              result.blob,
-              result.filename ?? 'cleaned.mbsksacc'
-            );
-            downloads += 1;
-          }
-        }
-        showSnackbar(
-          `Cleaned ${targetName} from ${targets.length} ${
-            targets.length === 1 ? 'chat' : 'chats'
-          }${scopeLabel ? ` in ${scopeLabel}` : ''} (${downloads} archive${
-            downloads === 1 ? '' : 's'
-          } downloaded)`
-        );
-      } catch (error) {
-        showSnackbar(`Cleanup failed: ${(error as Error).message}`);
-      }
-    },
-    [chats, showSnackbar]
-  );
+  const performPruneParts = async (
+    classes: LibraryPruneClass[],
+    scope: LibraryPruneScope,
+    scopeLabel?: string
+  ) => {
+    try {
+      const result = await pruneLibraryParts({ classes, scope, preview: false });
+      invalidateLibraryData();
+      const label = pruneClassLabel(classes);
+      showSnackbar(
+        `Deleted ${result.prunedParts} ${label}${
+          scopeLabel ? ` from ${scopeLabel}` : ''
+        }`
+      );
+      return result;
+    } catch (error) {
+      showSnackbar(`Could not delete blocks: ${(error as Error).message}`);
+      return null;
+    }
+  };
 
-  const handleDeletePartsByChatIds = (
+  const performPruneMessage = async (
+    chatId: string,
+    messageId: string,
+    classes: LibraryPruneClass[]
+  ) => {
+    const { sourceId, sessionId } = decodeChatId(chatId);
+    try {
+      const result = await pruneLibraryMessageParts(sessionId, messageId, {
+        classes,
+        preview: false,
+      });
+      invalidateLibraryData({ sourceId, sessionId });
+      const label = pruneClassLabel(classes);
+      showSnackbar(`Deleted ${result.prunedParts} ${label} from this message`);
+    } catch (error) {
+      showSnackbar(`Could not delete blocks: ${(error as Error).message}`);
+    }
+  };
+
+  const performDeleteMessage = async (chatId: string, messageId: string) => {
+    const { sourceId, sessionId } = decodeChatId(chatId);
+    try {
+      await deleteLibraryMessage(sessionId, messageId);
+      setDetailCache((prev) => {
+        const entry = prev[chatId];
+        if (!entry) return prev;
+        return {
+          ...prev,
+          [chatId]: {
+            ...entry,
+            messages: entry.messages.filter((m) => m.message_id !== messageId),
+          },
+        };
+      });
+      invalidateLibraryData({ sourceId, sessionId });
+      showSnackbar('Deleted message permanently');
+    } catch (error) {
+      showSnackbar(`Could not delete message: ${(error as Error).message}`);
+    }
+  };
+
+  const handleDeleteMessage = (chatId: string, messageId: string) => {
+    setConfirmConfig({
+      title: 'Delete message permanently?',
+      description:
+        'This removes the message and its parts from the Library copy. This cannot be undone.',
+      detailNote: `Message: ${messageId}`,
+      confirmLabel: 'Delete message',
+      destructive: true,
+      onConfirm: () => {
+        void performDeleteMessage(chatId, messageId);
+      },
+    });
+  };
+
+  const performDeleteChat = async (chatId: string) => {
+    const { sourceId, sessionId } = decodeChatId(chatId);
+    try {
+      await deleteLibrarySession(sessionId);
+      queryClient.removeQueries({
+        queryKey: vaultKeys.detail(sourceId, sessionId),
+      });
+      queryClient.removeQueries({
+        queryKey: vaultKeys.metadata(sourceId, sessionId),
+      });
+      setDetailCache((prev) => {
+        if (!(chatId in prev)) return prev;
+        const next = { ...prev };
+        delete next[chatId];
+        return next;
+      });
+      if (selectedChatId === chatId) {
+        setSelectedChatId(null);
+        setHighlightMessageId(null);
+      }
+      invalidateLibraryData();
+      showSnackbar('Deleted chat permanently');
+    } catch (error) {
+      showSnackbar(`Could not delete chat: ${(error as Error).message}`);
+    }
+  };
+
+  const handleDeleteChat = (chatId: string) => {
+    setConfirmConfig({
+      title: 'Delete chat permanently?',
+      description:
+        'This removes the entire chat, its messages, and its parts from the Library copy. This cannot be undone.',
+      confirmLabel: 'Delete chat',
+      destructive: true,
+      onConfirm: () => {
+        void performDeleteChat(chatId);
+      },
+    });
+  };
+
+  const confirmPruneForChatIds = (
     chatIds: string[],
     targetClass: CleanupClass,
     scopeLabel?: string
   ) => {
-    void runCleanupForChatIds(chatIds, targetClass, scopeLabel);
+    if (chatIds.length === 0) {
+      showSnackbar(
+        `No matching chats${scopeLabel ? ` in ${scopeLabel}` : ''}`
+      );
+      return;
+    }
+    const classes = pruneClassesForClass(targetClass);
+    const label = pruneClassLabel(classes);
+    setConfirmConfig({
+      title: `Delete ${label}${scopeLabel ? ` in ${scopeLabel}` : ''}?`,
+      description:
+        'Permanently deletes the matching blocks from the Library copy. This cannot be undone.',
+      detailNote: `${chatIds.length} ${chatIds.length === 1 ? 'chat' : 'chats'} affected.`,
+      confirmLabel: `Delete ${label}`,
+      destructive: true,
+      onConfirm: () => {
+        void performPruneParts(
+          classes,
+          { sessionIds: sessionIdsForChatIds(chatIds) },
+          scopeLabel
+        );
+      },
+    });
+  };
+
+  const handlePruneChatsByClass = (
+    chatIds: string[],
+    targetClass: CleanupClass,
+    scopeLabel?: string
+  ) => {
+    confirmPruneForChatIds(chatIds, targetClass, scopeLabel);
   };
 
   const getFolderChatIds = (scope: FolderCleanupScope): string[] => {
@@ -685,7 +794,34 @@ export default function App() {
     targetClass: 'thinking' | 'all_tools'
   ) => {
     const ids = getFolderChatIds(scope);
-    void runCleanupForChatIds(ids, targetClass, scope.label);
+    if (ids.length === 0) {
+      showSnackbar(`No matching chats in ${scope.label}`);
+      return;
+    }
+    const classes = pruneClassesForClass(targetClass);
+    const label = pruneClassLabel(classes);
+    let pruneScope: LibraryPruneScope;
+    if (scope.tag) {
+      pruneScope = { tagNames: [scope.tag] };
+    } else if (scope.project) {
+      const projectId = scope.projectId ?? resolveProjectByName(scope.project)?.id;
+      pruneScope = projectId
+        ? { projectIds: [projectId] }
+        : { sessionIds: sessionIdsForChatIds(ids) };
+    } else {
+      pruneScope = { sessionIds: sessionIdsForChatIds(ids) };
+    }
+    setConfirmConfig({
+      title: `Delete ${label} in ${scope.label}?`,
+      description:
+        'Permanently deletes the matching blocks from the Library copy. This cannot be undone.',
+      detailNote: `${ids.length} ${ids.length === 1 ? 'chat' : 'chats'} affected.`,
+      confirmLabel: `Delete ${label}`,
+      destructive: true,
+      onConfirm: () => {
+        void performPruneParts(classes, pruneScope, scope.label);
+      },
+    });
   };
 
   const exportChatIds = useCallback(
@@ -753,150 +889,63 @@ export default function App() {
     }
   };
 
-  const handleTrashChats = async (chatIds: string[]) => {
-    if (chatIds.length === 0) return;
-    try {
-      await Promise.all(chatIds.map((id) => actions.trashChat(id)));
-      if (selectedChatId && chatIds.includes(selectedChatId)) {
-        setSelectedChatId(null);
-      }
-      showSnackbar(
-        `Moved ${chatIds.length} ${chatIds.length === 1 ? 'chat' : 'chats'} to Trash`,
-        'Undo',
-        () => {
-          void Promise.all(chatIds.map((id) => actions.restoreChat(id)))
-            .then(() =>
-              showSnackbar(
-                `Restored ${chatIds.length} ${
-                  chatIds.length === 1 ? 'chat' : 'chats'
-                }`
-              )
-            )
-            .catch((error: Error) =>
-              showSnackbar(`Could not restore: ${error.message}`)
-            );
-        }
-      );
-    } catch (error) {
-      showSnackbar(`Could not move to Trash: ${(error as Error).message}`);
-    }
-  };
-
-  const handleRestoreChat = async (chatId: string) => {
-    try {
-      await actions.restoreChat(chatId);
-      showSnackbar('Restored conversation from Trash');
-    } catch (error) {
-      showSnackbar(`Could not restore: ${(error as Error).message}`);
-    }
-  };
-
-  const handleDropPart = (
+  const confirmPrunePart = (
     chatId: string,
-    _messageId: string,
+    messageId: string,
     part: Part
   ) => {
     const targetClass = cleanupClassForPart(part.class);
     if (!targetClass) {
-      showSnackbar(`Cleanup does not support dropping ${part.class} parts`);
+      showSnackbar(`Delete does not support ${part.class} blocks`);
       return;
     }
-    void runCleanupForChatIds([chatId], targetClass, 'this conversation');
+    const classes = pruneClassesForClass(targetClass);
+    const label = pruneClassLabel(classes);
+    setConfirmConfig({
+      title: `Delete ${label} in this message?`,
+      description:
+        'Permanently deletes matching block content from this message in the Library. This cannot be undone.',
+      detailNote: `Part: ${part.part_id} (${formatBytes(part.raw_bytes)})`,
+      confirmLabel: `Delete ${label}`,
+      destructive: true,
+      onConfirm: () => {
+        void performPruneMessage(chatId, messageId, classes);
+      },
+    });
+  };
+
+  const handlePruneChatByClass = (
+    chatId: string,
+    targetClass: CleanupClass
+  ) => {
+    const { sessionId } = decodeChatId(chatId);
+    const classes = pruneClassesForClass(targetClass);
+    const label = pruneClassLabel(classes);
+    setConfirmConfig({
+      title: `Delete ${label} in this chat?`,
+      description:
+        'Permanently deletes matching blocks from this chat in the Library. This cannot be undone.',
+      detailNote: `Chat: ${sessionId}`,
+      confirmLabel: `Delete ${label}`,
+      destructive: true,
+      onConfirm: () => {
+        void performPruneParts(classes, { sessionIds: [sessionId] }, 'this chat');
+      },
+    });
   };
 
   const handleBulkDeleteClass = (targetClass: 'thinking' | 'tool_output') => {
-    const label = targetClass === 'thinking' ? 'thinking traces' : 'tool outputs';
+    const classes = pruneClassesForClass(targetClass);
+    const label = pruneClassLabel(classes);
     setConfirmConfig({
-      title: `Clean all ${label}?`,
-      description: `Builds a cleaned archive with ${label} removed from all active chats and downloads it.`,
-      confirmLabel: `Clean ${label}`,
-      destructive: true,
-      onConfirm: () => {
-        const activeIds = chats
-          .filter((c) => !c.trashed)
-          .map((c) => c.chat_id);
-        void runCleanupForChatIds(activeIds, targetClass, 'active chats');
-      },
-    });
-  };
-
-  const handlePurgePartRequest = (
-    chatId: string,
-    _messageId: string,
-    part: Part
-  ) => {
-    const targetClass = cleanupClassForPart(part.class);
-    if (!targetClass) {
-      showSnackbar(`Cleanup does not support purging ${part.class} parts`);
-      return;
-    }
-    setConfirmConfig({
-      title: `Remove ${part.class} from this conversation?`,
+      title: `Delete all ${label} in the Library?`,
       description:
-        'Creates a cleaned archive with matching parts dropped and downloads it. The live source remains read-only.',
-      detailNote: `Part: ${part.part_id} (${formatBytes(part.raw_bytes)})`,
-      confirmLabel: 'Clean & download',
+        'Permanently deletes matching blocks across every Library chat. This cannot be undone.',
+      detailNote: 'All Library chats affected.',
+      confirmLabel: `Delete ${label}`,
       destructive: true,
       onConfirm: () => {
-        void runCleanupForChatIds([chatId], targetClass, 'this conversation');
-      },
-    });
-  };
-
-  const handlePurgeTrashChatRequest = (chat: Chat) => {
-    setConfirmConfig({
-      title: 'Permanently delete conversation?',
-      description: 'This marks the conversation as purged in the Library.',
-      detailNote: `${chat.title} (${chat.chat_id})`,
-      confirmLabel: 'Delete permanently',
-      destructive: true,
-      onConfirm: () => {
-        void actions
-          .purgeChat(chat.chat_id)
-          .then(() => showSnackbar('Conversation permanently deleted'))
-          .catch((error: Error) =>
-            showSnackbar(`Purge failed: ${error.message}`)
-          );
-      },
-    });
-  };
-
-  const handleEmptyTrashRequest = () => {
-    const trashed = chats.filter((c) => c.trashed);
-    setConfirmConfig({
-      title: `Empty Trash (${trashed.length} chats)?`,
-      description: 'Every chat currently in Trash will be permanently deleted.',
-      confirmLabel: 'Empty Trash',
-      destructive: true,
-      onConfirm: () => {
-        void Promise.all(trashed.map((c) => actions.purgeChat(c.chat_id)))
-          .then(() =>
-            showSnackbar(`Deleted ${trashed.length} chats from Trash`)
-          )
-          .catch((error: Error) =>
-            showSnackbar(`Empty trash failed: ${error.message}`)
-          );
-      },
-    });
-  };
-
-  const handleRunMockImport = (batch: BatchSummary) => {
-    setBatches((prev) => [batch, ...prev]);
-    setExtraDedupSaved((prev) => prev + batch.dedup_saved_bytes);
-    showSnackbar(`Imported ${batch.label} (${batch.new_chats} new chats)`);
-  };
-
-  const handleCompactReclaimable = () => {
-    setConfirmConfig({
-      title: 'Compact reclaimable pack space?',
-      description:
-        'Rewrites fragmented pack segments atomically to reclaim unreferenced bytes.',
-      detailNote: `Estimated space freed: ${formatBytes(storageStats.reclaimableBytes)}`,
-      confirmLabel: 'Compact now',
-      onConfirm: () => {
-        showSnackbar(
-          'Pack compaction is handled by Library cleanup and retention; nothing was modified.'
-        );
+        void performPruneParts(classes, {}, 'the Library');
       },
     });
   };
@@ -936,18 +985,20 @@ export default function App() {
         onOpenAllChats={() => openAllChats(true)}
         onOpenCommandPalette={() => setCommandOpen(true)}
         sources={vault.sources}
+        projects={vault.projects}
         activeSourceId={vault.activeSourceId}
         switchingSource={vault.loading}
         onSwitchSource={handleSwitchSource}
         onApplySmartList={handleApplySmartList}
         onFilterByTag={handleFilterByTag}
         onRenameProject={handleRenameProject}
-        onMoveChatToProject={(id, proj, src) =>
-          handleMoveChatsToProject([id], proj, src)
+        onMoveChatToProject={(id, proj, src, projectId, worktree) =>
+          handleMoveChatsToProject([id], proj, src, projectId, worktree)
         }
         onMoveChatToTag={handleMoveChatToTag}
         onPruneFolderByClass={handlePruneFolderByClass}
         onExportFolderMarkdown={handleExportFolderMarkdown}
+        onDeleteChat={handleDeleteChat}
       />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -996,14 +1047,12 @@ export default function App() {
                 savedLists={savedLists}
                 tokens={filterTokens}
                 freeText={filterFreeText}
-                includeCold={filterIncludeCold}
                 tagMatchMode={filterTagMatchMode}
                 searchScope={searchScope}
                 searchRole={searchRole}
                 focusSearchToken={focusSearchToken}
                 onChangeTokens={setFilterTokens}
                 onChangeFreeText={setFilterFreeText}
-                onChangeIncludeCold={setFilterIncludeCold}
                 onChangeTagMatchMode={setFilterTagMatchMode}
                 onChangeSearchScope={setSearchScope}
                 onChangeSearchRole={setSearchRole}
@@ -1013,23 +1062,16 @@ export default function App() {
                 onSelectChat={(id, msgId) => openChatInReader(id, msgId)}
                 onOpenChatWithDetails={handleOpenChatWithDetails}
                 onBackToList={() => openAllChats(false)}
-                onToggleTier={handleToggleTier}
                 onToggleHidden={(id) => {
                   void handleToggleHidden(id);
                 }}
-                onTrashChats={(ids) => {
-                  void handleTrashChats(ids);
-                }}
-                onBulkSetTier={handleBulkSetTier}
                 onMoveChatsToProject={(ids, proj) =>
                   handleMoveChatsToProject(ids, proj)
                 }
                 onRenameProject={handleRenameProject}
-                onPrunePart={handleDropPart}
-                onPurgePart={handlePurgePartRequest}
-                onPruneChatByClass={(chatId, targetClass) =>
-                  handleDeletePartsByChatIds([chatId], targetClass)
-                }
+                onPrunePart={confirmPrunePart}
+                onPurgePart={confirmPrunePart}
+                onPruneChatByClass={handlePruneChatByClass}
                 onRenameChat={handleRenameChat}
                 onUpdateChatTags={(id, tags) => {
                   void handleUpdateChatTags(id, tags);
@@ -1044,12 +1086,20 @@ export default function App() {
                 onCopyMessage={() => showSnackbar('Message copied')}
                 onCopyText={handleCopyText}
                 onOpenImport={() => setActiveScreen('import')}
+                onDeleteMessage={handleDeleteMessage}
+                onDeleteChat={handleDeleteChat}
+                onPruneChatsByClass={(ids, targetClass) =>
+                  handlePruneChatsByClass(ids, targetClass)
+                }
                 remoteSearch={{
-                  query: serverSearch.query,
-                  ids: serverSearch.ids,
-                  loading: serverSearch.loading,
-                  error: serverSearch.error,
-                  total: serverSearch.total,
+                  query: librarySearch.query,
+                  requestKey: librarySearch.requestKey,
+                  active: librarySearch.active,
+                  ids: librarySearch.ids,
+                  hitByChatId: librarySearch.hitByChatId,
+                  loading: librarySearch.loading,
+                  error: librarySearch.error,
+                  total: librarySearch.total,
                 }}
                 detailLoading={detailQuery.isLoading}
                 detailError={detailError}
@@ -1067,14 +1117,14 @@ export default function App() {
               onOpenItem={(chatId, msgId) => openChatInReader(chatId, msgId)}
               onRemoveItem={handleRemoveListItem}
               onDeleteThinkingInList={(list) =>
-                handleDeletePartsByChatIds(
+                handlePruneChatsByClass(
                   Array.from(new Set(list.items.map((i) => i.chat_id))),
                   'thinking',
                   list.name
                 )
               }
               onDeleteToolsInList={(list) =>
-                handleDeletePartsByChatIds(
+                handlePruneChatsByClass(
                   Array.from(new Set(list.items.map((i) => i.chat_id))),
                   'all_tools',
                   list.name
@@ -1085,7 +1135,7 @@ export default function App() {
               onTogglePinSmartList={handleTogglePinSmartList}
               onDeleteSmartList={handleDeleteSmartList}
               onDeleteThinkingInSmartList={(list, ids) =>
-                handleDeletePartsByChatIds(ids, 'thinking', list.name)
+                handlePruneChatsByClass(ids, 'thinking', list.name)
               }
               onExportSmartListMarkdown={(list, ids) => {
                 void exportChatIds(ids, `smart list "${list.name}"`);
@@ -1094,25 +1144,11 @@ export default function App() {
           )}
 
           {activeScreen === 'import' && (
-            <ImportScreen
-              batchesCount={batches.length}
-              onRunMockImport={handleRunMockImport}
-            />
+            <ImportScreen />
           )}
 
           {activeScreen === 'storage' && (
-            <StorageScreen
-              stats={storageStats}
-              onOpenChat={(id) => openChatInReader(id)}
-              onToggleTier={handleToggleTier}
-              onCompactReclaimable={handleCompactReclaimable}
-              onPruneAllThinking={() => handleBulkDeleteClass('thinking')}
-              onPruneAllToolOutputs={() => handleBulkDeleteClass('tool_output')}
-              onOpenTrash={() => {
-                setSettingsTab('trash');
-                setActiveScreen('settings');
-              }}
-            />
+            <StorageScreen />
           )}
 
           {activeScreen === 'settings' && (
@@ -1125,27 +1161,7 @@ export default function App() {
               onChangeRailSide={setRailSide}
               chatLayout={chatLayout}
               onChangeChatLayout={setChatLayout}
-              trashAutoCleanDays={trashAutoCleanDays}
-              onChangeTrashAutoCleanDays={(days) => {
-                setTrashAutoCleanDays(days);
-                showSnackbar(
-                  days === null
-                    ? 'Trash auto-clean turned off'
-                    : `Trash will auto-clean after ${days} days`
-                );
-              }}
               chats={chats}
-              storageStats={storageStats}
-              onOpenChat={(id) => openChatInReader(id)}
-              onToggleTier={handleToggleTier}
-              onCompactReclaimable={handleCompactReclaimable}
-              onPruneAllThinking={() => handleBulkDeleteClass('thinking')}
-              onPruneAllToolOutputs={() => handleBulkDeleteClass('tool_output')}
-              onRestoreChat={(id) => {
-                void handleRestoreChat(id);
-              }}
-              onPurgeChat={handlePurgeTrashChatRequest}
-              onEmptyTrash={handleEmptyTrashRequest}
               onTriggerExport={(summary) => showSnackbar(summary)}
             />
           )}

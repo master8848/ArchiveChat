@@ -9,7 +9,6 @@ import {
   Minus,
   Search,
   SlidersHorizontal,
-  Snowflake,
   X,
 } from 'lucide-react';
 import type {
@@ -29,8 +28,6 @@ export function FilterToolbar({
   chats,
   tokens,
   freeText,
-  includeCold,
-  skippedColdCount,
   tagMatchMode,
   searchScope,
   searchRole,
@@ -43,7 +40,6 @@ export function FilterToolbar({
   onSetDateTokens,
   onChangeFreeText,
   onClearAll,
-  onToggleIncludeCold,
   onChangeTagMatchMode,
   onChangeSearchScope,
   onChangeSearchRole,
@@ -53,8 +49,6 @@ export function FilterToolbar({
   chats: Chat[];
   tokens: ParsedFilterToken[];
   freeText: string;
-  includeCold: boolean;
-  skippedColdCount: number;
   tagMatchMode: TagMatchMode;
   searchScope: SearchScope;
   searchRole: SearchRole;
@@ -67,7 +61,6 @@ export function FilterToolbar({
   onSetDateTokens: (after?: string, before?: string) => void;
   onChangeFreeText: (value: string) => void;
   onClearAll: () => void;
-  onToggleIncludeCold: () => void;
   onChangeTagMatchMode: (mode: TagMatchMode) => void;
   onChangeSearchScope: (scope: SearchScope) => void;
   onChangeSearchRole: (role: SearchRole) => void;
@@ -141,7 +134,7 @@ export function FilterToolbar({
     return tagCounts.filter(([tag]) => !q || tag.toLowerCase().includes(q));
   }, [tagCounts, tagSearch]);
 
-  const activeFilterCount = tokens.length + (includeCold ? 1 : 0);
+  const activeFilterCount = tokens.length;
   const hasAnyFilter = tokens.length > 0 || freeText.trim().length > 0;
 
   const commitPowerSyntax = () => {
@@ -290,7 +283,7 @@ export function FilterToolbar({
           </button>
         </div>
 
-        {/* Unified Filters popover (Tags, Date, Source, Cold) */}
+        {/* Unified Filters popover (Tags, Date, Source) */}
         <div className="relative shrink-0">
           <button
             type="button"

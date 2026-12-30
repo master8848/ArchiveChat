@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Search, Snowflake, X } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import type { ParsedFilterToken, SourcePlatform } from '../../types/vault';
 import { SOURCE_LABELS, SOURCE_SLUG } from '../../utils/format';
 
@@ -17,16 +17,13 @@ const KEY_DEFS: { key: FilterKey; description: string }[] = [
   { key: 'provider', description: 'Source app or coding agent' },
   { key: 'project', description: 'Workspace or archived folder name' },
   { key: 'tag', description: 'Tag assigned at import' },
-  { key: 'is', description: 'Flag: ascii, non-ascii, pinned, hidden, stub, cold, live' },
+  { key: 'is', description: 'Flag: ascii, non-ascii, pinned, hidden, stub' },
   { key: 'has', description: 'Content: thinking, tools, attachment' },
-  { key: 'tier', description: 'Storage tier: live or cold' },
 ];
 
 export function GitHubFilterBar({
   tokens,
   freeText,
-  includeCold,
-  skippedColdCount,
   availableProviders,
   availableProjects,
   availableTags,
@@ -34,12 +31,9 @@ export function GitHubFilterBar({
   onRemoveToken,
   onChangeFreeText,
   onClearAll,
-  onToggleIncludeCold,
 }: {
   tokens: ParsedFilterToken[];
   freeText: string;
-  includeCold: boolean;
-  skippedColdCount: number;
   availableProviders: SourcePlatform[];
   availableProjects: string[];
   availableTags: string[];
@@ -47,7 +41,6 @@ export function GitHubFilterBar({
   onRemoveToken: (index: number) => void;
   onChangeFreeText: (value: string) => void;
   onClearAll: () => void;
-  onToggleIncludeCold: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [highlightIdx, setHighlightIdx] = useState(0);

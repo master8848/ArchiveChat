@@ -3,16 +3,17 @@ import {
   Activity,
   ArrowRightLeft,
   Clock,
+  History,
   ListChecks,
   Package,
   ShieldCheck,
   Upload,
   Wand2,
 } from 'lucide-react';
-import type { BatchSummary, SourcePlatform } from '../../types/vault';
-import type { SourceRegistration } from '../../types';
+import type { BatchSummary } from '../../types/vault';
 import { AuditsTab } from '../library/AuditsTab';
 import { CleanupTab } from '../library/CleanupTab';
+import { ImportHistoryPanel } from '../library/ImportHistoryPanel';
 import { JobsTab } from '../library/JobsTab';
 import { MoveTab } from '../library/MoveTab';
 import { PacksTab } from '../library/PacksTab';
@@ -22,6 +23,7 @@ import { VendorImportPanel } from '../library/VendorImportPanel';
 
 type LibraryTab =
   | 'import'
+  | 'imports'
   | 'packs'
   | 'cleanup'
   | 'move'
@@ -36,6 +38,7 @@ const TABS: {
   icon: typeof Upload;
 }[] = [
   { id: 'import', label: 'Import', icon: Upload },
+  { id: 'imports', label: 'Import history', icon: History },
   { id: 'packs', label: 'Packs', icon: Package },
   { id: 'cleanup', label: 'Cleanup', icon: Wand2 },
   { id: 'move', label: 'Move / Evict', icon: ArrowRightLeft },
@@ -45,63 +48,11 @@ const TABS: {
   { id: 'audits', label: 'Audits', icon: ShieldCheck },
 ];
 
-function platformFromVendor(vendor: string): SourcePlatform {
-  const value = vendor.toLowerCase();
-  if (value.includes('opencode')) return 'opencode';
-  if (value.includes('codex')) return 'codex';
-  if (value.includes('pi')) return 'pi';
-  if (value.includes('claude')) return 'claude_code';
-  return 'claude';
-}
-
-export function ImportScreen({
-  batchesCount = 0,
-  onRunMockImport,
-}: {
+export function ImportScreen(_props: {
   batchesCount?: number;
   onRunMockImport?: (batch: BatchSummary) => void;
 }) {
   const [tab, setTab] = useState<LibraryTab>('import');
-
-  const handleVendorImported = ({
-    source,
-    mode,
-    preview,
-  }: {
-    source: SourceRegistration;
-    mode: string;
-    preview: any;
-    result: any;
-  }) => {
-    if (!onRunMockImport) return;
-    const preflight = preview?.preflight ?? {};
-    const eligible = Array.isArray(preflight?.eligibleRoots)
-      ? preflight.eligibleRoots.length
-      : 0;
-    const sessionCount = Number(preflight?.counts?.sessions ?? 0);
-    const vendor = String(source.vendor || source.kind || source.id || '');
-    onRunMockImport({
-      batch_id: `batch_${new Date().toISOString().slice(0, 10).replace(/-/g, '_')}_${batchesCount + 1}`,
-      label:
-        mode === 'clear'
-          ? `${source.label || vendor} (imported & cleared)`
-          : `${source.label || vendor} (copied)`,
-      source: platformFromVendor(vendor),
-      imported_at: new Date().toISOString(),
-      tags: ['imported'],
-      drop_policy: {
-        thinking: 'keep',
-        tool_call: 'keep',
-        tool_output: 'keep',
-        attachment: 'keep',
-      },
-      new_chats: sessionCount || eligible,
-      merged_chats: 0,
-      tombstone_skipped: Array.isArray(preflight?.skipped) ? preflight.skipped.length : 0,
-      dedup_saved_bytes: 0,
-      compression_preset: 'standard',
-    });
-  };
 
   return (
     <div className="mx-auto w-full max-w-[980px] space-y-5 p-6">
@@ -110,7 +61,7 @@ export function ImportScreen({
           Library &amp; Import
         </h2>
         <p className="text-xs text-[var(--cv-ink-muted)]">
-          Import archives and vendor sessions into the library, then preview cleanup, run Move/Evict, and manage jobs, retention, and audits.
+          Import archives and vendor sessions into the library manually, then preview cleanup, run Move/Evict, and manage jobs, retention, and audits.
         </p>
       </div>
 
@@ -151,7 +102,8 @@ export function ImportScreen({
         id={`library-panel-${tab}`}
         aria-labelledby={`library-tab-${tab}`}
       >
-        {tab === 'import' && <VendorImportPanel onImported={handleVendorImported} />}
+        {tab === 'import' && <VendorImportPanel />}
+        {tab === 'imports' && <ImportHistoryPanel />}
         {tab === 'packs' && <PacksTab />}
         {tab === 'cleanup' && <CleanupTab />}
         {tab === 'move' && <MoveTab />}

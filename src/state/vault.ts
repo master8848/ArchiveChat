@@ -24,6 +24,7 @@ import {
   updateSavedList,
   updateSmartList,
 } from '../api/client';
+import { searchLibrary } from '../api/library';
 import {
   extractHasMore,
   extractSessions,
@@ -48,9 +49,13 @@ import type {
   PartClass,
   ParsedFilterToken,
   SavedList,
+  SearchRole,
+  SearchScope,
   SmartList,
   SourcePlatform,
+  TagMatchMode,
 } from '../types/vault';
+import type { LibrarySearchRequest, LibrarySearchHit } from '../types/library';
 
 const ACTIVE_SOURCE_KEY = '__active__';
 const SESSION_PAGE_LIMIT = 200;
@@ -858,6 +863,193 @@ export function useServerSearch(options: {
   return {
     query: trimmed,
     ids,
+    loading: active && searchQuery.isFetching,
+    error: searchQuery.error
+      ? searchQuery.error instanceof Error
+        ? searchQuery.error.message
+        : String(searchQuery.error)
+      : null,
+    total: searchQuery.data?.total ?? null,
+  };
+}
+
+export interface LibrarySearchUiHit extends LibrarySearchHit {
+  chatId: string;
+}
+
+export function buildLibrarySearchRequest(input: {
+  query: string;
+  tokens: ParsedFilterToken[];
+  tagMatchMode: TagMatchMode;
+  searchScope: SearchScope;
+  role: SearchRole;
+  projects: Project[];
+  limit?: number;
+}): LibrarySearchRequest {
+  const tags: string[] = [];
+  const excludeTags: string[] = [];
+  const providers: string[] = [];
+  const projectIds: string[] = [];
+  const scopes = new Set<'user' | 'assistant' | 'tools' | 'thinking'>();
+  const request: LibrarySearchRequest = {
+    q: input.query.trim(),
+    page: 1,
+    limit: input.limit ?? 100,
+    tagMatchMode: input.tagMatchMode,
+  };
+  if (input.role === 'user' || input.role === 'assistant') scopes.add(input.role);
+  if (input.role === 'tools') {
+    scopes.add('tools');
+    scopes.add('thinking');
+  }
+  for (const token of input.tokens) {
+    const value = token.value.trim();
+    const lower = value.toLowerCase();
+    if (!value) continue;
+    if (token.key === 'tag') tags.push(value);
+    else if (token.key === 'excludeTag') excludeTags.push(value);
+    else if (token.key === 'provider') providers.push(value);
+    else if (token.key === 'project') {
+      const project = input.projects.find((item) => {
+        const candidates = [
+          item.id,
+          item.name,
+          item.worktree,
+        ].map((candidate) => candidate.toLowerCase());
+        return candidates.some(
+          (candidate) => candidate === lower || candidate.includes(lower),
+        );
+      });
+      if (project) projectIds.push(project.id);
+      else request.tokens = [...(request.tokens ?? []), { key: 'project', value }];
+    } else if (token.key === 'before') {
+      request.before = value;
+    } else if (token.key === 'after') {
+      request.after = value;
+    } else if (token.key === 'is') {
+      if (lower === 'pinned') request.pinned = true;
+      else if (lower === 'ascii') request.ascii = true;
+      else if (lower === 'hidden') request.includeHidden = true;
+    } else if (token.key === 'has') {
+      if (lower === 'thinking') scopes.add('thinking');
+      else if (lower === 'tools' || lower === 'tool' || lower.startsWith('tool_')) {
+        scopes.add('tools');
+      } else if (lower === 'attachment' || lower === 'attachments' || lower === 'assets') {
+        request.hasAssets = true;
+      }
+    }
+  }
+  if (input.searchScope === 'title') request.scope = 'title';
+  else request.scope = 'all';
+  if (input.role === 'user' || input.role === 'assistant') {
+    request.scope = 'all';
+  }
+  if (scopes.size) request.scopes = Array.from(scopes);
+  if (tags.length) request.tags = Array.from(new Set(tags));
+  if (excludeTags.length) request.excludeTags = Array.from(new Set(excludeTags));
+  if (providers.length) request.provider = Array.from(new Set(providers));
+  if (projectIds.length) request.projectIds = Array.from(new Set(projectIds));
+  return request;
+}
+
+export function useLibrarySearch(options: {
+  sourceId: string | null;
+  query: string;
+  tokens: ParsedFilterToken[];
+  tagMatchMode: TagMatchMode;
+  searchScope: SearchScope;
+  role: SearchRole;
+  enabled: boolean;
+  projects: Project[];
+  limit?: number;
+}) {
+  const {
+    sourceId,
+    query,
+    tokens,
+    tagMatchMode,
+    searchScope,
+    role,
+    enabled,
+    projects,
+    limit,
+  } = options;
+  const [debounced, setDebounced] = useState(query);
+
+  useEffect(() => {
+    if (!query.trim()) {
+      setDebounced('');
+      return;
+    }
+    const timer = window.setTimeout(() => setDebounced(query), 250);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  const request = useMemo(
+    () =>
+      buildLibrarySearchRequest({
+        query: debounced,
+        tokens,
+        tagMatchMode,
+        searchScope,
+        role,
+        projects,
+        limit,
+      }),
+    [debounced, tokens, tagMatchMode, searchScope, role, projects, limit],
+  );
+  const trimmed = debounced.trim();
+  const active = enabled && (trimmed.length > 0 || tokens.length > 0);
+  const requestKey = useMemo(() => JSON.stringify(request), [request]);
+
+  const searchQuery = useQuery({
+    queryKey: ['vault', 'library-search', sourceId, requestKey] as const,
+    queryFn: () => searchLibrary(request),
+    enabled: active,
+    staleTime: 15_000,
+    retry: 0,
+  });
+
+  const hits: LibrarySearchUiHit[] = useMemo(() => {
+    const data = searchQuery.data;
+    if (!data) return [];
+    const seen = new Set<string>();
+    const list: LibrarySearchUiHit[] = [];
+    for (const hit of data.hits) {
+      const chatId = encodeChatId(sourceId, hit.sessionId);
+      const key = `${chatId}:${hit.messageId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({
+        ...hit,
+        chatId,
+        snippet: hit.snippetData?.text || hit.snippet,
+      });
+    }
+    return list;
+  }, [searchQuery.data, sourceId]);
+
+  const ids = useMemo(() => {
+    const set = new Set<string>();
+    for (const hit of hits) set.add(hit.chatId);
+    return set;
+  }, [hits]);
+
+  const hitByChatId = useMemo(() => {
+    const map = new Map<string, LibrarySearchUiHit>();
+    for (const hit of hits) {
+      if (!map.has(hit.chatId)) map.set(hit.chatId, hit);
+    }
+    return map;
+  }, [hits]);
+
+  return {
+    query: trimmed,
+    requestKey,
+    active,
+    hits,
+    ids,
+    hitByChatId,
     loading: active && searchQuery.isFetching,
     error: searchQuery.error
       ? searchQuery.error instanceof Error

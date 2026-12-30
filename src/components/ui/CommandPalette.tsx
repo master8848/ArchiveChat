@@ -10,7 +10,6 @@ import {
   Settings,
   Sun,
   Terminal,
-  Trash2,
   Upload,
 } from 'lucide-react';
 import type { Chat, SavedList, SettingsTabId, SmartList, ThemeMode } from '../../types/vault';
@@ -125,30 +124,17 @@ export function CommandPalette({
     ];
 
     if (onOpenSettingsTab) {
-      actions.push(
-        {
-          id: 'act-settings-general',
-          group: 'Settings',
-          label: 'General settings',
-          hint: 'Theme, layout',
-          icon: Settings,
-          onSelect: () => {
-            onOpenSettingsTab('general');
-            onClose();
-          },
+      actions.push({
+        id: 'act-settings-general',
+        group: 'Settings',
+        label: 'General settings',
+        hint: 'Theme, layout',
+        icon: Settings,
+        onSelect: () => {
+          onOpenSettingsTab('general');
+          onClose();
         },
-        {
-          id: 'act-settings-trash',
-          group: 'Settings',
-          label: 'Trash & auto-clean',
-          hint: 'Settings',
-          icon: Trash2,
-          onSelect: () => {
-            onOpenSettingsTab('trash');
-            onClose();
-          },
-        }
-      );
+      });
     }
 
     if (onToggleTheme) {

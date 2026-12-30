@@ -19,7 +19,6 @@ import {
   Plus,
   Scissors,
   Search,
-  Snowflake,
   Tag,
   Terminal,
   Trash2,
@@ -59,14 +58,12 @@ export function ChatsWorkspaceScreen({
   savedLists,
   tokens,
   freeText,
-  includeCold,
   tagMatchMode,
   searchScope,
   searchRole,
   focusSearchToken,
   onChangeTokens,
   onChangeFreeText,
-  onChangeIncludeCold,
   onChangeTagMatchMode,
   onChangeSearchScope,
   onChangeSearchRole,
@@ -76,10 +73,7 @@ export function ChatsWorkspaceScreen({
   onSelectChat,
   onOpenChatWithDetails,
   onBackToList,
-  onToggleTier,
   onToggleHidden,
-  onTrashChats,
-  onBulkSetTier,
   onMoveChatsToProject,
   onRenameProject,
   onPrunePart,
@@ -93,6 +87,9 @@ export function ChatsWorkspaceScreen({
   onCopyMessage,
   onCopyText,
   onOpenImport,
+  onDeleteMessage,
+  onDeleteChat,
+  onPruneChatsByClass,
   remoteSearch,
   detailLoading,
   detailError,
@@ -105,14 +102,12 @@ export function ChatsWorkspaceScreen({
   savedLists: SavedList[];
   tokens: ParsedFilterToken[];
   freeText: string;
-  includeCold: boolean;
   tagMatchMode: TagMatchMode;
   searchScope: SearchScope;
   searchRole: SearchRole;
   focusSearchToken?: number;
   onChangeTokens: (next: ParsedFilterToken[]) => void;
   onChangeFreeText: (next: string) => void;
-  onChangeIncludeCold: (next: boolean) => void;
   onChangeTagMatchMode: (next: TagMatchMode) => void;
   onChangeSearchScope: (next: SearchScope) => void;
   onChangeSearchRole: (next: SearchRole) => void;
@@ -138,10 +133,7 @@ export function ChatsWorkspaceScreen({
   onSelectChat: (chatId: string, messageId?: string) => void;
   onOpenChatWithDetails: (chatId: string) => void;
   onBackToList: () => void;
-  onToggleTier: (chatId: string) => void;
   onToggleHidden: (chatId: string) => void;
-  onTrashChats: (chatIds: string[]) => void;
-  onBulkSetTier: (chatIds: string[], tier: 'live' | 'cold') => void;
   onMoveChatsToProject: (chatIds: string[], projectName: string) => void;
   onRenameProject: (oldName: string, newName: string) => void;
   onPrunePart: (chatId: string, messageId: string, part: Part) => void;
@@ -163,9 +155,27 @@ export function ChatsWorkspaceScreen({
   onCopyMessage: () => void;
   onCopyText: (text: string, label: string) => void;
   onOpenImport: () => void;
+  onDeleteMessage?: (chatId: string, messageId: string) => void;
+  onDeleteChat?: (chatId: string) => void;
+  onPruneChatsByClass?: (
+    chatIds: string[],
+    targetClass: 'thinking' | 'tool_call' | 'tool_output' | 'all_tools'
+  ) => void;
   remoteSearch?: {
     query: string;
+    requestKey?: string;
+    active?: boolean;
     ids: Set<string>;
+    hitByChatId?: Map<
+      string,
+      {
+        messageId: string;
+        snippet: string;
+        role?: string | null;
+        kind?: string;
+        partTypes?: string[];
+      }
+    >;
     loading: boolean;
     error: string | null;
     total: number | null;
@@ -355,76 +365,50 @@ export function ChatsWorkspaceScreen({
   }, [nonTrashed]);
 
   const trimmedFreeText = freeText.trim();
-  const remoteSearchActive = Boolean(
-    remoteSearch &&
-      trimmedFreeText &&
-      remoteSearch.query === trimmedFreeText &&
-      searchScope === 'all'
-  );
+  const remoteSearchActive = Boolean(remoteSearch?.active);
 
-  const { results, skippedColdCount } = useMemo(() => {
+  const { results } = useMemo(() => {
     const list: {
       chat: Chat;
       snippet?: string;
       snippetLabel?: 'You' | 'AI' | 'Tool' | 'Thinking';
       matchedMessageId?: string;
     }[] = [];
-    let skipped = 0;
-    const q = freeText.trim();
-    const qLower = q.toLowerCase();
-    const remoteActive = Boolean(
-      remoteSearch &&
-        q &&
-        remoteSearch.query === q &&
-        searchScope === 'all'
-    );
+    const remoteActive = Boolean(remoteSearch?.active);
 
     for (const chat of nonTrashed) {
       if (remoteActive && remoteSearch) {
-        const base = chatMatchesFilters(
-          chat,
-          tokens,
-          '',
-          includeCold,
-          tagMatchMode,
-          searchScope,
-          searchRole
-        );
-        if (!base.matched) {
-          if (base.skippedCold) skipped += 1;
-          continue;
+        if (!remoteSearch.ids.has(chat.chat_id)) continue;
+        const hit = remoteSearch.hitByChatId?.get(chat.chat_id);
+        let snippet: string | undefined;
+        let snippetLabel: 'You' | 'AI' | 'Tool' | 'Thinking' | undefined;
+        let matchedMessageId: string | undefined;
+        if (hit) {
+          snippet = hit.snippet.replace(/<\/?mark>/gi, '').trim() || undefined;
+          matchedMessageId = hit.messageId;
+          const partTypes = hit.partTypes ?? [];
+          const kind = String(hit.kind ?? '').toLowerCase();
+          if (hit.role === 'user') snippetLabel = 'You';
+          else if (
+            kind.includes('reason') ||
+            partTypes.includes('reasoning') ||
+            partTypes.includes('thinking')
+          ) {
+            snippetLabel = 'Thinking';
+          } else if (
+            kind.startsWith('tool') ||
+            partTypes.some((type) => type.startsWith('tool'))
+          ) {
+            snippetLabel = 'Tool';
+          } else {
+            snippetLabel = 'AI';
+          }
         }
-        const remoteHit = remoteSearch.ids.has(chat.chat_id);
-        const metaHaystack = [
-          chat.title,
-          chat.chat_id,
-          chat.project_name,
-          chat.workspace_path ?? '',
-          chat.note ?? '',
-          SOURCE_LABELS[chat.source],
-          ...chat.import_tags,
-        ]
-          .join(' ')
-          .toLowerCase();
-        const metaHit =
-          chat.title.toLowerCase().includes(qLower) ||
-          metaHaystack.includes(qLower);
-        if (!remoteHit && !metaHit) continue;
-
-        const detailMatch = chatMatchesFilters(
-          chat,
-          tokens,
-          freeText,
-          includeCold,
-          tagMatchMode,
-          searchScope,
-          searchRole
-        );
         list.push({
           chat,
-          snippet: detailMatch.matched ? detailMatch.snippet : undefined,
-          snippetLabel: detailMatch.matched ? detailMatch.snippetLabel : undefined,
-          matchedMessageId: detailMatch.matched ? detailMatch.matchedMessageId : undefined,
+          snippet,
+          snippetLabel,
+          matchedMessageId,
         });
         continue;
       }
@@ -433,7 +417,7 @@ export function ChatsWorkspaceScreen({
         chat,
         tokens,
         freeText,
-        includeCold,
+        false,
         tagMatchMode,
         searchScope,
         searchRole
@@ -445,8 +429,6 @@ export function ChatsWorkspaceScreen({
           snippetLabel: m.snippetLabel,
           matchedMessageId: m.matchedMessageId,
         });
-      } else if (m.skippedCold) {
-        skipped += 1;
       }
     }
     list.sort((a, b) => {
@@ -461,12 +443,11 @@ export function ChatsWorkspaceScreen({
       }
       return b.chat.messages.length - a.chat.messages.length;
     });
-    return { results: list, skippedColdCount: skipped };
+    return { results: list };
   }, [
     nonTrashed,
     tokens,
     freeText,
-    includeCold,
     tagMatchMode,
     searchScope,
     searchRole,
@@ -970,6 +951,26 @@ export function ChatsWorkspaceScreen({
                                     <MessageSquare className="h-3.5 w-3.5 text-[var(--cv-ink-muted)]" />
                                     <span>Add entire chat to list…</span>
                                   </button>
+                                  {onDeleteMessage && (
+                                    <>
+                                      <div className="my-1 border-t border-[var(--cv-border)]" />
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => {
+                                          setOpenMenuMsgId(null);
+                                          onDeleteMessage(
+                                            selectedChat.chat_id,
+                                            msg.message_id
+                                          );
+                                        }}
+                                        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--cv-danger)] hover:bg-[var(--cv-danger-bg)] cursor-pointer"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                        <span>Delete message permanently…</span>
+                                      </button>
+                                    </>
+                                  )}
                                 </div>
                               ) : (
                                 <div className="pt-1.5 space-y-1.5">
@@ -1597,6 +1598,16 @@ export function ChatsWorkspaceScreen({
                   )}
                   <span>{selectedChat.hidden ? 'Unhide chat' : 'Hide chat'}</span>
                 </button>
+                {onDeleteChat && (
+                  <button
+                    type="button"
+                    onClick={() => onDeleteChat(selectedChat.chat_id)}
+                    className="flex w-full items-center gap-2 rounded-lg border border-[var(--cv-border)] px-3 py-2 text-xs font-medium text-[var(--cv-danger)] hover:bg-[var(--cv-danger-bg)] cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Delete chat permanently…</span>
+                  </button>
+                )}
 
                 <div className="grid grid-cols-2 gap-1.5 pt-1">
                   <button
@@ -1616,14 +1627,6 @@ export function ChatsWorkspaceScreen({
                     <span>.md (.zip)</span>
                   </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onTrashChats([selectedChat.chat_id])}
-                  className="flex w-full items-center gap-2 rounded-lg border border-[var(--cv-danger)]/30 bg-[var(--cv-danger-bg)]/40 px-3 py-2 text-xs font-medium text-[var(--cv-danger)] hover:bg-[var(--cv-danger-bg)] cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Move to Trash</span>
-                </button>
               </div>
 
               <div className="border-t border-[var(--cv-border)] pt-4 space-y-2">
@@ -1670,8 +1673,6 @@ export function ChatsWorkspaceScreen({
         chats={nonTrashed}
         tokens={tokens}
         freeText={freeText}
-        includeCold={includeCold}
-        skippedColdCount={skippedColdCount}
         tagMatchMode={tagMatchMode}
         searchScope={searchScope}
         searchRole={searchRole}
@@ -1689,7 +1690,6 @@ export function ChatsWorkspaceScreen({
           onChangeTokens([]);
           onChangeFreeText('');
         }}
-        onToggleIncludeCold={() => onChangeIncludeCold(!includeCold)}
         onChangeTagMatchMode={onChangeTagMatchMode}
         onChangeSearchScope={onChangeSearchScope}
         onChangeSearchRole={onChangeSearchRole}
@@ -1722,17 +1722,26 @@ export function ChatsWorkspaceScreen({
                 </option>
               ))}
             </select>
-            <button
-              type="button"
-              onClick={() => {
-                onTrashChats(selectedIds);
-                setSelectedIds([]);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[var(--cv-danger)] px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 cursor-pointer"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>Trash</span>
-            </button>
+            {onPruneChatsByClass && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onPruneChatsByClass(selectedIds, 'thinking')}
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] bg-[var(--cv-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-danger)] cursor-pointer"
+                >
+                  <Scissors className="h-3 w-3" />
+                  <span>Delete thinking</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onPruneChatsByClass(selectedIds, 'all_tools')}
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] bg-[var(--cv-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-danger)] cursor-pointer"
+                >
+                  <Scissors className="h-3 w-3" />
+                  <span>Delete tools</span>
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setSelectedIds([])}
@@ -1757,20 +1766,13 @@ export function ChatsWorkspaceScreen({
               ? 'Looking up matching messages on the server.'
               : remoteSearchActive && remoteSearch?.error
                 ? `Server search failed: ${remoteSearch.error}`
-                : skippedColdCount > 0
-                  ? `${skippedColdCount} Cold archive ${skippedColdCount === 1 ? 'chat is' : 'chats are'} excluded. Enable "Include Cold archive" inside Filters to search them.`
-                  : 'Try removing a filter token or widening your search scope.'
+                : 'Try removing a filter token or widening your search scope.'
           }
           actionLabel={
-            skippedColdCount > 0
-              ? 'Include Cold Chats'
-              : tokens.length > 0 || freeText
-                ? 'Clear Filters'
-                : 'Import Chats'
+            tokens.length > 0 || freeText ? 'Clear Filters' : 'Import Chats'
           }
           onAction={() => {
-            if (skippedColdCount > 0) onChangeIncludeCold(true);
-            else if (tokens.length > 0 || freeText) {
+            if (tokens.length > 0 || freeText) {
               onChangeTokens([]);
               onChangeFreeText('');
             } else onOpenImport();
@@ -2035,19 +2037,20 @@ export function ChatsWorkspaceScreen({
                                   )}
                                   <span>{chat.hidden ? 'Unhide' : 'Hide chat'}</span>
                                 </button>
-                                <div className="my-1 border-t border-[var(--cv-border)]" />
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setOpenRowMenuId(null);
-                                    onTrashChats([chat.chat_id]);
-                                  }}
-                                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-[var(--cv-danger)] hover:bg-[var(--cv-danger-bg)] cursor-pointer"
-                                >
-                                  <Trash2 className="h-3 w-3" />
-                                  <span>Move to Trash</span>
-                                </button>
+                                {onDeleteChat && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenRowMenuId(null);
+                                      onDeleteChat(chat.chat_id);
+                                    }}
+                                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-[var(--cv-danger)] hover:bg-[var(--cv-danger-bg)] cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                    <span>Delete permanently…</span>
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>

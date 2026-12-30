@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 import type { ConfirmDialogConfig, SnackbarItem } from '../../types/vault';
 import { Button } from './button';
@@ -178,7 +178,51 @@ export function ConfirmDialog({
   config: ConfirmDialogConfig | null;
   onCancel: () => void;
 }) {
+  const confirmedRef = useRef(false);
+  const configRef = useRef(config);
+  const onCancelRef = useRef(onCancel);
+  configRef.current = config;
+  onCancelRef.current = onCancel;
+
+  useEffect(() => {
+    if (!config) return;
+    confirmedRef.current = false;
+    const focusTimer = window.setTimeout(() => {
+      const accept = document.querySelector(
+        '[data-testid="confirm-dialog-accept"]',
+      ) as HTMLButtonElement | null;
+      accept?.focus();
+    }, 0);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onCancelRef.current();
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (confirmedRef.current) return;
+        confirmedRef.current = true;
+        configRef.current?.onConfirm();
+        onCancelRef.current();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [config]);
+
   if (!config) return null;
+  const accept = () => {
+    if (confirmedRef.current) return;
+    confirmedRef.current = true;
+    config.onConfirm();
+    onCancel();
+  };
   return (
     <div
       role="dialog"
@@ -234,10 +278,7 @@ export function ConfirmDialog({
           <Button
             variant={config.destructive ? 'destructive' : 'default'}
             data-testid="confirm-dialog-accept"
-            onClick={() => {
-              config.onConfirm();
-              onCancel();
-            }}
+            onClick={accept}
           >
             {config.confirmLabel}
           </Button>

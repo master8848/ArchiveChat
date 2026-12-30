@@ -209,6 +209,42 @@ export const sessionTags = sqliteTable(
   ],
 );
 
+export const savedLists = sqliteTable("saved_lists", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  pinned: integer("pinned").notNull().default(0),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const savedListItems = sqliteTable(
+  "saved_list_items",
+  {
+    id: text("id").primaryKey(),
+    listId: text("list_id")
+      .notNull()
+      .references(() => savedLists.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    chatId: text("chat_id").notNull(),
+    messageId: text("message_id"),
+    label: text("label").notNull(),
+    addedAt: text("added_at").notNull(),
+  },
+  (table) => [index("saved_list_items_list_idx").on(table.listId)],
+);
+
+export const smartLists = sqliteTable("smart_lists", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  pinned: integer("pinned").notNull().default(0),
+  tokensJson: text("tokens_json").notNull().default("[]"),
+  freeText: text("free_text").notNull().default(""),
+  includeCold: integer("include_cold").notNull().default(0),
+  tagMatchMode: text("tag_match_mode").notNull().default("all"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const sessionMetadata = sqliteTable("session_metadata", {
   logicalSessionId: text("logical_session_id").primaryKey(),
   starred: integer("starred").notNull().default(0),

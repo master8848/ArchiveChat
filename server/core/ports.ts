@@ -162,6 +162,48 @@ export interface LibraryStore extends SessionStore {
     logicalSessionId: string,
     tagNames: string[],
   ): Promise<import("./types").LibraryTag[]>;
+  listSavedLists?(): Promise<import("./types").SavedListRecord[]>;
+  createSavedList?(
+    input: { name: string; pinned?: boolean },
+  ): Promise<import("./types").SavedListRecord>;
+  updateSavedList?(
+    id: string,
+    patch: { name?: string; pinned?: boolean },
+  ): Promise<import("./types").SavedListRecord | null>;
+  deleteSavedList?(id: string): Promise<boolean>;
+  addSavedListItem?(
+    listId: string,
+    input: {
+      kind: "chat" | "message";
+      chatId: string;
+      messageId?: string | null;
+      label: string;
+    },
+  ): Promise<import("./types").SavedListItemRecord | null>;
+  removeSavedListItem?(listId: string, itemId: string): Promise<boolean>;
+  listSmartLists?(): Promise<import("./types").SmartListRecord[]>;
+  createSmartList?(
+    input: {
+      name: string;
+      pinned?: boolean;
+      tokens?: import("./types").JsonObject[];
+      freeText?: string;
+      includeCold?: boolean;
+      tagMatchMode?: "all" | "any";
+    },
+  ): Promise<import("./types").SmartListRecord>;
+  updateSmartList?(
+    id: string,
+    patch: {
+      name?: string;
+      pinned?: boolean;
+      tokens?: import("./types").JsonObject[];
+      freeText?: string;
+      includeCold?: boolean;
+      tagMatchMode?: "all" | "any";
+    },
+  ): Promise<import("./types").SmartListRecord | null>;
+  deleteSmartList?(id: string): Promise<boolean>;
   listCleanupPresets?(): Promise<import("./types").CleanupPresetRecord[]>;
   getCleanupPreset?(id: string): Promise<import("./types").CleanupPresetRecord | null>;
   saveCleanupPreset?(

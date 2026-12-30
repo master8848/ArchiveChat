@@ -1603,6 +1603,155 @@ async function handleTagRoutes(
   return null;
 }
 
+function normalizeTokens(raw: unknown): JsonBody[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (entry): entry is JsonBody =>
+      Boolean(entry) && typeof entry === "object" && !Array.isArray(entry),
+  );
+}
+
+async function handleListRoutes(
+  req: Request,
+  pathname: string,
+  ctx: ExtensionContext,
+): Promise<Response | null> {
+  const isLists = pathname === "/api/lists" || pathname.startsWith("/api/lists/");
+  const isSmart = pathname === "/api/smart-lists" || pathname.startsWith("/api/smart-lists/");
+  if (!isLists && !isSmart) return null;
+  const library = ctx.library;
+  if (!library) return forbidden("Library is not available");
+  const method = req.method.toUpperCase();
+  try {
+    if (pathname === "/api/lists") {
+      if (method === "GET") {
+        const lists = library.listSavedLists ? await library.listSavedLists() : [];
+        return json({ lists });
+      }
+      if (method === "POST") {
+        if (!library.createSavedList) return forbidden("Saved lists are not supported");
+        const body = (await readJson(req)) ?? {};
+        const name = typeof body.name === "string" ? body.name.trim() : "";
+        if (!name) return badRequest("List name is required");
+        const list = await library.createSavedList({
+          name,
+          pinned: body.pinned === true,
+        });
+        return json({ list }, 201);
+      }
+      return null;
+    }
+    const listItemMatch = pathname.match(/^\/api\/lists\/([^/]+)\/items(?:\/([^/]+))?$/);
+    if (listItemMatch) {
+      const listId = decodeURIComponent(listItemMatch[1]);
+      const itemId = listItemMatch[2] ? decodeURIComponent(listItemMatch[2]) : null;
+      if (!itemId && method === "POST") {
+        if (!library.addSavedListItem) return forbidden("Saved list items are not supported");
+        const body = (await readJson(req)) ?? {};
+        const chatId = typeof body.chatId === "string" ? body.chatId.trim() : "";
+        if (!chatId) return badRequest("chatId is required");
+        const kind = body.kind === "message" ? "message" : "chat";
+        const item = await library.addSavedListItem(listId, {
+          kind,
+          chatId,
+          messageId: typeof body.messageId === "string" ? body.messageId : null,
+          label: typeof body.label === "string" ? body.label : chatId,
+        });
+        if (!item) return notFound("List not found");
+        return json({ item }, 201);
+      }
+      if (itemId && method === "DELETE") {
+        if (!library.removeSavedListItem) return forbidden("Saved list items are not supported");
+        const removed = await library.removeSavedListItem(listId, itemId);
+        if (!removed) return notFound("List item not found");
+        return json({ ok: true });
+      }
+      return null;
+    }
+    const listMatch = pathname.match(/^\/api\/lists\/([^/]+)$/);
+    if (listMatch) {
+      const listId = decodeURIComponent(listMatch[1]);
+      if (method === "PATCH" || method === "PUT") {
+        if (!library.updateSavedList) return forbidden("Saved lists are not supported");
+        const body = (await readJson(req)) ?? {};
+        const patch: { name?: string; pinned?: boolean } = {};
+        if (typeof body.name === "string") patch.name = body.name;
+        if (typeof body.pinned === "boolean") patch.pinned = body.pinned;
+        const list = await library.updateSavedList(listId, patch);
+        if (!list) return notFound("List not found");
+        return json({ list });
+      }
+      if (method === "DELETE") {
+        if (!library.deleteSavedList) return forbidden("Saved lists are not supported");
+        const deleted = await library.deleteSavedList(listId);
+        if (!deleted) return notFound("List not found");
+        return json({ ok: true });
+      }
+      return null;
+    }
+    if (pathname === "/api/smart-lists") {
+      if (method === "GET") {
+        const smartLists = library.listSmartLists ? await library.listSmartLists() : [];
+        return json({ smartLists });
+      }
+      if (method === "POST") {
+        if (!library.createSmartList) return forbidden("Smart lists are not supported");
+        const body = (await readJson(req)) ?? {};
+        const name = typeof body.name === "string" ? body.name.trim() : "";
+        if (!name) return badRequest("Smart list name is required");
+        const smartList = await library.createSmartList({
+          name,
+          pinned: body.pinned === true,
+          tokens: normalizeTokens(body.tokens),
+          freeText: typeof body.freeText === "string" ? body.freeText : "",
+          includeCold: body.includeCold === true,
+          tagMatchMode: body.tagMatchMode === "any" ? "any" : "all",
+        });
+        return json({ smartList }, 201);
+      }
+      return null;
+    }
+    const smartMatch = pathname.match(/^\/api\/smart-lists\/([^/]+)$/);
+    if (smartMatch) {
+      const id = decodeURIComponent(smartMatch[1]);
+      if (method === "PATCH" || method === "PUT") {
+        if (!library.updateSmartList) return forbidden("Smart lists are not supported");
+        const body = (await readJson(req)) ?? {};
+        const patch: {
+          name?: string;
+          pinned?: boolean;
+          tokens?: JsonBody[];
+          freeText?: string;
+          includeCold?: boolean;
+          tagMatchMode?: "all" | "any";
+        } = {};
+        if (typeof body.name === "string") patch.name = body.name;
+        if (typeof body.pinned === "boolean") patch.pinned = body.pinned;
+        if (Array.isArray(body.tokens)) patch.tokens = normalizeTokens(body.tokens);
+        if (typeof body.freeText === "string") patch.freeText = body.freeText;
+        if (typeof body.includeCold === "boolean") patch.includeCold = body.includeCold;
+        if (body.tagMatchMode === "any" || body.tagMatchMode === "all") {
+          patch.tagMatchMode = body.tagMatchMode;
+        }
+        const smartList = await library.updateSmartList(id, patch);
+        if (!smartList) return notFound("Smart list not found");
+        return json({ smartList });
+      }
+      if (method === "DELETE") {
+        if (!library.deleteSmartList) return forbidden("Smart lists are not supported");
+        const deleted = await library.deleteSmartList(id);
+        if (!deleted) return notFound("Smart list not found");
+        return json({ ok: true });
+      }
+      return null;
+    }
+    return null;
+  } catch (error) {
+    if (error instanceof StoreError) throw error;
+    return badRequest(error instanceof Error ? error.message : "Invalid list request");
+  }
+}
+
 export async function handleExtendedRequest(
   req: Request,
   url: URL,
@@ -1636,6 +1785,8 @@ export async function handleExtendedRequest(
     if (move) return move;
     const tags = await handleTagRoutes(req, pathname, ctx);
     if (tags) return tags;
+    const lists = await handleListRoutes(req, pathname, ctx);
+    if (lists) return lists;
     if (pathname === "/api/sources" && req.method === "OPTIONS") {
       return new Response(null, { status: 204 });
     }

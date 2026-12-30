@@ -576,6 +576,37 @@ export type LibraryTag = {
   createdAt: string;
 };
 
+export type SavedListItemRecord = {
+  id: string;
+  listId: string;
+  kind: "chat" | "message";
+  chatId: string;
+  messageId: string | null;
+  label: string;
+  addedAt: string;
+};
+
+export type SavedListRecord = {
+  id: string;
+  name: string;
+  pinned: boolean;
+  items: SavedListItemRecord[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type SmartListRecord = {
+  id: string;
+  name: string;
+  pinned: boolean;
+  tokens: JsonObject[];
+  freeText: string;
+  includeCold: boolean;
+  tagMatchMode: "all" | "any";
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type LibrarySessionMetadata = {
   logicalSessionId: string;
   starred: boolean;

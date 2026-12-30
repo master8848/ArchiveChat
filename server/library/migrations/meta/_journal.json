@@ -22,6 +22,13 @@
       "when": 1798602835516,
       "tag": "0002_projects_pack_nullable",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1798608000000,
+      "tag": "0003_saved_lists",
+      "breakpoints": true
     }
   ]
 }

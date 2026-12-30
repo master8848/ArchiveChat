@@ -1,6 +1,6 @@
 {
   "name": "archive-chat",
-  "version": "0.0.1",
+  "version": "1.0.0",
   "type": "module",
   "description": "Local-first archive and cleaner for AI agent chats: browse, export, and compress session logs into a portable format by stripping tool calls, reasoning traces, and other bulky payloads.",
   "scripts": {

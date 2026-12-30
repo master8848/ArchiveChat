@@ -121,7 +121,9 @@ describe("shadcn chat primitives", () => {
 
     expect(screen.getByText("You")).toBeTruthy();
     expect(document.querySelector('[data-slot="message"]')).toBeTruthy();
-    expect(document.querySelector('[data-slot="bubble"]')).toBeTruthy();
+    expect(
+      document.querySelector('[data-slot="bubble"]')?.getAttribute("data-variant"),
+    ).toBe("chat");
 
     await user.click(screen.getByTestId("msg-copy-btn-m1"));
     expect(onCopyMessage).toHaveBeenCalledWith("m1", [part]);
@@ -138,7 +140,9 @@ describe("shadcn chat primitives", () => {
     expect(onDeleteMessage).toHaveBeenCalledWith("c1", "m1");
   });
 
-  test("renders ChatReader inside a MessageScroller transcript", () => {
+  test("renders ChatReader inside a MessageScroller transcript", async () => {
+    const onCopyText = mock(() => {});
+    const user = userEvent.setup();
     const part: Part = {
       part_id: "p1",
       class: "text",
@@ -187,7 +191,6 @@ describe("shadcn chat primitives", () => {
           onBackToList={noop}
           onChangeTokens={noop}
           onToggleHidden={noop}
-          onMoveChatsToProject={noop}
           onRenameProject={noop}
           onPrunePart={noop}
           onPurgePart={noop}
@@ -198,7 +201,7 @@ describe("shadcn chat primitives", () => {
           onEditPartContent={noop}
           onExportChat={noop}
           onCopyMessage={noop}
-          onCopyText={noop}
+          onCopyText={onCopyText}
           onAddToList={noop}
           onCreateListAndAdd={noop}
         />
@@ -210,6 +213,8 @@ describe("shadcn chat primitives", () => {
     expect(screen.getByRole("region", { name: "Messages" })).toBeTruthy();
     expect(screen.getByText("Reader test")).toBeTruthy();
     expect(screen.getByTestId("reader-chat-storage")).toBeTruthy();
+    await user.click(screen.getByTestId("reader-project-path-copy"));
+    expect(onCopyText).toHaveBeenCalledWith("legacy-chats", "Copied path");
     expect(screen.getByText("You")).toBeTruthy();
     expect(
       document.querySelector('[data-message-id="m1"]')?.getAttribute("data-scroll-anchor"),

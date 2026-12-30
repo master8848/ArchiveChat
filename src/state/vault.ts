@@ -351,13 +351,15 @@ export function mapSessionDetailToMessages(detail: SessionDetail | undefined | n
   messages: Chat['messages'];
   hasAscii: boolean;
   asciiRatio: number;
+  sizeBytes: number;
 } {
-  if (!detail) return { messages: [], hasAscii: false, asciiRatio: 0 };
+  if (!detail) return { messages: [], hasAscii: false, asciiRatio: 0, sizeBytes: 0 };
   const fallbackTime = detail.updatedAt ?? Date.now();
   const messages: Chat['messages'] = [];
   let totalBytes = 0;
   let asciiBytes = 0;
   let hasAscii = false;
+  let sizeBytes = 0;
 
   for (const item of detail.messages) {
     if (item._type === 'subagent') {
@@ -365,6 +367,7 @@ export function mapSessionDetailToMessages(detail: SessionDetail | undefined | n
       const content = `Subagent session: ${title}`;
       const part = makePart(`${item.id}:subagent`, 'text', content, { has_ascii: false });
       totalBytes += part.raw_bytes;
+      sizeBytes += part.raw_bytes;
       messages.push({
         message_id: `subagent:${item.id}`,
         role: 'assistant',
@@ -380,6 +383,7 @@ export function mapSessionDetailToMessages(detail: SessionDetail | undefined | n
     const parts = mapMessageParts(item);
     if (parts.length === 0) continue;
     for (const part of parts) {
+      sizeBytes += part.raw_bytes;
       if (part.class === 'text' || part.class === 'thinking') {
         totalBytes += part.raw_bytes;
         if (part.has_ascii) {
@@ -401,6 +405,7 @@ export function mapSessionDetailToMessages(detail: SessionDetail | undefined | n
     messages: groupConsecutiveActivityMessages(messages),
     hasAscii,
     asciiRatio: totalBytes > 0 ? Math.round((asciiBytes / totalBytes) * 100) / 100 : 0,
+    sizeBytes,
   };
 }
 
@@ -496,6 +501,10 @@ export function sessionToChat(
   const provenance = isRecord(raw.provenance) ? raw.provenance : {};
   const importIdRaw = session.importId ?? raw.import_id ?? raw.importId ?? '';
   const createdIso = toIso(createdMs);
+  const updatedMs =
+    parseMs(raw.time_updated ?? raw.updated_at ?? raw.updatedAt) ??
+    session.updatedAt ??
+    createdMs;
   const importedMs =
     parseMs(raw.imported_at ?? raw.importedAt ?? provenance.importedAt) ?? createdMs;
   const hasAscii =
@@ -504,6 +513,24 @@ export function sessionToChat(
     raw.contains_ascii === true ||
     false;
   const asciiRatioRaw = Number(raw.ascii_ratio ?? raw.asciiRatio ?? 0);
+  const parentIdRaw =
+    session.parentId ??
+    (typeof raw.parent_id === 'string'
+      ? raw.parent_id
+      : typeof raw.parentId === 'string'
+        ? raw.parentId
+        : null);
+  const rawByteSize = raw.byte_size ?? raw.byteSize;
+  const rawByteSizeNumber = Number(rawByteSize);
+  const sizeBytes =
+    typeof session.byteSize === 'number' && Number.isFinite(session.byteSize)
+      ? session.byteSize
+      : rawByteSize !== undefined &&
+          rawByteSize !== null &&
+          rawByteSize !== '' &&
+          Number.isFinite(rawByteSizeNumber)
+        ? rawByteSizeNumber
+        : undefined;
   return {
     chat_id: encodeChatId(sourceId, session.id),
     title: session.title || 'Untitled',
@@ -517,7 +544,10 @@ export function sessionToChat(
     import_id: typeof importIdRaw === 'string' ? importIdRaw : String(importIdRaw ?? ''),
     import_tags: Array.isArray(tags) ? tags : [],
     created_at: createdIso,
+    updated_at: toIso(updatedMs, createdMs),
     imported_at: toIso(importedMs, createdMs),
+    size_bytes: sizeBytes,
+    parent_id: parentIdRaw,
     tier: 'live',
     hidden,
     trashed,
@@ -985,6 +1015,9 @@ export function buildLibrarySearchRequest(input: {
     else if (token.key === 'import') {
       request.tokens = [...(request.tokens ?? []), { key: 'import', value }];
     } else if (token.key === 'provider') providers.push(value);
+    else if (token.key === 'chatTitle') {
+      request.tokens = [...(request.tokens ?? []), { key: 'chatTitle', value }];
+    }
     else if (token.key === 'project') {
       const project = input.projects.find((item) => {
         const candidates = [
@@ -1245,6 +1278,7 @@ const FILTER_TOKEN_KEYS = new Set<ParsedFilterToken['key']>([
   'before',
   'after',
   'excludeTag',
+  'chatTitle',
 ]);
 
 function recordToSavedList(record: SavedListRecord): SavedList {
@@ -1252,6 +1286,8 @@ function recordToSavedList(record: SavedListRecord): SavedList {
     list_id: record.id,
     name: record.name,
     pinned: record.pinned,
+    parent_id: record.parentId ?? null,
+    created_at: record.createdAt,
     items: record.items.map((item) => ({
       id: item.id,
       kind: item.kind,
@@ -1330,9 +1366,19 @@ export function useLists() {
         : smartQuery.error instanceof Error
           ? smartQuery.error.message
           : null,
-    createList: (name: string) =>
-      run(async () => recordToSavedList(await createSavedList({ name }))),
-    updateList: (id: string, patch: { name?: string; pinned?: boolean }) =>
+    createList: (name: string, parentId?: string | null) =>
+      run(async () =>
+        recordToSavedList(
+          await createSavedList({
+            name,
+            ...(parentId !== undefined ? { parentId } : {}),
+          }),
+        ),
+      ),
+    updateList: (
+      id: string,
+      patch: { name?: string; pinned?: boolean; parentId?: string | null },
+    ) =>
       run(async () => recordToSavedList(await updateSavedList(id, patch))),
     deleteList: (id: string, deleteChats = false) =>
       run(() => deleteSavedList(id, deleteChats)),

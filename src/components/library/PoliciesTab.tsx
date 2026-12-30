@@ -21,6 +21,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { useAppController } from '../../state/app-controller';
 import {
   errorMessage,
   JsonBlock,
@@ -49,6 +50,7 @@ function policyModeOf(policy: CollectionPolicy): 'copy' | 'clear' {
 
 export function PoliciesTab() {
   const queryClient = useQueryClient();
+  const { confirm } = useAppController();
   const configQuery = useQuery({ queryKey: ['config'], queryFn: getConfig });
   const policiesQuery = useQuery({
     queryKey: ['collection-policies'],
@@ -181,18 +183,24 @@ export function PoliciesTab() {
     setRunResult(null);
   };
 
-  const previewPolicy = (policy: CollectionPolicy) => {
-    const ok = window.confirm(
-      `Preview collection policy "${policy.name}"?\n\nThis runs a non-mutating preflight against the configured source.`
-    );
+  const previewPolicy = async (policy: CollectionPolicy) => {
+    const ok = await confirm({
+      title: `Preview collection policy "${policy.name}"?`,
+      description: 'This runs a non-mutating preflight against the configured source.',
+      confirmLabel: 'Preview policy',
+    });
     if (!ok) return;
     previewMutation.mutate(policy);
   };
 
-  const runPolicy = (policy: CollectionPolicy) => {
-    const ok = window.confirm(
-      `Run collection policy "${policy.name}"?\n\nThis may move or copy sessions into the library following the policy rules.`
-    );
+  const runPolicy = async (policy: CollectionPolicy) => {
+    const ok = await confirm({
+      title: `Run collection policy "${policy.name}"?`,
+      description:
+        'This may move or copy sessions into the library following the policy rules.',
+      confirmLabel: 'Run policy',
+      destructive: policyModeOf(policy) === 'clear',
+    });
     if (!ok) return;
     setBusyId(`run:${policy.id}`);
     runMutation.mutate(policy);
@@ -234,7 +242,13 @@ export function PoliciesTab() {
             <span className="block font-medium text-[var(--cv-ink-muted)]">Mode</span>
             <Select
               value={mode}
-              onValueChange={(value) => setMode(value === 'clear' ? 'clear' : 'copy')}
+              items={{
+                copy: 'Copy to library (source read-only)',
+                clear: 'Move / evict from source (requires evict capability)',
+              }}
+              onValueChange={(value) =>
+                setMode(value === 'clear' ? 'clear' : 'copy')
+              }
             >
               <SelectTrigger aria-label="Policy mode" className="h-8 w-full text-xs">
                 <SelectValue />
@@ -338,7 +352,7 @@ export function PoliciesTab() {
                       variant="outline"
                       size="sm"
                       disabled={busyId !== null}
-                      onClick={() => previewPolicy(policy)}
+                      onClick={() => void previewPolicy(policy)}
                     >
                       <Eye className="h-3.5 w-3.5" />
                       <span>{isPreviewBusy ? 'Previewing…' : 'Preview'}</span>
@@ -347,7 +361,7 @@ export function PoliciesTab() {
                       variant="default"
                       size="sm"
                       disabled={busyId !== null}
-                      onClick={() => runPolicy(policy)}
+                      onClick={() => void runPolicy(policy)}
                     >
                       <Play className="h-3.5 w-3.5" />
                       <span>{isRunBusy ? 'Running…' : 'Run'}</span>
@@ -364,10 +378,15 @@ export function PoliciesTab() {
                       variant="ghost"
                       size="icon-sm"
                       disabled={busyId !== null}
-                      onClick={() => {
-                        if (window.confirm(`Delete collection policy "${policy.name}"?`)) {
-                          deleteMutation.mutate(policy.id);
-                        }
+                      onClick={async () => {
+                        const ok = await confirm({
+                          title: `Delete collection policy "${policy.name}"?`,
+                          description:
+                            'This removes the saved collection policy. This cannot be undone.',
+                          confirmLabel: 'Delete policy',
+                          destructive: true,
+                        });
+                        if (ok) deleteMutation.mutate(policy.id);
                       }}
                       aria-label={`Delete policy ${policy.name}`}
                       className="text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)]"

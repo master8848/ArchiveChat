@@ -333,7 +333,6 @@ export function createHandler(options: AppOptions): (req: Request) => Promise<Re
           );
         }
         if (format === "mbsksacc") {
-          if (!archive) return forbidden("Library archive service is not available");
           const profile = url.searchParams.get("profile") === "compact" ? "compact" : "readable";
           const exported = await exportSessionStreaming(activeStore, sessionId, {
             profile,

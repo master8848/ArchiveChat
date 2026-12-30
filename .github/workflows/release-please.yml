@@ -17,4 +17,4 @@ jobs:
         with:
           release-type: node
           token: ${{ secrets.GITHUB_TOKEN }}
-          package-name: "@homescriptone/opencode-viewer-extender"
+          package-name: "archive-chat"

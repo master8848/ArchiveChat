@@ -42,6 +42,7 @@ export function ChatsPage() {
           openInspectorToken={c.openInspectorToken}
           chatLayout={c.chatLayout}
           savedLists={c.savedLists}
+          smartLists={c.smartLists}
           tokens={c.filterTokens}
           freeText={c.filterFreeText}
           tagMatchMode={c.filterTagMatchMode}
@@ -54,15 +55,29 @@ export function ChatsPage() {
           onChangeSearchScope={c.setSearchScope}
           onChangeSearchRole={c.setSearchRole}
           onSaveSmartList={c.handleSaveSmartList}
+          onApplySmartList={c.handleApplySmartList}
+          onTogglePinSmartList={c.handleTogglePinSmartList}
+          onDeleteSmartList={c.handleDeleteSmartList}
           onAddToList={c.handleAddToList}
           onCreateListAndAdd={c.handleCreateListAndAdd}
+          onAddChatsToList={(listId, chatIds) => {
+            void c.handleAddChatsToList(listId, chatIds);
+          }}
+          onCreateListWithChats={(name, chatIds) => {
+            void c.handleCreateListWithChats(name, chatIds);
+          }}
           onSelectChat={(id, msgId) => c.openChatInReader(id, msgId)}
           onOpenChatWithDetails={c.handleOpenChatWithDetails}
           onBackToList={() => c.openAllChats(false)}
           onToggleHidden={(id) => {
             void c.handleToggleHidden(id);
           }}
-          onMoveChatsToProject={(ids, proj) => c.handleMoveChatsToProject(ids, proj)}
+          onMoveChatsToProject={(ids, proj, projectId) =>
+            c.handleMoveChatsToProject(ids, proj, undefined, projectId)
+          }
+          projects={c.vault.projects}
+          onCreateProject={c.handleCreateProject}
+          onDeleteFolder={c.handleDeleteFolder}
           onRenameProject={c.handleRenameProject}
           onPrunePart={c.confirmPrunePart}
           onPurgePart={c.confirmPrunePart}
@@ -80,6 +95,7 @@ export function ChatsPage() {
           }}
           onCopyMessage={() => c.showSnackbar('Message copied')}
           onCopyText={c.handleCopyText}
+          onCopyLabel={(label) => c.showSnackbar(label)}
           onOpenImport={() => c.handleSelectScreen('import')}
           onDeleteMessage={c.handleDeleteMessage}
           onDeleteChat={c.handleDeleteChat}
@@ -111,7 +127,6 @@ export function ListsPage() {
     <ListsScreen
       chats={c.chats}
       lists={c.savedLists}
-      smartLists={c.smartLists}
       onCreateList={c.handleCreateList}
       onTogglePinList={c.handleTogglePinList}
       onDeleteList={c.handleDeleteList}
@@ -131,26 +146,23 @@ export function ListsPage() {
           list.name
         )
       }
-      onExportListMarkdown={c.handleExportListMarkdown}
-      onApplySmartList={c.handleApplySmartList}
-      onTogglePinSmartList={c.handleTogglePinSmartList}
-      onDeleteSmartList={c.handleDeleteSmartList}
-      onDeleteThinkingInSmartList={(list, ids) =>
-        c.handlePruneChatsByClass(ids, 'thinking', list.name)
-      }
-      onExportSmartListMarkdown={(list, ids) => {
-        void c.exportChatIds(ids, `smart list "${list.name}"`);
-      }}
     />
   );
 }
 
 export function ImportPage() {
-  return <ImportScreen />;
+  const c = useAppController();
+  return <ImportScreen onFilterImport={c.handleFilterByImport} />;
 }
 
 export function StoragePage() {
-  return <StorageScreen />;
+  return (
+    <div className="min-h-full bg-[var(--cv-canvas)] px-6 py-8">
+      <div className="mx-auto w-full max-w-3xl">
+        <StorageScreen />
+      </div>
+    </div>
+  );
 }
 
 export function SettingsPage() {
@@ -162,6 +174,10 @@ export function SettingsPage() {
       onSelectTab={c.setSettingsTab}
       theme={c.theme}
       onChangeTheme={c.setTheme}
+      themePreset={c.themePreset}
+      onChangeThemePreset={c.setThemePreset}
+      themeRadius={c.themeRadius}
+      onChangeThemeRadius={c.setThemeRadius}
       railSide={c.railSide}
       onChangeRailSide={c.setRailSide}
       chatLayout={c.chatLayout}

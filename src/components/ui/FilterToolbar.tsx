@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
+import { format } from 'date-fns';
 import {
   BookmarkPlus,
-  Calendar,
+  Calendar as CalendarIcon,
   Check,
   ChevronDown,
-  Hash,
-  Layers,
   Minus,
+  Pin,
   Search,
   SlidersHorizontal,
   X,
@@ -17,19 +17,20 @@ import type {
   ParsedFilterToken,
   SearchRole,
   SearchScope,
+  SmartList,
   SortOption,
   SourcePlatform,
   TagMatchMode,
 } from '../../types/vault';
-import { SOURCE_LABELS, SOURCE_SLUG } from '../../utils/format';
+import { formatFilterQuerySummary, SOURCE_LABELS, SOURCE_SLUG } from '../../utils/format';
 import { Button } from './button';
+import { Calendar } from './calendar';
 import { FilterSearchInput } from './FilterSearchInput';
 import { Input } from './input';
-import { Label } from './label';
 import { Popover, PopoverContent, PopoverTrigger } from './popover';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './select';
+import { SavedSearchesMenu } from './SavedSearchesMenu';
 
-type FilterTab = 'tags' | 'date' | 'source';
+type FilterTab = 'tags' | 'date' | 'source' | 'search';
 type DatePreset = 'all' | '7d' | '30d' | 'old30' | 'old90';
 
 interface FilterToolbarProps {
@@ -39,7 +40,7 @@ interface FilterToolbarProps {
   tagMatchMode: TagMatchMode;
   searchScope: SearchScope;
   searchRole: SearchRole;
-  sortBy: SortOption;
+  sortBy?: SortOption;
   resultCount: number;
   focusSearchToken?: number;
   onAddToken: (token: ParsedFilterToken) => void;
@@ -51,8 +52,12 @@ interface FilterToolbarProps {
   onChangeTagMatchMode: (mode: TagMatchMode) => void;
   onChangeSearchScope: (scope: SearchScope) => void;
   onChangeSearchRole: (role: SearchRole) => void;
-  onChangeSortBy: (sort: SortOption) => void;
+  onChangeSortBy?: (sort: SortOption) => void;
   onSaveSmartList: (name: string) => void;
+  smartLists?: SmartList[];
+  onApplySmartList?: (list: SmartList) => void;
+  onTogglePinSmartList?: (id: string) => void;
+  onDeleteSmartList?: (id: string) => void;
 }
 
 function FilterPopoverTabs({
@@ -63,22 +68,29 @@ function FilterPopoverTabs({
   onSelect: (tab: FilterTab) => void;
 }) {
   return (
-    <div className="grid grid-cols-3 border-b border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/40 text-xs">
+    <div
+      role="tablist"
+      aria-label="Filter sections"
+      className="grid grid-cols-4 border-b border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/40 text-xs"
+    >
       {[
-        { id: 'tags' as const, label: '# Tags', icon: Hash },
-        { id: 'date' as const, label: 'Date', icon: Calendar },
-        { id: 'source' as const, label: 'Source', icon: Layers },
+        { id: 'tags' as const, label: '# Tags' },
+        { id: 'date' as const, label: 'Date' },
+        { id: 'source' as const, label: 'Source' },
+        { id: 'search' as const, label: 'Search' },
       ].map((t) => {
         const active = filterTab === t.id;
         return (
           <Button variant="ghost" size="sm"
             key={t.id}
             type="button"
+            role="tab"
+            aria-selected={active}
             onClick={() => onSelect(t.id)}
-            className={`h-auto justify-center rounded-none bg-transparent px-0 py-2.5 text-center font-medium transition-colors border-b-2 cursor-pointer hover:bg-transparent ${
+            className={`relative h-auto justify-center rounded-none border-0 bg-transparent px-0 py-2.5 text-center text-[11px] font-medium shadow-none outline-none transition-colors cursor-pointer focus:outline-none focus-visible:border-transparent focus-visible:ring-0 hover:bg-transparent ${
               active
-                ? 'border-[var(--cv-accent)] text-[var(--cv-accent)] bg-[var(--cv-surface)]'
-                : 'border-transparent text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)]'
+                ? 'text-[var(--cv-ink)] after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:bg-[var(--cv-ink)]/70'
+                : 'text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)]'
             }`}
           >
             {t.label}
@@ -227,6 +239,110 @@ function FilterTagsTab({
   );
 }
 
+function pad2(value: number) {
+  return String(value).padStart(2, '0');
+}
+
+function toIsoDate(date: Date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+function parseIsoDate(value: string): Date | undefined {
+  if (!value) return undefined;
+  const [year, month, day] = value.split('-').map(Number);
+  if (!year || !month || !day) return undefined;
+  return new Date(year, month - 1, day);
+}
+
+function shiftDate(days: number) {
+  const date = new Date();
+  date.setDate(date.getDate() - days);
+  return toIsoDate(date);
+}
+
+function FilterDateField({
+  label,
+  value,
+  placeholder,
+  testId,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  placeholder: string;
+  testId: string;
+  onChange: (value?: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const selected = parseIsoDate(value);
+
+  return (
+    <div className="space-y-1.5">
+      <span className="block text-[11px] font-medium text-[var(--cv-ink-muted)]">{label}</span>
+      <div className="flex items-center gap-1">
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger
+            render={
+              <Button
+                variant="outline"
+                type="button"
+                data-testid={testId}
+                className="h-8 min-w-0 flex-1 justify-start gap-1.5 rounded-lg border-[var(--cv-border)] bg-[var(--cv-surface)] px-2 text-left text-[11px] font-normal text-[var(--cv-ink)] shadow-none focus-visible:border-[var(--cv-border-strong)] focus-visible:ring-0 dark:bg-[var(--cv-surface)] dark:hover:bg-[var(--cv-surface-tonal)]"
+              />
+            }
+          >
+            <CalendarIcon className="h-3 w-3 shrink-0 text-[var(--cv-ink-subtle)]" />
+            <span
+              className={`truncate ${
+                selected ? 'text-[var(--cv-ink)]' : 'text-[var(--cv-ink-subtle)]'
+              }`}
+            >
+              {selected ? format(selected, 'MMM d, yyyy') : placeholder}
+            </span>
+          </PopoverTrigger>
+          <PopoverContent
+            align="start"
+            sideOffset={6}
+            className="w-auto rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-0 shadow-xl"
+          >
+            <Calendar
+              mode="single"
+              selected={selected}
+              defaultMonth={selected ?? new Date()}
+              onSelect={(day) => {
+                if (!day) return;
+                onChange(toIsoDate(day));
+                setOpen(false);
+              }}
+            />
+          </PopoverContent>
+        </Popover>
+        {value && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            type="button"
+            aria-label={`Clear ${label.toLowerCase()} date`}
+            onClick={() => onChange(undefined)}
+            className="h-8 w-7 shrink-0 rounded-lg bg-transparent p-0 text-[var(--cv-ink-subtle)] shadow-none hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer"
+          >
+            <X className="h-3 w-3" />
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function activeDatePreset(afterDate: string, beforeDate: string): DatePreset | null {
+  if (!afterDate && !beforeDate) return 'all';
+  if (afterDate === shiftDate(7) && !beforeDate) return '7d';
+  if (afterDate === shiftDate(30) && !beforeDate) return '30d';
+  if (!afterDate && beforeDate === shiftDate(30)) return 'old30';
+  if (!afterDate && beforeDate === shiftDate(90)) return 'old90';
+  return null;
+}
+
 function FilterDateTab({
   afterDate,
   beforeDate,
@@ -238,44 +354,58 @@ function FilterDateTab({
   onSetDateTokens: (after?: string, before?: string) => void;
   onApplyPreset: (preset: DatePreset) => void;
 }) {
+  const activePreset = activeDatePreset(afterDate, beforeDate);
+
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-1.5">
-        {[
-          { id: '7d' as const, label: 'Last 7 days' },
-          { id: '30d' as const, label: 'Last 30 days' },
-          { id: 'old30' as const, label: 'Older than 30d' },
-          { id: 'old90' as const, label: 'Older than 90d' },
-        ].map((p) => (
-          <Button variant="outline" size="sm"
-            key={p.id}
-            type="button"
-            onClick={() => onApplyPreset(p.id)}
-            className="h-auto justify-start rounded-lg border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/50 px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--cv-ink)] shadow-none hover:border-[var(--cv-accent)] hover:bg-[var(--cv-surface-tonal)]/50 hover:text-[var(--cv-accent)] dark:bg-[var(--cv-surface-tonal)]/50 dark:hover:bg-[var(--cv-surface-tonal)]/50 cursor-pointer"
-          >
-            {p.label}
-          </Button>
-        ))}
+      <div className="space-y-1.5">
+        <span className="block text-[11px] font-medium text-[var(--cv-ink-muted)]">Presets</span>
+        <div className="grid grid-cols-2 gap-1.5">
+          {(
+            [
+              { id: 'all' as const, label: 'Any time' },
+              { id: '7d' as const, label: 'Last 7 days' },
+              { id: '30d' as const, label: 'Last 30 days' },
+              { id: 'old30' as const, label: 'Older than 30d' },
+              { id: 'old90' as const, label: 'Older than 90d' },
+            ] as { id: DatePreset; label: string }[]
+          ).map((p) => {
+            const active = activePreset === p.id;
+            return (
+              <Button
+                variant="ghost"
+                key={p.id}
+                type="button"
+                data-testid={`date-preset-${p.id}`}
+                aria-pressed={active}
+                onClick={() => onApplyPreset(p.id)}
+                className={`h-auto justify-center rounded-full border px-2.5 py-1.5 text-center text-[11px] font-medium shadow-none outline-none transition-colors cursor-pointer focus-visible:border-transparent focus-visible:ring-0 ${
+                  active
+                    ? 'border-[var(--cv-accent)]/30 bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)] hover:bg-[var(--cv-accent-container)] hover:text-[var(--cv-accent-ink)]'
+                    : 'border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/50 text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] dark:bg-[var(--cv-surface-tonal)]/50 dark:hover:bg-[var(--cv-surface-tonal)]'
+                }`}
+              >
+                {p.label}
+              </Button>
+            );
+          })}
+        </div>
       </div>
-      <div className="grid grid-cols-2 gap-2 border-t border-[var(--cv-border)] pt-2.5">
-        <Label className="block space-y-1">
-          <span className="text-[11px] font-medium text-[var(--cv-ink-muted)]">After</span>
-          <Input
-            type="date"
-            value={afterDate}
-            onChange={(e) => onSetDateTokens(e.target.value || undefined, beforeDate || undefined)}
-            className="h-8 w-full rounded-lg border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] px-2 py-0 text-[11px] text-[var(--cv-ink)] shadow-none focus:border-[var(--cv-accent)] focus-visible:border-[var(--cv-accent)] focus-visible:ring-0 dark:bg-[var(--cv-surface-tonal)]"
-          />
-        </Label>
-        <Label className="block space-y-1">
-          <span className="text-[11px] font-medium text-[var(--cv-ink-muted)]">Before</span>
-          <Input
-            type="date"
-            value={beforeDate}
-            onChange={(e) => onSetDateTokens(afterDate || undefined, e.target.value || undefined)}
-            className="h-8 w-full rounded-lg border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] px-2 py-0 text-[11px] text-[var(--cv-ink)] shadow-none focus:border-[var(--cv-accent)] focus-visible:border-[var(--cv-accent)] focus-visible:ring-0"
-          />
-        </Label>
+      <div className="grid grid-cols-2 gap-2 border-t border-[var(--cv-border)] pt-3">
+        <FilterDateField
+          label="After"
+          value={afterDate}
+          placeholder="Any date"
+          testId="date-after-field"
+          onChange={(value) => onSetDateTokens(value || undefined, beforeDate || undefined)}
+        />
+        <FilterDateField
+          label="Before"
+          value={beforeDate}
+          placeholder="Any date"
+          testId="date-before-field"
+          onChange={(value) => onSetDateTokens(afterDate || undefined, value || undefined)}
+        />
       </div>
     </div>
   );
@@ -329,8 +459,115 @@ function FilterSourcesTab({
   );
 }
 
+function FilterSearchTab({
+  searchScope,
+  searchRole,
+  onChangeSearchScope,
+  onChangeSearchRole,
+}: {
+  searchScope: SearchScope;
+  searchRole: SearchRole;
+  onChangeSearchScope: (scope: SearchScope) => void;
+  onChangeSearchRole: (role: SearchRole) => void;
+}) {
+  const scopeOptions: { id: SearchScope; label: string }[] = [
+    { id: 'all', label: 'Title + Chat' },
+    { id: 'title', label: 'Chat titles only' },
+  ];
+  const roleOptions: { id: SearchRole; label: string }[] = [
+    { id: 'all', label: 'All messages' },
+    { id: 'user', label: 'My prompts' },
+    { id: 'assistant', label: 'AI replies' },
+    { id: 'tools', label: 'Tools & thinking' },
+  ];
+  const roleDisabled = searchScope === 'title';
+
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2">
+        <span className="block text-[11px] font-medium text-[var(--cv-ink-muted)]">
+          Search scope
+        </span>
+        <div
+          role="tablist"
+          aria-label="Search scope"
+          className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--cv-surface-tonal)]/60 p-1"
+        >
+          {scopeOptions.map((option) => {
+            const active = searchScope === option.id;
+            return (
+              <Button
+                variant="ghost"
+                key={option.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`search-scope-${option.id}`}
+                onClick={() => onChangeSearchScope(option.id)}
+                className={`h-auto justify-center rounded-md border-0 px-2 py-1.5 text-[11px] font-medium shadow-none outline-none transition-colors cursor-pointer focus-visible:border-transparent focus-visible:ring-0 ${
+                  active
+                    ? 'bg-[var(--cv-surface)] text-[var(--cv-ink)] hover:bg-[var(--cv-surface)] hover:text-[var(--cv-ink)]'
+                    : 'bg-transparent text-[var(--cv-ink-muted)] hover:bg-transparent hover:text-[var(--cv-ink)]'
+                }`}
+              >
+                {option.label}
+              </Button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <span className="block text-[11px] font-medium text-[var(--cv-ink-muted)]">
+          Search in
+        </span>
+        <div
+          role="tablist"
+          aria-label="Search in"
+          aria-disabled={roleDisabled}
+          className={`grid grid-cols-2 gap-1 rounded-lg bg-[var(--cv-surface-tonal)]/60 p-1 ${
+            roleDisabled ? 'opacity-50' : ''
+          }`}
+        >
+          {roleOptions.map((option) => {
+            const active = !roleDisabled && searchRole === option.id;
+            return (
+              <Button
+                variant="ghost"
+                key={option.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                disabled={roleDisabled}
+                data-testid={`search-role-${option.id}`}
+                onClick={() => onChangeSearchRole(option.id)}
+                className={`h-auto justify-center rounded-md border-0 px-2 py-1.5 text-[11px] font-medium shadow-none outline-none transition-colors cursor-pointer focus-visible:border-transparent focus-visible:ring-0 disabled:cursor-not-allowed ${
+                  active
+                    ? 'bg-[var(--cv-surface)] text-[var(--cv-ink)] hover:bg-[var(--cv-surface)] hover:text-[var(--cv-ink)]'
+                    : 'bg-transparent text-[var(--cv-ink-muted)] hover:bg-transparent hover:text-[var(--cv-ink)] disabled:hover:text-[var(--cv-ink-muted)]'
+                }`}
+              >
+                {option.label}
+              </Button>
+            );
+          })}
+        </div>
+        {roleDisabled && (
+          <p className="text-[11px] text-[var(--cv-ink-subtle)]">
+            Switch scope to Title + Chat to search inside messages.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function FilterPopoverBody({
   filterTab,
+  searchScope,
+  searchRole,
+  onChangeSearchScope,
+  onChangeSearchRole,
   tagSearch,
   onTagSearchChange,
   tagMatchMode,
@@ -348,6 +585,10 @@ function FilterPopoverBody({
   onApplyPreset,
 }: {
   filterTab: FilterTab;
+  searchScope: SearchScope;
+  searchRole: SearchRole;
+  onChangeSearchScope: (scope: SearchScope) => void;
+  onChangeSearchRole: (role: SearchRole) => void;
   tagSearch: string;
   onTagSearchChange: (value: string) => void;
   tagMatchMode: TagMatchMode;
@@ -395,6 +636,14 @@ function FilterPopoverBody({
           onRemoveTokenByMatch={onRemoveTokenByMatch}
         />
       )}
+      {filterTab === 'search' && (
+        <FilterSearchTab
+          searchScope={searchScope}
+          searchRole={searchRole}
+          onChangeSearchScope={onChangeSearchScope}
+          onChangeSearchRole={onChangeSearchRole}
+        />
+      )}
     </div>
   );
 }
@@ -403,55 +652,6 @@ function filterTokenLabel(tok: ParsedFilterToken) {
   if (tok.key === 'tag') return `#${tok.value}`;
   if (tok.key === 'excludeTag') return `−#${tok.value}`;
   return `${tok.key}:${tok.value}`;
-}
-
-function RoleFilterStrip({
-  searchScope,
-  searchRole,
-  resultCount,
-  onChangeSearchRole,
-}: {
-  searchScope: SearchScope;
-  searchRole: SearchRole;
-  resultCount: number;
-  onChangeSearchRole: (role: SearchRole) => void;
-}) {
-  if (searchScope !== 'all') return null;
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-[11px] text-[var(--cv-ink-subtle)] mr-1">Search in:</span>
-        {(
-          [
-            { id: 'all', label: 'All messages' },
-            { id: 'user', label: 'My prompts' },
-            { id: 'assistant', label: 'AI replies' },
-            { id: 'tools', label: 'Tools & thinking' },
-          ] as { id: SearchRole; label: string }[]
-        ).map((role) => {
-          const active = searchRole === role.id;
-          return (
-            <Button variant="ghost" size="xs"
-              key={role.id}
-              type="button"
-              data-testid={`search-role-${role.id}`}
-              onClick={() => onChangeSearchRole(role.id)}
-              className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                active
-                  ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)] hover:bg-[var(--cv-accent-container)] hover:text-[var(--cv-accent-ink)]'
-                  : 'bg-transparent text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
-              }`}
-            >
-              {role.label}
-            </Button>
-          );
-        })}
-      </div>
-      <span className="font-mono text-[11px] tabular-nums text-[var(--cv-ink-subtle)]">
-        {resultCount} {resultCount === 1 ? 'chat' : 'chats'}
-      </span>
-    </div>
-  );
 }
 
 function ActiveFilterStrip({
@@ -518,7 +718,7 @@ function ActiveFilterStrip({
               if (e.key === 'Enter') onCommitSmartList();
               if (e.key === 'Escape') onCancelSavingSmart();
             }}
-            placeholder="Smart list name…"
+            placeholder="Saved search name…"
             className="h-6 w-40 rounded border-[var(--cv-accent)] bg-[var(--cv-surface)] px-2 py-0 text-[11px] text-[var(--cv-ink)] shadow-none focus:outline-none focus-visible:border-[var(--cv-accent)] focus-visible:ring-0 dark:bg-[var(--cv-surface)]"
           />
           <Button variant="default" size="xs"
@@ -537,7 +737,7 @@ function ActiveFilterStrip({
           className="inline-flex h-auto items-center gap-1 rounded-none bg-transparent px-0 py-0 text-[11px] font-medium text-[var(--cv-accent)] hover:bg-transparent hover:text-[var(--cv-accent)] hover:underline cursor-pointer"
         >
           <BookmarkPlus className="h-3 w-3" />
-          <span>Save as smart list</span>
+          <span>Save search</span>
         </Button>
       )}
 
@@ -618,51 +818,6 @@ function FilterSearchBox({
   );
 }
 
-function SearchScopeToggle({
-  searchScope,
-  onChangeSearchScope,
-}: {
-  searchScope: SearchScope;
-  onChangeSearchScope: (scope: SearchScope) => void;
-}) {
-  return (
-    <div
-      role="tablist"
-      aria-label="Search scope"
-      className="inline-flex h-10 items-center rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/70 p-0.5 text-xs shrink-0"
-    >
-      <Button variant="ghost" size="sm"
-        type="button"
-        role="tab"
-        aria-selected={searchScope === 'title'}
-        data-testid="search-scope-title"
-        onClick={() => onChangeSearchScope('title')}
-        className={`h-full rounded-md px-2.5 font-medium whitespace-nowrap transition-colors cursor-pointer hover:bg-transparent ${
-          searchScope === 'title'
-            ? 'bg-[var(--cv-surface)] text-[var(--cv-ink)] shadow-xs hover:bg-[var(--cv-surface)] hover:text-[var(--cv-ink)]'
-            : 'text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)]'
-        }`}
-      >
-        Title
-      </Button>
-      <Button variant="ghost" size="sm"
-        type="button"
-        role="tab"
-        aria-selected={searchScope === 'all'}
-        data-testid="search-scope-all"
-        onClick={() => onChangeSearchScope('all')}
-        className={`h-full rounded-md px-2.5 font-medium whitespace-nowrap transition-colors cursor-pointer hover:bg-transparent ${
-          searchScope === 'all'
-            ? 'bg-[var(--cv-surface)] text-[var(--cv-ink)] shadow-xs hover:bg-[var(--cv-surface)] hover:text-[var(--cv-ink)]'
-            : 'text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)]'
-        }`}
-      >
-        Title + Chat
-      </Button>
-    </div>
-  );
-}
-
 function FiltersPopover({
   open,
   onOpenChange,
@@ -680,25 +835,29 @@ function FiltersPopover({
 }) {
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm"
-          type="button"
-          data-testid="filter-menu-btn"
-          className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-            activeFilterCount > 0 || open
-              ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-container)]/70 text-[var(--cv-accent-ink)] hover:bg-[var(--cv-accent-container)]/70 hover:text-[var(--cv-accent-ink)]'
-              : 'border-[var(--cv-border)] bg-[var(--cv-surface)] text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
-          }`}
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5 opacity-80" />
-          <span>Filters</span>
-          {activeFilterCount > 0 && (
-            <span className="font-mono text-[10px] tabular-nums opacity-85">
-              ({activeFilterCount})
-            </span>
-          )}
-          <ChevronDown className="h-3 w-3 opacity-70" />
-        </Button>
+      <PopoverTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            type="button"
+            data-testid="filter-menu-btn"
+            className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              activeFilterCount > 0 || open
+                ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-container)]/70 text-[var(--cv-accent-ink)] hover:bg-[var(--cv-accent-container)]/70 hover:text-[var(--cv-accent-ink)]'
+                : 'border-[var(--cv-border)] bg-[var(--cv-surface)] text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
+            }`}
+          />
+        }
+      >
+        <SlidersHorizontal className="h-3.5 w-3.5 opacity-80" />
+        <span>Filters</span>
+        {activeFilterCount > 0 && (
+          <span className="font-mono text-[10px] tabular-nums opacity-85">
+            ({activeFilterCount})
+          </span>
+        )}
+        <ChevronDown className="h-3 w-3 opacity-70" />
       </PopoverTrigger>
       <PopoverContent
         align="end"
@@ -710,33 +869,6 @@ function FiltersPopover({
         {body}
       </PopoverContent>
     </Popover>
-  );
-}
-
-function FilterSortSelect({
-  sortBy,
-  onChangeSortBy,
-}: {
-  sortBy: SortOption;
-  onChangeSortBy: (sort: SortOption) => void;
-}) {
-  return (
-    <Select value={sortBy} onValueChange={(value) => onChangeSortBy(value as SortOption)}>
-      <SelectTrigger
-        size="sm"
-        aria-label="Sort chats"
-        data-testid="filter-sort-select"
-        className="h-10 shrink-0 rounded-lg border-[var(--cv-border)] bg-[var(--cv-surface)] px-2.5 text-xs font-medium text-[var(--cv-ink)] shadow-none focus:border-[var(--cv-accent)] focus-visible:border-[var(--cv-accent)] focus-visible:ring-0 data-[size=sm]:h-10 dark:bg-[var(--cv-surface)] [&_svg:not([class*='text-'])]:text-[var(--cv-ink-subtle)]"
-      >
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent align="end">
-        <SelectItem value="newest">Newest</SelectItem>
-        <SelectItem value="oldest">Oldest</SelectItem>
-        <SelectItem value="largest">Largest</SelectItem>
-        <SelectItem value="messages">Most messages</SelectItem>
-      </SelectContent>
-    </Select>
   );
 }
 
@@ -788,7 +920,6 @@ export function FilterToolbar({
   tagMatchMode,
   searchScope,
   searchRole,
-  sortBy,
   resultCount,
   focusSearchToken,
   onAddToken,
@@ -800,8 +931,11 @@ export function FilterToolbar({
   onChangeTagMatchMode,
   onChangeSearchScope,
   onChangeSearchRole,
-  onChangeSortBy,
   onSaveSmartList,
+  smartLists = [],
+  onApplySmartList,
+  onTogglePinSmartList,
+  onDeleteSmartList,
 }: FilterToolbarProps) {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filterTab, setFilterTab] = useState<FilterTab>('tags');
@@ -833,14 +967,11 @@ export function FilterToolbar({
   const hasAnyFilter = tokens.length > 0 || freeText.trim().length > 0;
 
   const applyDatePreset = (preset: DatePreset) => {
-    const today = new Date('2026-12-29T12:00:00Z');
-    const shift = (days: number) =>
-      new Date(today.getTime() - days * 86400000).toISOString().slice(0, 10);
     if (preset === 'all') onSetDateTokens(undefined, undefined);
-    else if (preset === '7d') onSetDateTokens(shift(7), undefined);
-    else if (preset === '30d') onSetDateTokens(shift(30), undefined);
-    else if (preset === 'old30') onSetDateTokens(undefined, shift(30));
-    else if (preset === 'old90') onSetDateTokens(undefined, shift(90));
+    else if (preset === '7d') onSetDateTokens(shiftDate(7), undefined);
+    else if (preset === '30d') onSetDateTokens(shiftDate(30), undefined);
+    else if (preset === 'old30') onSetDateTokens(undefined, shiftDate(30));
+    else if (preset === 'old90') onSetDateTokens(undefined, shiftDate(90));
   };
 
   const handleCommitSmartList = () => {
@@ -853,8 +984,8 @@ export function FilterToolbar({
 
   return (
     <div className="space-y-2.5">
-      {/* Row 1: Search input + Scope toggle + Filters popover + Sort */}
-      <div className="flex flex-wrap items-center gap-2">
+      {/* Row 1: Search input + Filters popover */}
+      <div className="flex items-center gap-2">
         <FilterSearchBox
           chats={chats}
           tokens={tokens}
@@ -867,7 +998,6 @@ export function FilterToolbar({
           onSetDateTokens={onSetDateTokens}
           onChangeFreeText={onChangeFreeText}
         />
-        <SearchScopeToggle searchScope={searchScope} onChangeSearchScope={onChangeSearchScope} />
         <FiltersPopover
           open={filtersOpen}
           onOpenChange={setFiltersOpen}
@@ -877,6 +1007,10 @@ export function FilterToolbar({
           body={
             <FilterPopoverBody
               filterTab={filterTab}
+              searchScope={searchScope}
+              searchRole={searchRole}
+              onChangeSearchScope={onChangeSearchScope}
+              onChangeSearchRole={onChangeSearchRole}
               tagSearch={tagSearch}
               onTagSearchChange={setTagSearch}
               tagMatchMode={tagMatchMode}
@@ -895,16 +1029,39 @@ export function FilterToolbar({
             />
           }
         />
-        <FilterSortSelect sortBy={sortBy} onChangeSortBy={onChangeSortBy} />
+        <SavedSearchesMenu
+          smartLists={smartLists}
+          onApplySmartList={onApplySmartList}
+          onTogglePinSmartList={onTogglePinSmartList}
+          onDeleteSmartList={onDeleteSmartList}
+        />
       </div>
 
-      {/* Role filter strip (only shown when searching Title + Chat) */}
-      <RoleFilterStrip
-        searchScope={searchScope}
-        searchRole={searchRole}
-        resultCount={resultCount}
-        onChangeSearchRole={onChangeSearchRole}
-      />
+      {smartLists.some((list) => list.pinned) && (
+        <div className="flex flex-wrap items-center gap-1.5" data-testid="pinned-saved-searches">
+          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--cv-ink-muted)]">
+            <Pin className="h-3 w-3" />
+            Pinned searches
+          </span>
+          {smartLists
+            .filter((list) => list.pinned)
+            .map((list) => (
+              <Button
+                key={list.smart_id}
+                type="button"
+                variant="outline"
+                size="xs"
+                data-testid={`pinned-saved-search-${list.smart_id}`}
+                title={formatFilterQuerySummary(list.tokens, list.freeText, list.tagMatchMode)}
+                onClick={() => onApplySmartList?.(list)}
+                className="h-auto gap-1.5 rounded-full border-[var(--cv-border)] bg-[var(--cv-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--cv-ink)] shadow-none hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+              >
+                <Pin className="h-3 w-3 text-[var(--cv-accent)]" />
+                <span>{list.name}</span>
+              </Button>
+            ))}
+        </div>
+      )}
 
       {/* Active filter strip (only shown when tokens or query exist) */}
       {hasAnyFilter && (

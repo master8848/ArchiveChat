@@ -451,6 +451,113 @@ describe("library rename, move, and delete operations", () => {
     }
   });
 
+  test("creates manual nested projects and prevents hierarchy cycles", async () => {
+    const { library } = setup();
+    try {
+      const parent = await library.createLibraryProject({
+        name: "Parent Project",
+        source: "opencode",
+      });
+      expect(parent.parentId).toBeNull();
+      expect(parent.adapter).toBe("manual");
+      expect(parent.provenance).toEqual({
+        origin: "manual",
+        createdBy: "library",
+        source: "opencode",
+      });
+
+      const child = await library.createLibraryProject({
+        name: "Child Project",
+        parentId: parent.id,
+        source: "opencode",
+      });
+      expect(child.parentId).toBe(parent.id);
+
+      const grandchild = await library.createLibraryProject({
+        name: "Grandchild Project",
+        parentId: child.id,
+      });
+      expect(grandchild.parentId).toBe(child.id);
+
+      const listed = await library.listProjects();
+      expect(listed.find((project) => project.id === child.id)?.parentId).toBe(
+        parent.id,
+      );
+
+      const renamed = await library.updateLibraryProject(child.id, {
+        name: "Child Renamed",
+      });
+      expect(renamed?.name).toBe("Child Renamed");
+
+      await expect(
+        library.updateLibraryProject(parent.id, { parentId: grandchild.id }),
+      ).rejects.toThrow(/own subproject/i);
+      await expect(
+        library.updateLibraryProject(parent.id, { parentId: parent.id }),
+      ).rejects.toThrow(/itself/i);
+      await expect(
+        library.createLibraryProject({ name: "Orphan", parentId: "missing" }),
+      ).rejects.toThrow(/Parent project not found/i);
+
+      const unparented = await library.updateLibraryProject(child.id, {
+        parentId: null,
+      });
+      expect(unparented?.parentId).toBeNull();
+    } finally {
+      library.close();
+    }
+  });
+
+  test("deleteLibraryProject deletes chats or moves them to parent/default", async () => {
+    const { library } = setup();
+    try {
+      await importPack(library);
+      const sessions = await library.listSessions();
+      const s1 = sessions.find((session) => session.logicalId === S1_LOGICAL)!;
+      const s2 = sessions.find((session) => session.logicalId === S2_LOGICAL)!;
+      const parent = await library.createLibraryProject({
+        name: "Parent Folder",
+        source: "opencode-v1",
+      });
+      const child = await library.createLibraryProject({
+        name: "Child Folder",
+        parentId: parent.id,
+        source: "opencode-v1",
+      });
+      await library.moveSessionProject(s1.id, { projectId: child.id });
+
+      const moved = await library.deleteLibraryProject(child.id, { mode: "move" });
+      expect(moved?.deletedProjects).toBe(1);
+      expect(moved?.movedSessions).toBe(1);
+      expect(moved?.targetProjectId).toBe(parent.id);
+      expect((await library.getSession(s1.id))?.projectId).toBe(parent.id);
+      expect(await library.getProject(child.id)).toBeNull();
+
+      const deleted = await library.deleteLibraryProject(parent.id, { mode: "delete" });
+      expect(deleted?.deletedSessions).toBe(1);
+      expect(await library.getSession(s1.id)).toBeNull();
+      expect(await library.getProject(parent.id)).toBeNull();
+
+      const topLevel = await library.createLibraryProject({
+        name: "Top Level",
+        source: "opencode-v1",
+      });
+      await library.moveSessionProject(s2.id, { projectId: topLevel.id });
+      const defaultMove = await library.deleteLibraryProject(topLevel.id, {
+        mode: "move",
+        source: "opencode-v1",
+      });
+      expect(defaultMove?.movedSessions).toBe(1);
+      const defaultProject = await library.getProject(defaultMove!.targetProjectId!);
+      expect(defaultProject?.name).toBe("No project");
+      expect((await library.getSession(s2.id))?.projectId).toBe(
+        defaultMove?.targetProjectId,
+      );
+    } finally {
+      library.close();
+    }
+  });
+
   test("deleteLibraryMessage removes message+parts and garbage collects assets", async () => {
     const { library } = setup();
     try {
@@ -612,6 +719,9 @@ describe("library advanced search", () => {
       const projects = await library.listProjects();
       const alpha = projects.find((project) => project.name === "Alpha Project")!;
       const beta = projects.find((project) => project.name === "Beta Project")!;
+      expect(s1.byteSize).toBeGreaterThan(0);
+      expect(alpha.sessionCount).toBe(1);
+      expect(alpha.byteSize).toBeGreaterThan(0);
       await library.setSessionTags(S1_LOGICAL, ["alpha", "tagA"]);
       await library.setSessionTags(S2_LOGICAL, ["beta"]);
       await library.updateSessionFlags(S1_LOGICAL, { pinned: true });
@@ -716,6 +826,12 @@ describe("library advanced search", () => {
         tokens: [{ key: "project", value: "Alpha" } as JsonObject],
       });
       expect(tokenProject.total).toBe(4);
+
+      const tokenChatTitle = await library.searchLibrary({
+        q: "needle",
+        tokens: [{ key: "chatTitle", value: "alpha" } as JsonObject],
+      });
+      expect(tokenChatTitle.total).toBe(4);
 
       const noMatch = await library.searchLibrary({ q: "needle", tokens: [{ key: "is", value: "pinned" }, { key: "tag", value: "beta" } as JsonObject] });
       expect(noMatch.total).toBe(0);

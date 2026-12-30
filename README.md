@@ -1,17 +1,17 @@
-# opencode-viewer-extender
+# Archive Chat
 
-[![npm](https://img.shields.io/npm/v/@homescriptone/opencode-viewer-extender.svg)](https://www.npmjs.com/package/@homescriptone/opencode-viewer-extender)
-[![license](https://img.shields.io/npm/l/@homescriptone/opencode-viewer-extender.svg)](LICENSE)
+[![npm](https://img.shields.io/npm/v/archive-chat.svg)](https://www.npmjs.com/package/archive-chat)
+[![license](https://img.shields.io/npm/l/archive-chat.svg)](LICENSE)
 
 A local web GUI to **browse, search, archive, and export** AI coding sessions from multiple vendors and sources. It supports [OpenCode](https://opencode.ai) SQLite databases (v1 and v2 schemas), Antigravity CLI storage, and Pi coding-agent JSONL session trees, with an extensible adapter system for future vendors. Live vendor sources are always opened read-only; an app-owned Library stores imported archives, cleanup presets, collection policies, and verified Move/Evict packs. Everything stays entirely on your machine.
 
 Runs with a single command:
 
 ```bash
-bunx @homescriptone/opencode-viewer-extender
+bunx archive-chat
 ```
 
-> Available on npm: [`@homescriptone/opencode-viewer-extender`](https://www.npmjs.com/package/@homescriptone/opencode-viewer-extender).
+> Available on npm: [`archive-chat`](https://www.npmjs.com/package/archive-chat).
 
 ## Features
 
@@ -42,7 +42,7 @@ bunx @homescriptone/opencode-viewer-extender
 
 ```bash
 # Run and auto-open in your browser
-bunx @homescriptone/opencode-viewer-extender
+bunx archive-chat
 ```
 
 The app will open at `http://localhost:3456` by default. With no flags it discovers the default OpenCode (`~/.local/share/opencode/opencode.db`), Pi (`~/.pi/agent/sessions`), and Antigravity (`~/.gemini/antigravity-cli`) sources when present and opens them read-only alongside the App Library. The first available default source becomes active (the Library when none exist); pick another source in the header.
@@ -51,26 +51,26 @@ The app will open at `http://localhost:3456` by default. With no flags it discov
 
 ```bash
 # Custom port
-bunx @homescriptone/opencode-viewer-extender -p 8080
+bunx archive-chat -p 8080
 
 # Custom OpenCode database path
-bunx @homescriptone/opencode-viewer-extender --db /path/to/opencode.db
+bunx archive-chat --db /path/to/opencode.db
 
 # Explicit OpenCode schema selection
-bunx @homescriptone/opencode-viewer-extender --vendor opencode-v1 --db /path/to/opencode.db
-bunx @homescriptone/opencode-viewer-extender --schema v2 --db /path/to/opencode.db
+bunx archive-chat --vendor opencode-v1 --db /path/to/opencode.db
+bunx archive-chat --schema v2 --db /path/to/opencode.db
 
 # Pi coding agent sessions
-bunx @homescriptone/opencode-viewer-extender --vendor pi --source ~/.pi/agent/sessions
+bunx archive-chat --vendor pi --source ~/.pi/agent/sessions
 
 # Antigravity CLI conversations
-bunx @homescriptone/opencode-viewer-extender --vendor antigravity --source ~/.gemini/antigravity-cli
+bunx archive-chat --vendor antigravity --source ~/.gemini/antigravity-cli
 
 # Use a custom Library directory
-bunx @homescriptone/opencode-viewer-extender --library-dir ~/.local/share/legacy-chats
+bunx archive-chat --library-dir ~/.local/share/legacy-chats
 
 # Don't auto-open the browser
-bunx @homescriptone/opencode-viewer-extender --no-open
+bunx archive-chat --no-open
 ```
 
 `--source` accepts a plain path or `kind:path` where kind is `sqlite`, `directory`, `jsonl-dir`, or `custom`. Without `--vendor`, the source shape is auto-detected. An explicit `--source`/`--vendor` selects the active source while discovered defaults remain available in the source switcher.
@@ -387,7 +387,7 @@ src/main.tsx            → React bootstrap with QueryClientProvider
 src/standalone/         → React offline archive viewer entry, parser and styles (Vite standalone build)
 src/api/                → Fetch client + response normalizers
 src/state/vault.ts      → TanStack Query hooks, real-data mapping and mutations
-src/components/         → ChatVault shell, reader, library/settings screens, UI primitives
+src/components/         → Archive Chat shell, reader, library/settings screens, UI primitives
 src/transcript/renderer.ts → Shared transcript rendering (main app + standalone viewer)
 public/index.html       → Built UI shell (output of Vite build)
 public/assets/          → Built UI assets (output of Vite build)
@@ -481,7 +481,7 @@ No manual tag pushing is required for normal releases.
 
 ### One-time setup (npm)
 
-**npm Trusted Publisher:** Go to [npmjs.com](https://www.npmjs.com) → Package → Settings → Trusted Publisher → GitHub Actions. Set repository `homescriptone/opencode-viewer-extender` and workflow `publish.yml`. No `NPM_TOKEN` secret is needed.
+**npm Trusted Publisher:** Go to [npmjs.com](https://www.npmjs.com) → Package → Settings → Trusted Publisher → GitHub Actions. Set repository `master8848/ArchiveChat` and workflow `publish.yml`. No `NPM_TOKEN` secret is needed.
 
 ### Manual fallback (if needed)
 
@@ -514,12 +514,12 @@ External adapters are loaded dynamically at startup. Capability flags automatica
 3. Run `bun run typecheck` before opening your PR to ensure type correctness.
 4. Keep PRs focused and clearly describe what changed and why.
 
-Questions, ideas, or bug reports are welcome - open an issue at [github.com/homescriptone/opencode-viewer-extended/issues](https://github.com/homescriptone/opencode-viewer-extended/issues).
+Questions, ideas, or bug reports are welcome - open an issue at [github.com/master8848/ArchiveChat/issues](https://github.com/master8848/ArchiveChat/issues).
 
 ## Credits
 
-Maintained by [homescriptone Solutions Ltd](https://github.com/homescriptone). Built on [opencode-viewer](https://github.com/leeweisern/opencode-viewer) by [leeweisern](https://github.com/leeweisern) - thank you.
+Maintained by [master8848](https://github.com/master8848). Based on [opencode-viewer-extender](https://github.com/homescriptone/opencode-viewer-extended) by homescriptone Solutions Ltd, built on [opencode-viewer](https://github.com/leeweisern/opencode-viewer) by [leeweisern](https://github.com/leeweisern) - thank you.
 
 ## License
 
-MIT © 2026 homescriptone Solutions Ltd. See [LICENSE](LICENSE).
+MIT © 2026 master8848. See [LICENSE](LICENSE).

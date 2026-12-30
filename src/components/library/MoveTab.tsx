@@ -8,9 +8,11 @@ import {
   movePreflight,
 } from '../../api/client';
 import type { MovePreflight } from '../../types';
+import { sourceDisplayLabel } from '../../utils/format';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { useAppController } from '../../state/app-controller';
 import {
   Select,
   SelectContent,
@@ -32,6 +34,7 @@ import {
 
 export function MoveTab() {
   const queryClient = useQueryClient();
+  const { confirm } = useAppController();
   const configQuery = useQuery({ queryKey: ['config'], queryFn: getConfig });
   const presetsQuery = useQuery({ queryKey: ['cleanup-presets'], queryFn: getCleanupPresets });
   const presets = useMemo(() => presetsQuery.data ?? [], [presetsQuery.data]);
@@ -104,18 +107,23 @@ export function MoveTab() {
 
   const busy = preflightMutation.isPending || executeMutation.isPending;
 
-  const runExecute = () => {
+  const runExecute = async () => {
     if (!effectiveSourceId) return;
     if (skipBackup && !confirmIrreversible) {
       setError('Confirm the irreversible skip-backup checkbox first.');
       return;
     }
     const count = preflight?.eligibleRoots?.length;
-    const ok = window.confirm(
-      `Move/Evict${count !== undefined ? ` ${count}` : ''} session tree(s) from the vendor source?\n\nA verified library copy is committed before vendor rows are deleted. Projects are never deleted.${
-        skipBackup ? '\n\nWARNING: raw backup is disabled for this irreversible move.' : ''
-      }`
-    );
+    const ok = await confirm({
+      title: `Move/Evict${count !== undefined ? ` ${count}` : ''} session tree(s)?`,
+      description:
+        'A verified library copy is committed before vendor rows are deleted. Projects are never deleted.',
+      detailNote: skipBackup
+        ? 'WARNING: raw backup is disabled for this irreversible move.'
+        : undefined,
+      confirmLabel: 'Move / Evict',
+      destructive: true,
+    });
     if (!ok) return;
     executeMutation.mutate();
   };
@@ -141,7 +149,24 @@ export function MoveTab() {
             </span>
             <Select
               value={effectiveSourceId || NONE_VALUE}
-              onValueChange={(value) => setSourceId(value === NONE_VALUE ? '' : value)}
+              items={{
+                [NONE_VALUE]:
+                  evictSources.length === 0
+                    ? 'No evict-capable sources'
+                    : 'Select a source',
+                ...Object.fromEntries(
+                  evictSources.map((source) => [
+                    source.id,
+                    sourceDisplayLabel(
+                      source.vendor ?? source.kind ?? source.id,
+                      source.label
+                    ),
+                  ])
+                ),
+              }}
+              onValueChange={(value) => {
+                if (value) setSourceId(value === NONE_VALUE ? '' : value);
+              }}
               disabled={evictSources.length === 0}
             >
               <SelectTrigger aria-label="Move source" className="h-8 w-full text-xs">
@@ -153,7 +178,10 @@ export function MoveTab() {
                 )}
                 {evictSources.map((source) => (
                   <SelectItem key={source.id} value={source.id}>
-                    {source.label || source.vendor || source.id}
+                    {sourceDisplayLabel(
+                      source.vendor ?? source.kind ?? source.id,
+                      source.label
+                    )}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -163,7 +191,18 @@ export function MoveTab() {
             <span className="block font-medium text-[var(--cv-ink-muted)]">Preset</span>
             <Select
               value={presetId || NONE_VALUE}
-              onValueChange={(value) => setPresetId(value === NONE_VALUE ? '' : value)}
+              items={{
+                [NONE_VALUE]: 'Custom rules',
+                ...Object.fromEntries(
+                  presets.map((preset) => [
+                    preset.id,
+                    `${preset.name}${preset.builtin ? ' (built-in)' : ''}`,
+                  ])
+                ),
+              }}
+              onValueChange={(value) => {
+                if (value) setPresetId(value === NONE_VALUE ? '' : value);
+              }}
             >
               <SelectTrigger aria-label="Move cleanup preset" className="h-8 w-full text-xs">
                 <SelectValue />
@@ -255,7 +294,7 @@ export function MoveTab() {
             variant="default"
             size="sm"
             disabled={busy || !effectiveSourceId || (skipBackup && !confirmIrreversible)}
-            onClick={runExecute}
+            onClick={() => void runExecute()}
             data-testid="move-execute-btn"
           >
             <ArrowRightLeft className="h-3.5 w-3.5" />

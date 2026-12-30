@@ -149,7 +149,12 @@ async function runBulkDelete({ projectIds, sessionIds, host }) {
   if (sessionIds.length) parts.push(`${sessionIds.length} session(s)`);
   if (!parts.length) return;
 
-  const ok = window.confirm(`Delete ${parts.join(" and ")}? This cannot be undone.`);
+  const ok = await confirmAction(host, {
+    title: `Delete ${parts.join(" and ")}?`,
+    description: "This cannot be undone.",
+    confirmLabel: "Delete",
+    destructive: true,
+  });
   if (!ok) return;
 
   const total = projectIds.length + sessionIds.length;
@@ -178,6 +183,71 @@ function sanitize(value) {
       .replace(/^-+|-+$/g, "")
       .slice(0, 60) || "item"
   );
+}
+
+function confirmDialog({
+  title,
+  description,
+  confirmLabel = "Confirm",
+  destructive = false,
+}) {
+  return new Promise((resolve) => {
+    const overlay = document.createElement("div");
+    overlay.style.cssText =
+      "position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.35);backdrop-filter:blur(4px);font-family:var(--cv-font-body,system-ui,sans-serif);";
+    const panel = document.createElement("div");
+    panel.setAttribute("role", "alertdialog");
+    panel.setAttribute("aria-modal", "true");
+    panel.style.cssText =
+      "width:min(400px,100%);border:1px solid var(--cv-border,#30363d);border-radius:12px;background:var(--cv-surface,#161b22);color:var(--cv-ink,#e6edf3);padding:16px;box-shadow:0 24px 60px rgba(0,0,0,.45);";
+    const titleEl = document.createElement("div");
+    titleEl.textContent = title;
+    titleEl.style.cssText = "font-size:15px;font-weight:600;line-height:1.3;";
+    const descEl = document.createElement("p");
+    descEl.textContent = description;
+    descEl.style.cssText =
+      "margin:6px 0 0;font-size:13px;line-height:1.45;color:var(--cv-ink-muted,#b1bac4);";
+    const footer = document.createElement("div");
+    footer.style.cssText =
+      "display:flex;justify-content:flex-end;gap:8px;margin-top:16px;";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.textContent = "Cancel";
+    cancelBtn.style.cssText =
+      "border:1px solid var(--cv-border,#30363d);border-radius:8px;background:transparent;color:inherit;padding:6px 12px;font-size:13px;cursor:pointer;";
+    const acceptBtn = document.createElement("button");
+    acceptBtn.type = "button";
+    acceptBtn.textContent = confirmLabel;
+    acceptBtn.style.cssText = `border:1px solid ${
+      destructive ? "var(--cv-danger,#f85149)" : "var(--cv-accent,#58a6ff)"
+    };border-radius:8px;background:${
+      destructive ? "var(--cv-danger,#f85149)" : "var(--cv-accent,#58a6ff)"
+    };color:#fff;padding:6px 12px;font-size:13px;cursor:pointer;`;
+    const close = (ok) => {
+      document.removeEventListener("keydown", onKey);
+      overlay.remove();
+      resolve(ok);
+    };
+    const onKey = (event) => {
+      if (event.key === "Escape") close(false);
+      if (event.key === "Enter") close(true);
+    };
+    cancelBtn.addEventListener("click", () => close(false));
+    acceptBtn.addEventListener("click", () => close(true));
+    footer.append(cancelBtn, acceptBtn);
+    panel.append(titleEl, descEl, footer);
+    overlay.appendChild(panel);
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(overlay);
+    acceptBtn.focus();
+  });
+}
+
+async function confirmAction(host, options) {
+  if (typeof host?.confirm === "function") {
+    return Boolean(await host.confirm(options));
+  }
+  return confirmDialog(options);
 }
 
 function xmlEscape(value) {

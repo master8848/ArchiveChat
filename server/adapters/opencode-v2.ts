@@ -18,7 +18,14 @@ import type {
   SourceDescriptor,
   Transcript,
 } from "../core/types";
-import { extractToolOutput, parseJSON, parseJsonValue, sanitizePartData } from "../core/util";
+import {
+  extractToolOutput,
+  isPlaceholderTitle,
+  parseJSON,
+  parseJsonValue,
+  sanitizePartData,
+  titleFromText,
+} from "../core/util";
 import { hasTables } from "./opencode-v1";
 
 type ProjectRow = {
@@ -388,9 +395,12 @@ export class OpenCodeV2Store implements SessionStore {
   }
 
   private mapSession(row: SessionRow, includeProject = false): Session {
+    const title = isPlaceholderTitle(row.title)
+      ? (this.fallbackTitle(row.id) ?? row.title)
+      : row.title;
     const raw: JsonObject = {
       id: row.id,
-      title: row.title,
+      title,
       summary: row.summary ?? null,
       directory: row.directory,
       time_created: row.time_created,
@@ -406,7 +416,7 @@ export class OpenCodeV2Store implements SessionStore {
       projectId: row.project_id ?? null,
       parentId: row.parent_id ?? null,
       vendor: "opencode-v2",
-      title: row.title,
+      title,
       summary: row.summary ?? null,
       directory: row.directory,
       createdAt: rowNumber(row.time_created),
@@ -418,6 +428,9 @@ export class OpenCodeV2Store implements SessionStore {
   }
 
   private mapSessionDetail(row: SessionDetailRow): Session {
+    const title = isPlaceholderTitle(row.title)
+      ? (this.fallbackTitle(row.id) ?? row.title)
+      : row.title;
     const tokens = {
       input: row.tokens_input ?? 0,
       output: row.tokens_output ?? 0,
@@ -437,7 +450,7 @@ export class OpenCodeV2Store implements SessionStore {
       projectId: row.project_id,
       parentId: row.parent_id,
       vendor: "opencode-v2",
-      title: row.title,
+      title,
       summary: null,
       directory: row.directory,
       createdAt: rowNumber(row.time_created),
@@ -453,7 +466,7 @@ export class OpenCodeV2Store implements SessionStore {
         id: row.id,
         project_id: row.project_id,
         parent_id: row.parent_id,
-        title: row.title,
+        title,
         directory: row.directory,
         time_created: row.time_created,
         time_updated: row.time_updated,
@@ -462,6 +475,32 @@ export class OpenCodeV2Store implements SessionStore {
         model: row.model ?? null,
       },
     };
+  }
+
+  private fallbackTitle(sessionId: string): string | null {
+    try {
+      const row = this.db
+        .query<{ text: string | null }, SQLQueryBindings[]>(
+          `SELECT coalesce(
+             json_extract(m.data, '$.text'),
+             json_extract(m.data, '$.metadata.displayText')
+           ) AS text
+           FROM session_message m
+           WHERE m.session_id = ?
+             AND m.type = 'user'
+             AND trim(coalesce(
+               json_extract(m.data, '$.text'),
+               json_extract(m.data, '$.metadata.displayText'),
+               ''
+             )) <> ''
+           ORDER BY m.seq ASC
+           LIMIT 1`,
+        )
+        .get(sessionId);
+      return titleFromText(row?.text);
+    } catch {
+      return null;
+    }
   }
 
   async listProjects(): Promise<Project[]> {

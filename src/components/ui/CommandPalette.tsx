@@ -9,11 +9,10 @@ import {
   Search,
   Settings,
   Sun,
-  Terminal,
   Upload,
 } from 'lucide-react';
 import type { Chat, SavedList, SettingsTabId, SmartList, ThemeMode } from '../../types/vault';
-import { buildResumeCommand, SOURCE_LABELS } from '../../utils/format';
+import { SOURCE_LABELS } from '../../utils/format';
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from './command';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './dialog';
 
@@ -43,7 +42,6 @@ type CommandPaletteProps = {
   theme?: ThemeMode;
   onToggleTheme?: () => void;
   onFilterByTag: (tag: string) => void;
-  onCopyResume: (command: string) => void;
 };
 
 function buildActionItems({
@@ -58,7 +56,6 @@ function buildActionItems({
   onOpenSettingsTab,
   theme,
   onToggleTheme,
-  onCopyResume,
 }: Pick<
   CommandPaletteProps,
   | 'savedLists'
@@ -72,7 +69,6 @@ function buildActionItems({
   | 'onOpenSettingsTab'
   | 'theme'
   | 'onToggleTheme'
-  | 'onCopyResume'
 >): PaletteItem[] {
   const actions: PaletteItem[] = [
     {
@@ -100,8 +96,8 @@ function buildActionItems({
     {
       id: 'act-lists',
       group: 'Actions',
-      label: 'Open Lists & Smart Lists',
-      hint: `${savedLists.length + smartLists.length} saved`,
+      label: 'Open Lists',
+      hint: `${savedLists.length} ${savedLists.length === 1 ? 'list' : 'lists'} · ${smartLists.length} saved ${smartLists.length === 1 ? 'search' : 'searches'}`,
       icon: Bookmark,
       onSelect: () => {
         onOpenLists();
@@ -149,20 +145,6 @@ function buildActionItems({
     });
   }
 
-  if (selectedChat) {
-    actions.unshift({
-      id: 'act-resume',
-      group: 'Actions',
-      label: 'Copy resume command for current chat',
-      hint: SOURCE_LABELS[selectedChat.source],
-      icon: Terminal,
-      onSelect: () => {
-        onCopyResume(buildResumeCommand(selectedChat));
-        onClose();
-      },
-    });
-  }
-
   return actions;
 }
 
@@ -184,7 +166,7 @@ function buildPaletteItems(
     if (!q || sl.name.toLowerCase().includes(q)) {
       out.push({
         id: `smart-${sl.smart_id}`,
-        group: 'Smart Lists',
+        group: 'Saved searches',
         label: sl.name,
         hint: 'Saved query',
         icon: Filter,

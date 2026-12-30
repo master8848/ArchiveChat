@@ -47,7 +47,7 @@ describe("shadcn Button", () => {
 
 describe("shadcn Switch", () => {
   test("toggles checked state", async () => {
-    const onCheckedChange = mock(() => {});
+    const onCheckedChange = mock((_checked: boolean) => {});
     const user = userEvent.setup();
     render(<Switch aria-label="Notifications" onCheckedChange={onCheckedChange} />);
 
@@ -55,7 +55,7 @@ describe("shadcn Switch", () => {
     expect(switchEl.getAttribute("aria-checked")).toBe("false");
 
     await user.click(switchEl);
-    expect(onCheckedChange).toHaveBeenCalledWith(true);
+    expect(onCheckedChange.mock.calls[0]?.[0]).toBe(true);
     expect(switchEl.getAttribute("aria-checked")).toBe("true");
   });
 });
@@ -65,9 +65,7 @@ describe("shadcn AlertDialog", () => {
     const user = userEvent.setup();
     render(
       <AlertDialog>
-        <AlertDialogTrigger asChild>
-          <Button>Delete</Button>
-        </AlertDialogTrigger>
+        <AlertDialogTrigger render={<Button />}>Delete</AlertDialogTrigger>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Are you sure?</AlertDialogTitle>

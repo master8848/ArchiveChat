@@ -98,7 +98,6 @@ export interface ChatReaderProps {
   onBackToList: () => void;
   onChangeTokens: (next: ParsedFilterToken[]) => void;
   onToggleHidden: (chatId: string) => void;
-  onMoveChatsToProject: (chatIds: string[], projectName: string) => void;
   onRenameProject: (oldName: string, newName: string) => void;
   onPrunePart: (chatId: string, messageId: string, part: Part) => void;
   onPurgePart: (chatId: string, messageId: string, part: Part) => void;
@@ -169,7 +168,6 @@ export function ChatReader({
   onBackToList,
   onChangeTokens,
   onToggleHidden,
-  onMoveChatsToProject,
   onRenameProject,
   onPrunePart,
   onPurgePart,
@@ -392,8 +390,13 @@ export function ChatReader({
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault();
-        setShowFindBar(true);
-        window.requestAnimationFrame(() => findInputRef.current?.focus());
+        if (showFindBar) {
+          setShowFindBar(false);
+          setFindQuery('');
+        } else {
+          setShowFindBar(true);
+          window.requestAnimationFrame(() => findInputRef.current?.focus());
+        }
         return;
       }
 
@@ -469,14 +472,6 @@ export function ChatReader({
     document.addEventListener('mousedown', onOutside);
     return () => document.removeEventListener('mousedown', onOutside);
   }, [setOpenMenuMsgId, setListPickerMode, setNewListName]);
-
-  const availableProjects = useMemo(() => {
-    const s = new Set<string>();
-    chats
-      .filter((c) => !c.trashed)
-      .forEach((c) => s.add(c.project_name));
-    return Array.from(s).sort();
-  }, [chats]);
 
   const resolvedComments = useMemo(
     () =>
@@ -758,7 +753,7 @@ export function ChatReader({
   );
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-card">
+    <div className="flex h-full min-h-0 flex-col bg-background">
       {/* Top Bar: Back + Editable Chat Title (No breadcrumb) + View Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-6 py-2.5">
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -799,7 +794,7 @@ export function ChatReader({
               }}
               aria-label="Edit chat title"
               data-testid="reader-title-input"
-              className="h-8 min-w-0 flex-1 border-primary bg-muted font-display text-sm font-semibold"
+              className="h-8 w-auto min-w-0 max-w-full [field-sizing:content] rounded-md border-transparent bg-transparent px-1.5 font-display text-base font-semibold text-foreground shadow-none outline-none hover:bg-muted/40 focus-visible:border-transparent focus-visible:bg-muted/40 focus-visible:ring-0"
             />
           ) : (
             <Button
@@ -1006,7 +1001,24 @@ export function ChatReader({
                             />
                             {SOURCE_LABELS[selectedChat.source]}
                           </span>,
-                          selectedChat.project_name,
+                          <Button
+                            key="project"
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            onClick={() =>
+                              onCopyText(
+                                selectedChat.workspace_path ||
+                                  selectedChat.project_name,
+                                'Copied path'
+                              )
+                            }
+                            title={`Copy path: ${selectedChat.workspace_path || selectedChat.project_name}`}
+                            data-testid="reader-project-path-copy"
+                            className="-my-0.5 h-auto cursor-pointer px-1 py-0.5 text-xs font-normal text-muted-foreground hover:text-foreground"
+                          >
+                            {selectedChat.project_name}
+                          </Button>,
                           formatShortDate(selectedChat.created_at),
                         ]}
                       />
@@ -1206,7 +1218,6 @@ export function ChatReader({
             chat={selectedChat}
             reader={reader}
             totals={totals}
-            availableProjects={availableProjects}
             liveCounts={liveChatCounts}
             showThinking={showThinking}
             onToggleThinking={setShowThinking}
@@ -1216,9 +1227,6 @@ export function ChatReader({
               onPruneChatByClass(selectedChat.chat_id, targetClass)
             }
             onRenameProject={onRenameProject}
-            onMoveChatsToProject={(projectName) =>
-              onMoveChatsToProject([selectedChat.chat_id], projectName)
-            }
             onCopyText={onCopyText}
             onToggleHidden={() => onToggleHidden(selectedChat.chat_id)}
             onDeleteChat={

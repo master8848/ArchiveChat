@@ -19,6 +19,7 @@ import type {
   ValidationIssue,
 } from "../core/types";
 import { sha256Hex } from "../core/util";
+import { importTagFor } from "../core/util";
 import {
   collectCanonicalSessionTree,
   type CanonicalSessionTree,
@@ -166,12 +167,15 @@ export type StreamImportResult = {
   auditId?: string | null;
   auditSummary?: JsonObject;
   cleanup?: CleanupTransformSummary;
+  importTag?: string;
+  importedFiles?: Array<{ sessionId: string; title: string | null; sourcePath: string | null }>;
   attemptCount?: number;
   error?: string;
 };
 
 type AppendOutcome = {
   importedRoots: string[];
+  importedFiles: Array<{ sessionId: string; title: string | null; sourcePath: string | null }>;
   failedRoots: string[];
   failed: Array<{ sessionId: string; error: string }>;
   skipped: Array<{ sessionId: string; reason: string }>;
@@ -598,6 +602,7 @@ export class StreamImportService {
         updatedAt: maxUpdated,
         createdAt: rootCreated,
         title: root.title,
+        sourcePath: root.sourcePath ?? null,
         active,
         eligible,
         ...(reason ? { reason } : {}),
@@ -770,6 +775,7 @@ export class StreamImportService {
   }): Promise<AppendOutcome> {
     const outcome: AppendOutcome = {
       importedRoots: [],
+      importedFiles: [],
       failedRoots: [],
       failed: [],
       skipped: [],
@@ -821,6 +827,11 @@ export class StreamImportService {
         }
         if (appended.errors.length === 0) {
           outcome.importedRoots.push(entry.rootId);
+          outcome.importedFiles.push({
+            sessionId: entry.rootId,
+            title: entry.title,
+            sourcePath: entry.sourcePath ?? null,
+          });
         } else {
           outcome.failedRoots.push(entry.rootId);
           outcome.failed.push(...appended.errors);
@@ -835,7 +846,7 @@ export class StreamImportService {
         await params.job.update({
           progress: processed,
           total,
-          message: `Imported ${entry.rootId}`,
+          message: `Imported ${entry.title || entry.rootId}${entry.sourcePath ? ` (${entry.sourcePath})` : ""}`,
         });
       }
     }
@@ -853,6 +864,7 @@ export class StreamImportService {
     mode: StreamImportMode;
     outcome: AppendOutcome;
     previousImportedRoots?: string[];
+    previousImportedFiles?: Array<{ sessionId: string; title: string | null; sourcePath: string | null }>;
     previousEvicted?: string[];
     previousAuditId?: string | null;
     previousAuditSummary?: JsonObject | null;
@@ -876,6 +888,17 @@ export class StreamImportService {
     const importedRoots = Array.from(
       new Set([...(params.previousImportedRoots ?? []), ...outcome.importedRoots]),
     );
+    const importedFilesById = new Map<
+      string,
+      { sessionId: string; title: string | null; sourcePath: string | null }
+    >();
+    for (const file of params.previousImportedFiles ?? []) {
+      importedFilesById.set(file.sessionId, file);
+    }
+    for (const file of outcome.importedFiles) {
+      importedFilesById.set(file.sessionId, file);
+    }
+    const importedFiles = Array.from(importedFilesById.values());
     const failedRoots = Array.from(new Set(outcome.failedRoots));
     let failed = [...outcome.failed];
     const canceled = outcome.canceled;
@@ -938,6 +961,8 @@ export class StreamImportService {
       attemptCount: params.attemptCount,
       totalRoots: params.totalRoots,
       importedRoots,
+      importTag: importTagFor(importId, preflight.vendor),
+      importedFiles,
       failedRoots,
       failed,
       skipped: skippedAll,
@@ -988,6 +1013,8 @@ export class StreamImportService {
       import: importRecord,
       preflight,
       imported: importedRoots,
+      importTag: importTagFor(importId, preflight.vendor),
+      importedFiles,
       failed,
       skipped: skippedAll,
       counts,
@@ -1356,6 +1383,13 @@ export class StreamImportService {
       : Array.isArray(previous?.imported)
         ? (previous!.imported as unknown[]).map(String)
         : [];
+    const previousImportedFiles = Array.isArray(previous?.importedFiles)
+      ? (previous!.importedFiles as Array<Record<string, unknown>>).map((file) => ({
+          sessionId: String(file.sessionId ?? ""),
+          title: typeof file.title === "string" ? file.title : null,
+          sourcePath: typeof file.sourcePath === "string" ? file.sourcePath : null,
+        }))
+      : [];
     const previousEvictedRoots = Array.isArray(previous?.evictedRoots)
       ? (previous!.evictedRoots as unknown[]).map(String)
       : Array.isArray(previous?.evicted)
@@ -1512,6 +1546,7 @@ export class StreamImportService {
       mode,
       outcome,
       previousImportedRoots,
+      previousImportedFiles,
       previousEvicted: previousEvictedRoots,
       previousAuditId,
       previousAuditSummary,

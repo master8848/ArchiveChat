@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="light" data-theme-preset="luma">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -16,6 +16,17 @@
                 : "light";
           document.documentElement.dataset.theme = resolved;
           document.documentElement.dataset.themeMode = mode;
+          var preset = localStorage.getItem("ocv.themePreset") || "luma";
+          if (
+            preset !== "luma" &&
+            preset !== "github" &&
+            preset !== "chatgpt" &&
+            preset !== "claude" &&
+            preset !== "classic"
+          ) {
+            preset = "luma";
+          }
+          document.documentElement.dataset.themePreset = preset;
           document.documentElement.style.colorScheme = resolved;
         } catch (e) {
           document.documentElement.dataset.theme = "light";

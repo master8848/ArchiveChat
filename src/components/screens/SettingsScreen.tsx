@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useForm } from '@tanstack/react-form';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, HardDrive, Sliders } from 'lucide-react';
+import {
+  Archive,
+  Download,
+  HardDrive,
+  LayoutGrid,
+  Palette,
+  Sliders,
+} from 'lucide-react';
 import { getRetention, saveRetention } from '../../api/client';
 import { getLibraryStats } from '../../api/library';
 import type {
@@ -10,6 +17,8 @@ import type {
   RailSide,
   SettingsTabId,
   ThemeMode,
+  ThemePreset,
+  ThemeRadius,
 } from '../../types/vault';
 import { formatBytes } from '../../utils/format';
 import { SegmentedControl } from '../ui/Primitives';
@@ -20,12 +29,17 @@ import { validateRetentionDays } from '../../../shared/validation';
 import { errorMessage, Notice } from '../library/shared';
 import { ExportScreen } from './ExportScreen';
 import { StorageScreen } from './StorageScreen';
+import { SettingsGroup, SettingsPageHeader, SettingsRow } from './SettingsLayout';
 
 export function SettingsScreen({
   activeTab,
   onSelectTab,
   theme,
   onChangeTheme,
+  themePreset,
+  onChangeThemePreset,
+  themeRadius,
+  onChangeThemeRadius,
   railSide,
   onChangeRailSide,
   chatLayout,
@@ -37,6 +51,10 @@ export function SettingsScreen({
   onSelectTab: (tab: SettingsTabId) => void;
   theme: ThemeMode;
   onChangeTheme: (next: ThemeMode) => void;
+  themePreset: ThemePreset;
+  onChangeThemePreset: (next: ThemePreset) => void;
+  themeRadius: ThemeRadius;
+  onChangeThemeRadius: (next: ThemeRadius) => void;
   railSide: RailSide;
   onChangeRailSide: (next: RailSide) => void;
   chatLayout: ChatLayoutMode;
@@ -98,65 +116,96 @@ export function SettingsScreen({
   ];
 
   return (
-    <div className="mx-auto max-w-[1280px] p-6">
-      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-        <nav
-          aria-label="Settings sections"
-          className="flex shrink-0 flex-row gap-1 overflow-x-auto lg:w-48 lg:flex-col"
-        >
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <Button
-                key={tab.id}
-                type="button"
-                variant="ghost"
-                size="sm"
-                data-testid={`settings-tab-${tab.id}`}
-                onClick={() => onSelectTab(tab.id)}
-                className={`justify-between gap-3 px-3 py-2 ${
-                  active
-                    ? 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
-                    : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Icon className="h-4 w-4" />
-                  <span>{tab.label}</span>
+    <div className="flex min-h-full w-full flex-col bg-[var(--cv-canvas)] lg:flex-row">
+      <nav
+        aria-label="Settings sections"
+        className="flex shrink-0 flex-row gap-1 overflow-x-auto px-6 pt-4 lg:w-60 lg:flex-col lg:overflow-visible lg:border-r lg:border-[var(--cv-accent)] lg:py-8 lg:pl-6 lg:pr-0"
+      >
+        <div className="hidden px-3 pb-2 pt-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--cv-ink-subtle)] lg:block">
+          Settings
+        </div>
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <Button
+              key={tab.id}
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid={`settings-tab-${tab.id}`}
+              onClick={() => onSelectTab(tab.id)}
+              className={`relative h-auto justify-between gap-3 rounded-xl px-3 py-2.5 ${
+                active
+                  ? 'z-10 border-[var(--cv-accent)] bg-[color-mix(in_srgb,var(--cv-canvas)_88%,black)] text-[var(--cv-ink)] hover:bg-[color-mix(in_srgb,var(--cv-canvas)_88%,black)]! hover:text-[var(--cv-ink)] dark:bg-[color-mix(in_srgb,var(--cv-canvas)_70%,black)] dark:hover:bg-[color-mix(in_srgb,var(--cv-canvas)_70%,black)]! lg:-mr-px lg:rounded-l-xl lg:rounded-r-none lg:border-r-0'
+                  : 'border-transparent bg-transparent text-[var(--cv-ink-muted)] hover:bg-[color-mix(in_srgb,var(--cv-accent)_8%,transparent)]! hover:text-[var(--cv-ink)] dark:hover:bg-[color-mix(in_srgb,var(--cv-accent)_8%,transparent)]!'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Icon className="h-4 w-4" />
+                <span>{tab.label}</span>
+              </span>
+              {tab.meta && (
+                <span className="font-mono text-[10px] tabular-nums opacity-75">
+                  {tab.meta}
                 </span>
-                {tab.meta && (
-                  <span className="font-mono text-[10px] tabular-nums opacity-75">
-                    {tab.meta}
-                  </span>
-                )}
-              </Button>
-            );
-          })}
-        </nav>
+              )}
+            </Button>
+          );
+        })}
+      </nav>
 
-        <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 bg-[color-mix(in_srgb,var(--cv-canvas)_88%,black)] px-6 pb-8 pt-4 dark:bg-[color-mix(in_srgb,var(--cv-canvas)_70%,black)] lg:pb-8 lg:pl-10 lg:pr-8 lg:pt-8">
+        <div className="mx-auto w-full max-w-3xl space-y-8">
           {activeTab === 'general' && (
-            <div className="max-w-2xl space-y-6 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-6">
-              <div>
-                <h2 className="font-display text-base font-semibold text-[var(--cv-ink)]">
-                  Appearance & Layout
-                </h2>
-                <p className="mt-1 text-xs text-[var(--cv-ink-muted)]">
-                  Customize theme, sidebar side, and chat alignment.
-                </p>
-              </div>
+            <div className="space-y-8">
+              <SettingsPageHeader
+                title="General"
+                description="Appearance, layout, and backup preferences for the workspace."
+              />
 
-              <div className="divide-y divide-[var(--cv-border)] border-t border-[var(--cv-border)]">
-                <div className="flex flex-wrap items-center justify-between gap-4 py-4">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--cv-ink)]">
-                      Theme
-                    </div>
-                    <div className="text-xs text-[var(--cv-ink-subtle)]">
-                      Switch between dark and light appearance
-                    </div>
-                  </div>
+              <SettingsGroup title="Theme" icon={Palette}>
+                <SettingsRow
+                  title="Theme"
+                  description="Pick a color palette for the app"
+                >
+                  <SegmentedControl<ThemePreset>
+                    ariaLabel="Theme preset"
+                    testId="settings-theme-preset-toggle"
+                    value={themePreset}
+                    onChange={onChangeThemePreset}
+                    options={[
+                      { value: 'luma', label: 'Luma' },
+                      { value: 'github', label: 'GitHub VS Code' },
+                      { value: 'chatgpt', label: 'ChatGPT' },
+                      { value: 'claude', label: 'Claude' },
+                      { value: 'classic', label: 'Archive Chat' },
+                    ]}
+                  />
+                </SettingsRow>
+
+                <SettingsRow
+                  title="Corner radius"
+                  description="Control how rounded buttons, cards, and dialogs are"
+                >
+                  <SegmentedControl<ThemeRadius>
+                    ariaLabel="Corner radius"
+                    testId="settings-theme-radius-toggle"
+                    value={themeRadius}
+                    onChange={onChangeThemeRadius}
+                    options={[
+                      { value: 'sharp', label: 'Sharp' },
+                      { value: 'small', label: 'Small' },
+                      { value: 'medium', label: 'Medium' },
+                      { value: 'large', label: 'Large' },
+                    ]}
+                  />
+                </SettingsRow>
+
+                <SettingsRow
+                  title="Appearance"
+                  description="Switch between dark and light appearance"
+                >
                   <SegmentedControl<ThemeMode>
                     ariaLabel="Theme mode"
                     testId="settings-theme-toggle"
@@ -167,17 +216,14 @@ export function SettingsScreen({
                       { value: 'light', label: 'Light' },
                     ]}
                   />
-                </div>
+                </SettingsRow>
+              </SettingsGroup>
 
-                <div className="flex flex-wrap items-center justify-between gap-4 py-4">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--cv-ink)]">
-                      Chat alignment
-                    </div>
-                    <div className="text-xs text-[var(--cv-ink-subtle)]">
-                      Stack all turns on the same side or place user messages on the right
-                    </div>
-                  </div>
+              <SettingsGroup title="Layout" icon={LayoutGrid}>
+                <SettingsRow
+                  title="Chat alignment"
+                  description="Stack all turns on the same side or place user messages on the right"
+                >
                   <SegmentedControl<ChatLayoutMode>
                     ariaLabel="Chat alignment"
                     testId="settings-chat-layout-toggle"
@@ -188,17 +234,12 @@ export function SettingsScreen({
                       { value: 'aligned', label: 'User right' },
                     ]}
                   />
-                </div>
+                </SettingsRow>
 
-                <div className="flex flex-wrap items-center justify-between gap-4 py-4">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--cv-ink)]">
-                      Sidebar dock position
-                    </div>
-                    <div className="text-xs text-[var(--cv-ink-subtle)]">
-                      Place the collapsible file-browser rail on the left or right edge
-                    </div>
-                  </div>
+                <SettingsRow
+                  title="Sidebar dock position"
+                  description="Place the collapsible file-browser rail on the left or right edge"
+                >
                   <SegmentedControl<RailSide>
                     ariaLabel="Sidebar dock position"
                     testId="settings-dock-toggle"
@@ -209,17 +250,14 @@ export function SettingsScreen({
                       { value: 'right', label: 'Right' },
                     ]}
                   />
-                </div>
+                </SettingsRow>
+              </SettingsGroup>
 
-                <div className="flex flex-wrap items-center justify-between gap-4 py-4">
-                  <div>
-                    <div className="text-sm font-medium text-[var(--cv-ink)]">
-                      Backup pack retention
-                    </div>
-                    <div className="text-xs text-[var(--cv-ink-subtle)]">
-                      Server-side retention for raw backup packs created by Move/Evict
-                    </div>
-                  </div>
+              <SettingsGroup title="Backup" icon={Archive}>
+                <SettingsRow
+                  title="Backup pack retention"
+                  description="Server-side retention for raw backup packs created by Move/Evict"
+                >
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
@@ -284,23 +322,18 @@ export function SettingsScreen({
                       }}
                     </retentionForm.Subscribe>
                   </form>
-                </div>
-              </div>
+                </SettingsRow>
+              </SettingsGroup>
 
               {retentionError && <Notice>{retentionError}</Notice>}
               {retentionMessage && <Notice kind="success">{retentionMessage}</Notice>}
             </div>
           )}
 
-          {activeTab === 'storage' && (
-            <StorageScreen />
-          )}
+          {activeTab === 'storage' && <StorageScreen />}
 
           {activeTab === 'export' && (
-            <ExportScreen
-              chats={chats}
-              onTriggerExport={onTriggerExport}
-            />
+            <ExportScreen chats={chats} onTriggerExport={onTriggerExport} />
           )}
         </div>
       </div>

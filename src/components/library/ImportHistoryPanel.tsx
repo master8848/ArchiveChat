@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, Inbox, RotateCcw, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Filter, Inbox, RotateCcw, Trash2 } from 'lucide-react';
 import { deleteImport, getImports, retryImport } from '../../api/library';
 import type { ImportRecord, ImportStatus } from '../../types/library';
-import { formatShortDate } from '../../utils/format';
+import { formatShortDate, importTagFromId, sourceDisplayLabel } from '../../utils/format';
+import { useAppController } from '../../state/app-controller';
 import { Button } from '@/components/ui/button';
 import { errorMessage, JsonBlock, Notice, SectionCard } from './shared';
 
@@ -31,8 +32,13 @@ function modeLabel(mode: ImportRecord['mode']): string {
   return mode === 'clear' ? 'Import + remove from source' : 'Copy only';
 }
 
-export function ImportHistoryPanel() {
+export function ImportHistoryPanel({
+  onFilterImport,
+}: {
+  onFilterImport?: (importId: string) => void;
+}) {
   const queryClient = useQueryClient();
+  const { confirm } = useAppController();
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const importsQuery = useQuery({
@@ -51,12 +57,16 @@ export function ImportHistoryPanel() {
     );
 
   const retryMutation = useMutation({
-    mutationFn: (item: ImportRecord) => {
+    mutationFn: async (item: ImportRecord) => {
       if (item.mode === 'clear') {
-        const ok = window.confirm(
-          `Retry failed chats for import ${item.id}?\n\nThis import is set to remove imported chats from the vendor source. Retried chats that import successfully will also be permanently removed from the source. No backup is kept.`,
-        );
-        if (!ok) return Promise.resolve(null);
+        const ok = await confirm({
+          title: `Retry failed chats for import ${item.id}?`,
+          description:
+            'This import is set to remove imported chats from the vendor source. Retried chats that import successfully will also be permanently removed from the source. No backup is kept.',
+          confirmLabel: 'Retry and remove from source',
+          destructive: true,
+        });
+        if (!ok) return null;
         return retryImport(item.id, { confirmIrreversible: true, async: true });
       }
       return retryImport(item.id, { async: true });
@@ -104,6 +114,28 @@ export function ImportHistoryPanel() {
       <div className="space-y-2.5">
         {imports.map((item) => {
           const expanded = expandedId === item.id;
+          const resultRecord =
+            item.result && typeof item.result === 'object' && !Array.isArray(item.result)
+              ? (item.result as Record<string, unknown>)
+              : {};
+          const importTag =
+            typeof resultRecord.importTag === 'string' && resultRecord.importTag
+              ? resultRecord.importTag
+              : importTagFromId(item.id, item.vendor);
+          const importedFiles = Array.isArray(resultRecord.importedFiles)
+            ? (resultRecord.importedFiles as Array<Record<string, unknown>>).map((file) => ({
+                sessionId: String(file.sessionId ?? ''),
+                title: typeof file.title === 'string' ? file.title : null,
+                sourcePath: typeof file.sourcePath === 'string' ? file.sourcePath : null,
+              }))
+            : [];
+          const importedRoots = Array.isArray(resultRecord.importedRoots)
+            ? (resultRecord.importedRoots as unknown[]).map(String)
+            : [];
+          const fileEntries =
+            importedFiles.length > 0
+              ? importedFiles
+              : importedRoots.map((sessionId) => ({ sessionId, title: null, sourcePath: null }));
           const canRetry =
             item.status === 'failed' ||
             item.status === 'partial' ||
@@ -131,7 +163,7 @@ export function ImportHistoryPanel() {
                       )}
                     </Button>
                     <span className="truncate font-mono text-xs font-semibold text-[var(--cv-ink)]">
-                      {item.vendor || item.sourceId || 'vendor'}
+                      {sourceDisplayLabel(item.vendor || item.sourceId || 'vendor')}
                     </span>
                     <span
                       className={`rounded px-1.5 py-0.5 font-mono text-[10px] uppercase ${statusStyle(item.status)}`}
@@ -141,6 +173,16 @@ export function ImportHistoryPanel() {
                     <span className="rounded bg-[var(--cv-surface-tonal)] px-1.5 py-0.5 text-[10px] text-[var(--cv-ink-muted)]">
                       {modeLabel(item.mode)}
                     </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => onFilterImport?.(item.id)}
+                      title={`Filter chats imported by ${item.id}`}
+                      className="rounded bg-[var(--cv-accent-container)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--cv-accent-ink)] hover:bg-[var(--cv-accent-container)] hover:underline"
+                    >
+                      #{importTag}
+                    </Button>
                   </div>
                   <div className="truncate font-mono text-[10px] text-[var(--cv-ink-subtle)]">
                     {item.id}
@@ -162,6 +204,17 @@ export function ImportHistoryPanel() {
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5">
+                  {onFilterImport && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => onFilterImport(item.id)}
+                      title="Show only chats imported in this iteration"
+                    >
+                      <Filter className="h-3.5 w-3.5" />
+                      <span>Filter chats</span>
+                    </Button>
+                  )}
                   {canRetry && (
                     <Button
                       variant="outline"
@@ -177,10 +230,15 @@ export function ImportHistoryPanel() {
                     variant="destructive"
                     size="sm"
                     disabled={busy || item.status === 'running'}
-                    onClick={() => {
-                      const ok = window.confirm(
-                        `Delete import ${item.id}?\n\nThis removes the local library copy of these imported chats. Source chats that were removed cannot be restored.`
-                      );
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: `Delete import ${item.id}?`,
+                        description:
+                          'This removes the local library copy of these imported chats. Source chats that were removed cannot be restored.',
+                        detailNote: `Import: ${item.id}`,
+                        confirmLabel: 'Delete import',
+                        destructive: true,
+                      });
                       if (ok) deleteMutation.mutate(item.id);
                     }}
                   >
@@ -192,6 +250,32 @@ export function ImportHistoryPanel() {
 
               {expanded && (
                 <div className="space-y-2 border-t border-[var(--cv-border)] pt-2.5">
+                  {fileEntries.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-medium text-[var(--cv-ink-muted)]">
+                        Imported files ({fileEntries.length})
+                      </div>
+                      <div className="max-h-56 divide-y divide-[var(--cv-border)] overflow-auto rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/30">
+                        {fileEntries.map((entry, index) => (
+                          <div key={`${entry.sessionId}-${index}`} className="px-3 py-2 text-xs">
+                            <div className="truncate font-medium text-[var(--cv-ink)]">
+                              {entry.title || entry.sessionId || 'session'}
+                            </div>
+                            {entry.sourcePath && (
+                              <div className="truncate font-mono text-[10px] text-[var(--cv-ink-muted)]">
+                                {entry.sourcePath}
+                              </div>
+                            )}
+                            {entry.title && entry.sessionId && (
+                              <div className="truncate font-mono text-[10px] text-[var(--cv-ink-subtle)]">
+                                {entry.sessionId}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {item.error != null && (
                     <div className="space-y-1">
                       <div className="text-[11px] font-medium text-[var(--cv-danger)]">Error</div>

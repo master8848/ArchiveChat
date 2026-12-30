@@ -4,11 +4,17 @@ import type {
   Part,
   SearchRole,
   SearchScope,
+  SortKey,
   SortOption,
+  SortRule,
   TagMatchMode,
 } from '../../types/vault';
 import type { Message } from '../../types/vault';
-import { chatMatchesFilters, getChatByteTotals } from '../../utils/format';
+import {
+  chatMatchesFilters,
+  getChatByteTotals,
+  SOURCE_LABELS,
+} from '../../utils/format';
 import type {
   RemoteSearch,
   SnippetLabel,
@@ -207,7 +213,8 @@ export function buildWorkspaceResults(args: {
   tagMatchMode: TagMatchMode;
   searchScope: SearchScope;
   searchRole: SearchRole;
-  sortBy: SortOption;
+  sortBy?: SortOption;
+  sortRules?: SortRule[];
   remoteSearch?: RemoteSearch | null;
 }): WorkspaceResultRow[] {
   const {
@@ -218,6 +225,7 @@ export function buildWorkspaceResults(args: {
     searchScope,
     searchRole,
     sortBy,
+    sortRules,
     remoteSearch,
   } = args;
   const list: WorkspaceResultRow[] = [];
@@ -278,26 +286,75 @@ export function buildWorkspaceResults(args: {
       });
     }
   }
-  const createdAt = (chat: Chat) => new Date(chat.created_at).getTime() || 0;
-  const tieBreak = (a: Chat, b: Chat) => a.chat_id.localeCompare(b.chat_id);
-  list.sort((a, b) => {
-    if (sortBy === 'newest') {
-      return createdAt(b.chat) - createdAt(a.chat) || tieBreak(a.chat, b.chat);
-    }
-    if (sortBy === 'oldest') {
-      return createdAt(a.chat) - createdAt(b.chat) || tieBreak(a.chat, b.chat);
-    }
-    if (sortBy === 'project_newest') {
-      const byProject = a.chat.project_name.localeCompare(b.chat.project_name, undefined, {
-        sensitivity: 'base',
-      });
-      if (byProject !== 0) return byProject;
-      return createdAt(b.chat) - createdAt(a.chat) || tieBreak(a.chat, b.chat);
-    }
-    if (sortBy === 'largest') {
-      return getChatByteTotals(b.chat).compressed - getChatByteTotals(a.chat).compressed;
-    }
-    return b.chat.messages.length - a.chat.messages.length;
-  });
+  const rules = sortRules ?? sortRulesFromOption(sortBy ?? 'newest');
+  list.sort((a, b) => compareChatsByRules(a.chat, b.chat, rules));
   return list;
+}
+
+export function chatSortTimestamp(chat: Chat, key: 'created_at' | 'updated_at'): number {
+  const raw = key === 'updated_at' ? chat.updated_at ?? chat.created_at : chat.created_at;
+  return new Date(raw).getTime() || 0;
+}
+
+export function getChatSizeValue(chat: Chat): number {
+  if (typeof chat.size_bytes === 'number' && Number.isFinite(chat.size_bytes)) {
+    return chat.size_bytes;
+  }
+  return getChatByteTotals(chat).compressed;
+}
+
+export function chatSortValue(chat: Chat, key: SortKey): number | string {
+  switch (key) {
+    case 'created_at':
+      return chatSortTimestamp(chat, 'created_at');
+    case 'updated_at':
+      return chatSortTimestamp(chat, 'updated_at');
+    case 'title':
+      return chat.title;
+    case 'project':
+      return chat.project_name;
+    case 'source':
+      return SOURCE_LABELS[chat.source] ?? chat.source;
+    case 'size':
+      return getChatSizeValue(chat);
+    case 'messages':
+      return chat.messages.length;
+    default:
+      return 0;
+  }
+}
+
+export function compareSortValues(a: number | string, b: number | string): number {
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  return String(a).localeCompare(String(b), undefined, { sensitivity: 'base', numeric: true });
+}
+
+export function compareChatsByRules(a: Chat, b: Chat, rules: SortRule[]): number {
+  for (const rule of rules) {
+    const delta = compareSortValues(
+      chatSortValue(a, rule.key),
+      chatSortValue(b, rule.key),
+    );
+    if (delta !== 0) return rule.direction === 'asc' ? delta : -delta;
+  }
+  return a.chat_id.localeCompare(b.chat_id);
+}
+
+export function sortRulesFromOption(sortBy: SortOption): SortRule[] {
+  switch (sortBy) {
+    case 'oldest':
+      return [{ key: 'created_at', direction: 'asc' }];
+    case 'project_newest':
+      return [
+        { key: 'project', direction: 'asc' },
+        { key: 'created_at', direction: 'desc' },
+      ];
+    case 'largest':
+      return [{ key: 'size', direction: 'desc' }];
+    case 'messages':
+      return [{ key: 'messages', direction: 'desc' }];
+    case 'newest':
+    default:
+      return [{ key: 'created_at', direction: 'desc' }];
+  }
 }

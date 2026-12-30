@@ -36,6 +36,7 @@ export const projects = sqliteTable(
     logicalId: text("logical_id"),
     name: text("name").notNull(),
     worktree: text("worktree").notNull(),
+    parentId: text("parent_id"),
     iconColor: text("icon_color"),
     createdAt: integer("created_at"),
     updatedAt: integer("updated_at"),
@@ -48,6 +49,7 @@ export const projects = sqliteTable(
   (table) => [
     index("projects_pack_id_idx").on(table.packId),
     index("projects_logical_id_idx").on(table.logicalId),
+    index("projects_parent_id_idx").on(table.parentId),
   ],
 );
 
@@ -214,13 +216,18 @@ export const sessionTags = sqliteTable(
   ],
 );
 
-export const savedLists = sqliteTable("saved_lists", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  pinned: integer("pinned").notNull().default(0),
-  createdAt: text("created_at").notNull(),
-  updatedAt: text("updated_at").notNull(),
-});
+export const savedLists = sqliteTable(
+  "saved_lists",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    pinned: integer("pinned").notNull().default(0),
+    parentId: text("parent_id"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [index("saved_lists_parent_idx").on(table.parentId)],
+);
 
 export const savedListItems = sqliteTable(
   "saved_list_items",

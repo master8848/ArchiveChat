@@ -38,14 +38,18 @@ export type Project = {
   id: string;
   name: string;
   worktree: string;
+  parentId?: string | null;
   iconColor: string | null;
   createdAt: number | null;
   updatedAt: number | null;
+  adapter?: string | null;
+  sourceId?: string | null;
   vendorMeta?: JsonObject;
   raw?: JsonObject;
   logicalId?: string;
   provenance?: JsonObject;
   sessionCount?: number;
+  byteSize?: number;
 };
 
 export type SessionBranch = {
@@ -85,6 +89,8 @@ export type Session = {
   pinned?: boolean;
   tags?: string[];
   provenance?: JsonObject;
+  importId?: string | null;
+  byteSize?: number;
 };
 
 export type SessionEvent = {
@@ -836,6 +842,7 @@ export type SavedListRecord = {
   id: string;
   name: string;
   pinned: boolean;
+  parentId?: string | null;
   items: SavedListItemRecord[];
   createdAt: string;
   updatedAt: string;

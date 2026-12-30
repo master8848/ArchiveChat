@@ -105,7 +105,7 @@ export function ArchiveImportPanel({
   return (
     <SectionCard
       title="Import .mbsksacc archive"
-      description="Preview and import a ChatVault archive file or unpacked folder into the library."
+      description="Preview and import an Archive Chat archive file or unpacked folder into the library."
       actions={
         (file || preview || onClearInitial) && (
           <Button
@@ -154,9 +154,12 @@ export function ArchiveImportPanel({
             <span className="block font-medium text-[var(--cv-ink-muted)]">Validation</span>
             <Select
               value={validationMode}
-              onValueChange={(value) =>
-                setValidationMode(value === 'strict' ? 'strict' : 'tolerant')
-              }
+              items={{ tolerant: 'Tolerant', strict: 'Strict' }}
+              onValueChange={(value) => {
+                if (value) {
+                  setValidationMode(value === 'strict' ? 'strict' : 'tolerant');
+                }
+              }}
             >
               <SelectTrigger
                 aria-label="Archive validation mode"

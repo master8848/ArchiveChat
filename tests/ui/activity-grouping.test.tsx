@@ -228,6 +228,14 @@ describe("grouped activity row", () => {
     expect(activityButton.textContent).toContain("4 items");
     expect(activityButton.textContent).toContain("2 tools (shell)");
     expect(activityButton.textContent).toContain("2 thinking");
+    expect(
+      document.querySelector(
+        '[data-testid="activity-group-m1"] [data-slot="marker"]',
+      ),
+    ).toBeTruthy();
+    expect(
+      document.querySelectorAll('[data-part-id] [data-slot="marker"]'),
+    ).toHaveLength(4);
 
     const dropButtons = screen.getAllByRole("button", { name: "Drop" });
     await user.click(dropButtons[2]!);

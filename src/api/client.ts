@@ -31,6 +31,7 @@ import type {
   SourceRegistration,
   TagRecord,
 } from "../types";
+import type { UiPreferences } from "../types/vault";
 
 export async function fetchJson<T = any>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, options);
@@ -288,14 +289,18 @@ export async function getSavedLists(): Promise<SavedListRecord[]> {
   return Array.isArray(payload?.lists) ? payload.lists : [];
 }
 
-export async function createSavedList(input: { name: string; pinned?: boolean }): Promise<SavedListRecord> {
+export async function createSavedList(input: {
+  name: string;
+  pinned?: boolean;
+  parentId?: string | null;
+}): Promise<SavedListRecord> {
   const payload = await fetchJson("/api/lists", jsonBody("POST", input));
   return payload.list;
 }
 
 export async function updateSavedList(
   id: string,
-  patch: { name?: string; pinned?: boolean },
+  patch: { name?: string; pinned?: boolean; parentId?: string | null },
 ): Promise<SavedListRecord> {
   const payload = await fetchJson(`/api/lists/${encodeURIComponent(id)}`, jsonBody("PATCH", patch));
   return payload.list;
@@ -529,6 +534,15 @@ export async function movePreflight(body: Json): Promise<MovePreflight> {
 
 export async function moveExecute(body: Json): Promise<any> {
   return fetchJson("/api/move?async=1", jsonBody("POST", { ...body, async: true }));
+}
+
+export async function getUiPreferences(): Promise<UiPreferences> {
+  const payload = await fetchJson<{ preferences?: UiPreferences }>("/api/preferences");
+  return payload?.preferences ?? {};
+}
+
+export async function saveUiPreferences(preferences: UiPreferences): Promise<void> {
+  await fetchJson("/api/preferences", jsonBody("PUT", preferences));
 }
 
 export async function exportLibraryArchive(body: Json): Promise<{ blob: Blob; filename: string }> {

@@ -7,6 +7,10 @@ export function projectToApi(project: Project): JsonObject {
     id: project.id,
     worktree: project.worktree,
     name: raw.name !== undefined ? raw.name : project.name,
+    parent_id: raw.parent_id !== undefined ? raw.parent_id : (project.parentId ?? null),
+    parentId: raw.parentId !== undefined ? raw.parentId : (project.parentId ?? null),
+    adapter: raw.adapter !== undefined ? raw.adapter : (project.adapter ?? null),
+    sourceId: raw.sourceId !== undefined ? raw.sourceId : (project.sourceId ?? null),
     icon_color: raw.icon_color !== undefined ? raw.icon_color : project.iconColor,
     iconColor: project.iconColor,
     time_created: project.createdAt,
@@ -17,6 +21,7 @@ export function projectToApi(project: Project): JsonObject {
   if (project.logicalId) result.logicalId = project.logicalId;
   if (project.provenance) result.provenance = project.provenance;
   if (project.sessionCount !== undefined) result.sessionCount = project.sessionCount;
+  if (project.byteSize !== undefined) result.byteSize = project.byteSize;
   return result;
 }
 
@@ -58,6 +63,11 @@ export function sessionToApi(session: Session): JsonObject {
   if (session.pinned !== undefined) result.pinned = session.pinned;
   if (session.tags !== undefined) result.tags = session.tags;
   if (session.provenance !== undefined) result.provenance = session.provenance;
+  if (session.importId !== undefined) {
+    result.importId = session.importId;
+    result.import_id = session.importId;
+  }
+  if (session.byteSize !== undefined) result.byteSize = session.byteSize;
   if (session.branches !== undefined) {
     result.branches = session.branches.map((branch) => ({
       id: branch.id,

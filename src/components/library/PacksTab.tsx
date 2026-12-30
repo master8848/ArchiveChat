@@ -3,12 +3,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Database, Package, Trash2 } from 'lucide-react';
 import { deleteArchive, getArchives } from '../../api/client';
 import type { ArchivePack } from '../../types';
-import { formatBytes, formatShortDate } from '../../utils/format';
+import { formatBytes, formatShortDate, sourceDisplayLabel } from '../../utils/format';
 import { Button } from '@/components/ui/button';
+import { useAppController } from '../../state/app-controller';
 import { errorMessage, Notice, SectionCard } from './shared';
 
 export function PacksTab() {
   const queryClient = useQueryClient();
+  const { confirm } = useAppController();
   const archivesQuery = useQuery({ queryKey: ['archives'], queryFn: getArchives });
   const packs = archivesQuery.data?.packs ?? [];
   const stats = archivesQuery.data?.stats ?? null;
@@ -32,12 +34,16 @@ export function PacksTab() {
     },
   });
 
-  const removePack = (pack: ArchivePack) => {
+  const removePack = async (pack: ArchivePack) => {
     const label = pack.filename || pack.id;
     const sessions = Number(pack.sessionCount) || 0;
-    const ok = window.confirm(
-      `Delete batch "${label}"?\n\nThis removes the batch record and its ${sessions} session(s) from the Library. Raw backup batches referenced by eviction audits are protected. Vendor sources are not modified.`
-    );
+    const ok = await confirm({
+      title: `Delete batch "${label}"?`,
+      description: `This removes the batch record and its ${sessions} session(s) from the Library. Raw backup batches referenced by eviction audits are protected. Vendor sources are not modified.`,
+      detailNote: `Batch: ${label}`,
+      confirmLabel: 'Delete batch',
+      destructive: true,
+    });
     if (!ok) return;
     deleteMutation.mutate(pack.id);
   };
@@ -119,7 +125,9 @@ export function PacksTab() {
                       </div>
                       <div className="mt-0.5 font-mono text-[10px] text-[var(--cv-ink-subtle)]">
                         {pack.id}
-                        {pack.vendors?.length ? ` · ${pack.vendors.join(', ')}` : ''}
+                        {pack.vendors?.length
+                          ? ` · ${pack.vendors.map((vendor) => sourceDisplayLabel(vendor)).join(', ')}`
+                          : ''}
                       </div>
                     </td>
                     <td className="px-3 py-3 font-mono text-[11px] text-[var(--cv-ink-muted)]">
@@ -142,7 +150,7 @@ export function PacksTab() {
                         variant="ghost"
                         size="icon-sm"
                         disabled={deleteMutation.isPending}
-                        onClick={() => removePack(pack)}
+                        onClick={() => void removePack(pack)}
                         title="Delete batch"
                         aria-label={`Delete batch ${pack.filename || pack.id}`}
                         className="text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)]"

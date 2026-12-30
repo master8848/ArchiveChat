@@ -156,4 +156,53 @@ describe("saved lists and smart lists", () => {
       library.close();
     }
   });
+
+  test("nested saved lists validate parents and reparent children on delete", async () => {
+    const { handler, library } = setup();
+    try {
+      const postList = async (body: Record<string, unknown>) =>
+        handler(
+          new Request("http://localhost/api/lists", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          }),
+        );
+      const parent = (await (await postList({ name: "Parent" })).json()).list;
+      const child = (await (await postList({ name: "Child", parentId: parent.id })).json()).list;
+      expect(child.parentId).toBe(parent.id);
+
+      const cycle = await handler(
+        new Request(`http://localhost/api/lists/${parent.id}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ parentId: child.id }),
+        }),
+      );
+      expect(cycle.status).toBe(400);
+
+      const selfParent = await handler(
+        new Request(`http://localhost/api/lists/${parent.id}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ parentId: parent.id }),
+        }),
+      );
+      expect(selfParent.status).toBe(400);
+
+      const missingParent = await postList({ name: "Orphan", parentId: "missing-list" });
+      expect(missingParent.status).toBe(400);
+
+      const deleted = await handler(
+        new Request(`http://localhost/api/lists/${parent.id}`, { method: "DELETE" }),
+      );
+      expect(deleted.status).toBe(200);
+      const listed = await (await handler(new Request("http://localhost/api/lists"))).json();
+      expect(listed.lists).toHaveLength(1);
+      expect(listed.lists[0].id).toBe(child.id);
+      expect(listed.lists[0].parentId).toBeNull();
+    } finally {
+      library.close();
+    }
+  });
 });

@@ -19,6 +19,7 @@ export type MovePreflightEntry = {
   updatedAt: number | null;
   createdAt?: number | null;
   title: string | null;
+  sourcePath?: string | null;
   active: boolean;
   eligible: boolean;
   reason?: string;

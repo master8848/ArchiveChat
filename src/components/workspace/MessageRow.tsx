@@ -38,16 +38,13 @@ import { Avatar, AvatarFallback } from '../ui/avatar';
 import { Bubble, BubbleContent } from '../ui/bubble';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
+import { Marker, MarkerContent, MarkerIcon } from '../ui/marker';
 import { SourceIcon } from '../ui/source-icon';
 import { Textarea } from '../ui/textarea';
 import {
   TraceCollapsible,
   TraceCollapsibleContent,
   TraceCollapsibleTrigger,
-  TraceDescription,
-  TraceIcon,
-  TraceLine,
-  TraceTitle,
 } from '../ui/trace';
 import {
   Message as ChatMessage,
@@ -167,6 +164,7 @@ export function MessageRow({
 
   const activityParts =
     !isUser && !isSystem ? visibleParts.filter((part) => isActivityPart(part)) : [];
+  const activitySummary = summarizeActivity(activityParts);
   const textParts =
     !isUser && !isSystem
       ? visibleParts.filter((part) => !isActivityPart(part))
@@ -238,7 +236,7 @@ export function MessageRow({
     : null;
 
   const messageAlign = alignRight ? 'end' : 'start';
-  const bubbleVariant = isUser ? 'secondary' : 'ghost';
+  const bubbleVariant = isUser ? 'chat' : 'ghost';
 
   if (isSystem) {
     return (
@@ -266,16 +264,18 @@ export function MessageRow({
               }}
             >
               <TraceCollapsibleTrigger>
-                <TraceLine>
-                  <TraceIcon>
+                <Marker render={<span />} className="w-auto gap-1.5 text-[13px] font-medium text-muted-foreground/85">
+                  <MarkerIcon className="size-3.5 [&_svg:not([class*='size-'])]:size-3.5">
                     <FileText />
-                  </TraceIcon>
-                  <TraceTitle>System prompt</TraceTitle>
-                  <TraceDescription className="font-mono text-[11px]">
-                    · {visibleParts.length}{' '}
-                    {visibleParts.length === 1 ? 'part' : 'parts'}
-                  </TraceDescription>
-                </TraceLine>
+                  </MarkerIcon>
+                  <MarkerContent className="flex min-w-0 items-center gap-1.5">
+                    <span className="shrink-0">System prompt</span>
+                    <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground/70">
+                      · {visibleParts.length}{' '}
+                      {visibleParts.length === 1 ? 'part' : 'parts'}
+                    </span>
+                  </MarkerContent>
+                </Marker>
               </TraceCollapsibleTrigger>
               <TraceCollapsibleContent>
                 <div className="space-y-2">{visibleParts.map(renderPart)}</div>
@@ -321,10 +321,14 @@ export function MessageRow({
           <Bubble
             variant={bubbleVariant}
             align={messageAlign}
-            className={isUser ? 'max-w-[85%]' : 'w-full'}
+            className={isUser ? 'max-w-[70%]' : 'w-full'}
           >
             <BubbleContent
-              className={isUser ? 'px-4 py-2.5' : 'w-full overflow-visible'}
+              className={
+                isUser
+                  ? 'px-4 py-3 text-[15px] leading-relaxed'
+                  : 'w-full overflow-visible'
+              }
             >
               <div
                 className={
@@ -344,20 +348,20 @@ export function MessageRow({
                         if (next !== groupExpanded) onToggleBlock(groupKey);
                       }}
                     >
-                      <TraceCollapsibleTrigger>
-                        <TraceLine>
-                          <TraceIcon>
+                      <TraceCollapsibleTrigger className="-mx-2 w-fit max-w-[calc(100%+1rem)] rounded-lg px-2 py-1 hover:bg-muted/60">
+                        <Marker render={<span />} className="w-auto min-w-0 gap-1.5 text-[13px] font-medium text-muted-foreground/85">
+                          <MarkerIcon className="size-3.5 [&_svg:not([class*='size-'])]:size-3.5">
                             <ActivityIcon />
-                          </TraceIcon>
-                          <TraceTitle>Activity</TraceTitle>
-                          <TraceDescription className="font-mono text-[11px]">
-                            · {activityParts.length}{' '}
-                            {activityParts.length === 1 ? 'item' : 'items'}
-                            {summarizeActivity(activityParts)
-                              ? ` · ${summarizeActivity(activityParts)}`
-                              : ''}
-                          </TraceDescription>
-                        </TraceLine>
+                          </MarkerIcon>
+                          <MarkerContent className="flex min-w-0 items-center gap-1.5">
+                            <span className="shrink-0">Activity</span>
+                            <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground/70">
+                              · {activityParts.length}{' '}
+                              {activityParts.length === 1 ? 'item' : 'items'}
+                              {activitySummary ? ` · ${activitySummary}` : ''}
+                            </span>
+                          </MarkerContent>
+                        </Marker>
                       </TraceCollapsibleTrigger>
                       <TraceCollapsibleContent>
                         <div className="space-y-2">

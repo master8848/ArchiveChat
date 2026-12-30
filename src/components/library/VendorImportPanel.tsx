@@ -8,14 +8,13 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronsUpDown,
-  Code2,
-  Database,
   FolderOpen,
-  Sparkles,
   Upload,
 } from 'lucide-react';
 import { getConfig, revealSourceFolder } from '../../api/client';
 import { previewVendorImport, startVendorImport } from '../../api/library';
+import { sourceDisplayLabel } from '../../utils/format';
+import { SourceIcon } from '@/components/ui/source-icon';
 import type {
   ImportMode,
   ImportSelection,
@@ -41,6 +40,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { DateTimePicker } from '@/components/ui/date-time-picker';
+import { useAppController } from '../../state/app-controller';
 import {
   Popover,
   PopoverContent,
@@ -78,64 +78,7 @@ function sourceVendor(source: SourceRegistration): string {
 }
 
 function sourceLabel(source: SourceRegistration): string {
-  return source.label || source.vendor || source.id;
-}
-
-function SourceIcon({ vendor, className = 'h-5 w-5' }: { vendor: string; className?: string }) {
-  const cls = `${className} shrink-0`;
-  if (vendor.includes('opencode')) {
-    return (
-      <svg
-        viewBox="0 0 24 24"
-        aria-hidden="true"
-        fill="currentColor"
-        className={`${cls} text-[var(--cv-ink)]`}
-      >
-        <path d="M22 24H2V0h20zM17 4.8H7v14.4h10z" />
-      </svg>
-    );
-  }
-  if (vendor.includes('pi')) {
-    return (
-      <svg
-        viewBox="0 0 24 24"
-        aria-hidden="true"
-        fill="currentColor"
-        className={`${cls} text-[var(--cv-ink)]`}
-      >
-        <path d="M0 0v24h6v-6h6v-6H6V6h6v6h6V0Zm18 12v12h6V12Z" />
-      </svg>
-    );
-  }
-  if (vendor.includes('antigravity')) {
-    return (
-      <img
-        src="/vendor-icons/antigravity.png"
-        alt=""
-        aria-hidden="true"
-        className={`${cls} object-contain`}
-      />
-    );
-  }
-  if (vendor.includes('jcode') || vendor.includes('j-code')) {
-    return (
-      <span className={`${cls} flex items-center justify-center overflow-hidden rounded-[5px] bg-white p-[2px]`}>
-        <img
-          src="/vendor-icons/jcode.png"
-          alt=""
-          aria-hidden="true"
-          className="h-full w-full object-contain"
-        />
-      </span>
-    );
-  }
-  if (vendor.includes('codex')) {
-    return <Code2 className={`${cls} text-emerald-500 dark:text-emerald-300`} />;
-  }
-  if (vendor.includes('claude')) {
-    return <Sparkles className={`${cls} text-orange-500 dark:text-orange-300`} />;
-  }
-  return <Database className={`${cls} text-[var(--cv-ink-muted)]`} />;
+  return sourceDisplayLabel(source.vendor || source.kind || source.id, source.label);
 }
 
 const ARCHIVE_ACCEPT = {
@@ -205,6 +148,7 @@ export function VendorImportPanel({
   }) => void;
 }) {
   const queryClient = useQueryClient();
+  const { confirm } = useAppController();
   const configQuery = useQuery({ queryKey: ['config'], queryFn: getConfig });
 
   const [pendingFile, setPendingFile] = useState<File | null>(null);
@@ -453,7 +397,7 @@ export function VendorImportPanel({
                       : 'cursor-not-allowed border-[var(--cv-border)] bg-[var(--cv-surface)] opacity-55'
                 }`}
               >
-                <SourceIcon vendor={vendor} />
+                <SourceIcon source={vendor} className="h-5 w-5 shrink-0" />
                 <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--cv-ink)]">
                   {sourceLabel(source)}
                 </span>
@@ -511,7 +455,10 @@ export function VendorImportPanel({
               <DialogHeader className="flex-row items-start justify-between gap-3 space-y-0 pr-8">
                 <div className="flex min-w-0 items-start gap-2.5">
                   <span className="mt-0.5 shrink-0">
-                    <SourceIcon vendor={sourceVendor(selectedSource)} />
+                    <SourceIcon
+                      source={sourceVendor(selectedSource)}
+                      className="h-5 w-5 shrink-0"
+                    />
                   </span>
                   <div className="min-w-0 space-y-0.5">
                     <DialogTitle className="truncate font-display text-base font-semibold leading-tight text-[var(--cv-ink)]">
@@ -561,9 +508,9 @@ export function VendorImportPanel({
                   Basis
                 </span>
                 <ToggleGroup
-                  type="single"
-                  value={timeBasis}
-                  onValueChange={(value) => {
+                  value={[timeBasis]}
+                  onValueChange={(values) => {
+                    const value = values[0];
                     if (value === 'updated' || value === 'created') {
                       applyRange({ timeBasis: value });
                     }
@@ -576,14 +523,22 @@ export function VendorImportPanel({
                   <ToggleGroupItem
                     value="updated"
                     title="Compare using last modified date"
-                    className="h-7 flex-1 rounded-md border-0 px-2.5 text-xs shadow-none hover:bg-transparent data-[state=on]:bg-[var(--cv-accent)] data-[state=on]:text-white"
+                    className={`h-7 flex-1 rounded-md border-0 px-2.5 text-xs shadow-none ${
+                      timeBasis === 'updated'
+                        ? 'bg-[var(--cv-accent)] text-white hover:bg-[var(--cv-accent)] hover:text-white'
+                        : 'hover:bg-transparent'
+                    }`}
                   >
                     Modified
                   </ToggleGroupItem>
                   <ToggleGroupItem
                     value="created"
                     title="Compare using created date"
-                    className="h-7 flex-1 rounded-md border-0 px-2.5 text-xs shadow-none hover:bg-transparent data-[state=on]:bg-[var(--cv-accent)] data-[state=on]:text-white"
+                    className={`h-7 flex-1 rounded-md border-0 px-2.5 text-xs shadow-none ${
+                      timeBasis === 'created'
+                        ? 'bg-[var(--cv-accent)] text-white hover:bg-[var(--cv-accent)] hover:text-white'
+                        : 'hover:bg-transparent'
+                    }`}
                   >
                     Created
                   </ToggleGroupItem>
@@ -618,37 +573,38 @@ export function VendorImportPanel({
 
           <div className="space-y-2">
             <Popover open={skipOpen} onOpenChange={setSkipOpen}>
-              <PopoverTrigger asChild>
-                <button
-                  type="button"
-                  aria-expanded={skipOpen}
-                  aria-label="What to not import"
-                  title="Choose what to leave out when importing"
-                  className="flex w-full items-center justify-start gap-3 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] px-3.5 py-2.5 text-left text-xs font-medium text-[var(--cv-ink)] transition-colors hover:border-[var(--cv-border-strong)] hover:bg-[var(--cv-surface-tonal)]"
+              <PopoverTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label="What to not import"
+                    title="Choose what to leave out when importing"
+                    className="flex w-full items-center justify-start gap-3 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] px-3.5 py-2.5 text-left text-xs font-medium text-[var(--cv-ink)] transition-colors hover:border-[var(--cv-border-strong)] hover:bg-[var(--cv-surface-tonal)]"
+                  />
+                }
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-flex h-[1.15rem] w-8 shrink-0 items-center rounded-full border border-transparent transition-colors ${
+                    skipOptions.length > 0
+                      ? 'bg-[var(--cv-accent)]'
+                      : 'bg-[var(--cv-border-strong)]'
+                  }`}
                 >
                   <span
-                    aria-hidden="true"
-                    className={`inline-flex h-[1.15rem] w-8 shrink-0 items-center rounded-full border border-transparent transition-colors ${
+                    className={`block size-4 rounded-full bg-white transition-transform ${
                       skipOptions.length > 0
-                        ? 'bg-[var(--cv-accent)]'
-                        : 'bg-[var(--cv-border-strong)]'
+                        ? 'translate-x-[calc(100%-2px)]'
+                        : 'translate-x-0'
                     }`}
-                  >
-                    <span
-                      className={`block size-4 rounded-full bg-white transition-transform ${
-                        skipOptions.length > 0
-                          ? 'translate-x-[calc(100%-2px)]'
-                          : 'translate-x-0'
-                      }`}
-                    />
-                  </span>
-                  <span className="min-w-0 flex-1 truncate">
-                    {selectedSkipLabels.length > 0
-                      ? `Skip: ${selectedSkipLabels.join(', ')}`
-                      : 'Nothing skipped'}
-                  </span>
-                  <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
-                </button>
+                  />
+                </span>
+                <span className="min-w-0 flex-1 truncate">
+                  {selectedSkipLabels.length > 0
+                    ? `Skip: ${selectedSkipLabels.join(', ')}`
+                    : 'Nothing skipped'}
+                </span>
+                <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
               </PopoverTrigger>
               <PopoverContent align="start" className="w-60 p-0">
                 <Command>
@@ -758,23 +714,29 @@ export function VendorImportPanel({
                 disabled={
                   runMutation.isPending || (preview !== null && checkedIds.length === 0)
                 }
-                onClick={() => {
+                onClick={async () => {
                   const body = buildBody(false);
                   if (preview !== null && checkedIds.length === 0) return;
                   if (mode === 'clear') {
-                    const ok = window.confirm(
-                      `Import + remove from source?\n\nThis permanently removes the imported chats from the vendor source after import. It is irreversible and no backup is kept.${
-                        evictAlpha
-                          ? '\n\nALPHA: Removal for this agent is experimental. It may delete related data and could confuse a running agent. Close the agent before continuing.'
-                          : ''
-                      }`
-                    );
+                    const ok = await confirm({
+                      title: 'Import + remove from source?',
+                      description:
+                        'This permanently removes the imported chats from the vendor source after import. It is irreversible and no backup is kept.',
+                      detailNote: evictAlpha
+                        ? 'ALPHA: Removal for this agent is experimental. It may delete related data and could confuse a running agent. Close the agent before continuing.'
+                        : undefined,
+                      confirmLabel: 'Import + remove',
+                      destructive: true,
+                    });
                     if (!ok) return;
                     body.confirmIrreversible = true;
                   } else if (!preview) {
-                    const ok = window.confirm(
-                      'Import chats matching the current selection into the library? Load chats first to review or pick individual chats.'
-                    );
+                    const ok = await confirm({
+                      title: 'Import chats?',
+                      description:
+                        'Import chats matching the current selection into the library? Load chats first to review or pick individual chats.',
+                      confirmLabel: 'Import',
+                    });
                     if (!ok) return;
                   }
                   body.async = asyncMode;

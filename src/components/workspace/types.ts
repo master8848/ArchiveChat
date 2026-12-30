@@ -5,9 +5,11 @@ import type {
   Part,
   SavedList,
   SearchRole,
+  SmartList,
   SearchScope,
   TagMatchMode,
 } from '../../types/vault';
+import type { Project } from '../../types';
 
 export type ListPickerMode = 'message' | 'chat';
 
@@ -56,6 +58,7 @@ export interface WorkspaceProps {
   openInspectorToken?: number;
   chatLayout: ChatLayoutMode;
   savedLists: SavedList[];
+  smartLists?: SmartList[];
   tokens: ParsedFilterToken[];
   freeText: string;
   tagMatchMode: TagMatchMode;
@@ -68,13 +71,34 @@ export interface WorkspaceProps {
   onChangeSearchScope: (next: SearchScope) => void;
   onChangeSearchRole: (next: SearchRole) => void;
   onSaveSmartList: (name: string) => void;
+  onApplySmartList?: (list: SmartList) => void;
+  onTogglePinSmartList?: (smartId: string) => void;
+  onDeleteSmartList?: (smartId: string) => void;
   onAddToList: (listId: string, item: ListReferenceItem) => void;
   onCreateListAndAdd: (listName: string, item: ListReferenceItem) => void;
+  onAddChatsToList?: (listId: string, chatIds: string[]) => void;
+  onCreateListWithChats?: (name: string, chatIds: string[]) => void;
   onSelectChat: (chatId: string, messageId?: string) => void;
   onOpenChatWithDetails: (chatId: string) => void;
   onBackToList: () => void;
   onToggleHidden: (chatId: string) => void;
-  onMoveChatsToProject: (chatIds: string[], projectName: string) => void;
+  onMoveChatsToProject: (
+    chatIds: string[],
+    projectName: string,
+    projectId?: string,
+  ) => void;
+  projects?: Project[];
+  onCreateProject?: (input: {
+    name: string;
+    parentId?: string | null;
+    source?: Chat['source'];
+  }) => void | Promise<void>;
+  onDeleteFolder?: (scope: {
+    source?: Chat['source'];
+    project?: string;
+    projectId?: string;
+    label: string;
+  }) => void;
   onRenameProject: (oldName: string, newName: string) => void;
   onPrunePart: (chatId: string, messageId: string, part: Part) => void;
   onPurgePart: (chatId: string, messageId: string, part: Part) => void;

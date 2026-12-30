@@ -49,9 +49,12 @@ const TABS: {
   { id: 'audits', label: 'Audits', icon: ShieldCheck },
 ];
 
-export function ImportScreen(_props: {
+export function ImportScreen({
+  onFilterImport,
+}: {
   batchesCount?: number;
   onRunMockImport?: (batch: BatchSummary) => void;
+  onFilterImport?: (importId: string) => void;
 }) {
   const [tab, setTab] = useState<LibraryTab>('import');
 
@@ -103,7 +106,7 @@ export function ImportScreen(_props: {
         aria-labelledby={`library-tab-${tab}`}
       >
         {tab === 'import' && <VendorImportPanel />}
-        {tab === 'imports' && <ImportHistoryPanel />}
+        {tab === 'imports' && <ImportHistoryPanel onFilterImport={onFilterImport} />}
         {tab === 'packs' && <PacksTab />}
         {tab === 'cleanup' && <CleanupTab />}
         {tab === 'move' && <MoveTab />}

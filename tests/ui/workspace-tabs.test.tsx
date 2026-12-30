@@ -1,0 +1,265 @@
+import { describe, expect, mock, test } from 'bun:test';
+import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {
+  WorkspaceTabBar,
+  resolveWorkspaceTabShortcut,
+} from '@/components/workspace/WorkspaceTabBar';
+import type { WorkspaceTab } from '@/types/vault';
+
+const tabs: WorkspaceTab[] = [
+  { chatId: 'c1', title: 'First chat', source: 'claude_code' },
+  { chatId: 'c2', title: 'Second chat', source: 'opencode' },
+];
+
+describe('WorkspaceTabBar', () => {
+  test('renders open tabs with the active one selected', () => {
+    render(
+      <WorkspaceTabBar
+        tabs={tabs}
+        activeChatId="c2"
+        onActivate={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    const rendered = screen.getAllByRole('tab');
+    expect(rendered).toHaveLength(2);
+    expect(rendered[0]?.getAttribute('aria-selected')).toBe('false');
+    expect(rendered[1]?.getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByText('Second chat')).toBeTruthy();
+  });
+
+  test('activates, closes, and offers tab cleanup actions from the three-dots menu', async () => {
+    const onActivate = mock((_chatId: string) => {});
+    const onClose = mock((_chatId: string) => {});
+    const onCloseToRight = mock((_tabId: string) => {});
+    const onCloseToLeft = mock((_tabId: string) => {});
+    const onCloseOthers = mock((_tabId: string) => {});
+    const user = userEvent.setup();
+    render(
+      <WorkspaceTabBar
+        tabs={tabs}
+        activeChatId="c1"
+        onActivate={onActivate}
+        onClose={onClose}
+        onCloseToRight={onCloseToRight}
+        onCloseToLeft={onCloseToLeft}
+        onCloseOthers={onCloseOthers}
+      />,
+    );
+
+    expect(screen.queryByTestId('workspace-open-search')).toBeNull();
+    expect(screen.queryByTestId('workspace-open-lists')).toBeNull();
+    expect(screen.queryByTestId('workspace-open-import')).toBeNull();
+    expect(screen.queryByTestId('workspace-close-all-tabs')).toBeNull();
+    expect(screen.queryByTestId('workspace-new-tab')).toBeNull();
+
+    await user.click(screen.getByRole('tab', { name: 'Second chat' }));
+    expect(onActivate).toHaveBeenCalledWith('c2');
+
+    await user.click(screen.getByRole('button', { name: 'Close Second chat' }));
+    expect(onClose).toHaveBeenCalledWith('c2');
+
+    await user.click(screen.getByTestId('workspace-tab-menu-button'));
+    expect(screen.getByTestId('workspace-tab-menu')).toBeTruthy();
+
+    await user.click(screen.getByTestId('workspace-tab-menu-close-right'));
+    expect(onCloseToRight).toHaveBeenCalledWith('c1');
+    expect(screen.queryByTestId('workspace-tab-menu')).toBeNull();
+
+    await user.click(screen.getByTestId('workspace-tab-menu-button'));
+    expect(
+      (screen.getByTestId('workspace-tab-menu-close-left') as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(onCloseToLeft).not.toHaveBeenCalled();
+    await user.click(screen.getByTestId('workspace-tab-menu-button'));
+
+    await user.click(screen.getByTestId('workspace-tab-menu-button'));
+    await user.click(screen.getByTestId('workspace-tab-menu-close-others'));
+    expect(onCloseOthers).toHaveBeenCalledWith('c1');
+  });
+
+  test('renders nothing without open tabs', () => {
+    const { container } = render(
+      <WorkspaceTabBar
+        tabs={[]}
+        activeChatId={null}
+        onActivate={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(container.firstChild).toBeNull();
+  });
+
+  test('renders Search, Lists, and Import page tabs and activates them', async () => {
+    const pageTabs: WorkspaceTab[] = [
+      { chatId: 'page:search', id: 'page:search', kind: 'search', title: 'Search' },
+      { chatId: 'page:lists', id: 'page:lists', kind: 'lists', title: 'Lists' },
+      { chatId: 'page:import', id: 'page:import', kind: 'import', title: 'Import' },
+    ];
+    const onActivate = mock((_tabId: string) => {});
+    const onClose = mock((_tabId: string) => {});
+    const user = userEvent.setup();
+    render(
+      <WorkspaceTabBar
+        tabs={pageTabs}
+        activeChatId="page:lists"
+        onActivate={onActivate}
+        onClose={onClose}
+      />,
+    );
+
+    expect(screen.getByRole('tab', { name: 'Lists' }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    expect(screen.getByRole('tab', { name: 'Search' }).getAttribute('aria-selected')).toBe(
+      'false',
+    );
+
+    await user.click(screen.getByRole('tab', { name: 'Import' }));
+    expect(onActivate).toHaveBeenCalledWith('page:import');
+
+    await user.click(screen.getByRole('button', { name: 'Close Search' }));
+    expect(onClose).toHaveBeenCalledWith('page:search');
+  });
+
+  test('right-click tab menu offers close actions and duplicates search tabs', async () => {
+    const searchTabs: WorkspaceTab[] = [
+      { chatId: 'page:search', id: 'page:search', kind: 'search', title: 'Search' },
+      { chatId: 'c1', title: 'First chat', source: 'claude_code' },
+    ];
+    const onDuplicateTab = mock((_tabId: string) => {});
+    const onCloseToRight = mock((_tabId: string) => {});
+    const onCloseToLeft = mock((_tabId: string) => {});
+    const onCloseOthers = mock((_tabId: string) => {});
+    const user = userEvent.setup();
+    render(
+      <WorkspaceTabBar
+        tabs={searchTabs}
+        activeChatId="page:search"
+        onActivate={() => {}}
+        onClose={() => {}}
+        onCloseToRight={onCloseToRight}
+        onCloseToLeft={onCloseToLeft}
+        onCloseOthers={onCloseOthers}
+        onDuplicateTab={onDuplicateTab}
+      />,
+    );
+
+    // Duplicate is no longer rendered inline on the search tab itself.
+    expect(screen.queryByTestId('workspace-tab-duplicate')).toBeNull();
+
+    fireEvent.contextMenu(screen.getByRole('tab', { name: 'Search' }));
+    expect(screen.getByTestId('workspace-tab-context-menu')).toBeTruthy();
+    await user.click(screen.getByTestId('workspace-tab-duplicate'));
+    expect(onDuplicateTab).toHaveBeenCalledWith('page:search');
+
+    fireEvent.contextMenu(screen.getByRole('tab', { name: 'Search' }));
+    await user.click(screen.getByTestId('workspace-tab-context-menu-close-right'));
+    expect(onCloseToRight).toHaveBeenCalledWith('page:search');
+
+    fireEvent.contextMenu(screen.getByRole('tab', { name: 'First chat' }));
+    await user.click(screen.getByTestId('workspace-tab-context-menu-close-left'));
+    expect(onCloseToLeft).toHaveBeenCalledWith('c1');
+
+    fireEvent.contextMenu(screen.getByRole('tab', { name: 'First chat' }));
+    await user.click(screen.getByTestId('workspace-tab-context-menu-close-others'));
+    expect(onCloseOthers).toHaveBeenCalledWith('c1');
+  });
+
+  test('keeps horizontal tab strip free of vertical scrollbars', () => {
+    render(
+      <WorkspaceTabBar
+        tabs={tabs}
+        activeChatId="c1"
+        onActivate={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    const tablist = screen.getByRole('tablist');
+    expect(tablist.className).toContain('overflow-x-auto');
+    expect(tablist.className).toContain('overflow-y-hidden');
+    expect(tablist.className).not.toContain('cv-scroll');
+  });
+});
+
+describe('resolveWorkspaceTabShortcut', () => {
+  const tabs: WorkspaceTab[] = [
+    { chatId: 'page:search', id: 'page:search', kind: 'search', title: 'Search' },
+    { chatId: 'page:lists', id: 'page:lists', kind: 'lists', title: 'Lists' },
+    { chatId: 'c1', title: 'First chat', source: 'claude_code' },
+    { chatId: 'c2', title: 'Second chat', source: 'opencode' },
+  ];
+
+  test('selects numbered tabs and the last tab with Cmd/Ctrl+0', () => {
+    expect(
+      resolveWorkspaceTabShortcut({ key: '1', metaKey: true }, tabs, 'c1'),
+    ).toEqual({ type: 'activate', tabId: 'page:search' });
+    expect(
+      resolveWorkspaceTabShortcut({ key: '3', ctrlKey: true }, tabs, 'c1'),
+    ).toEqual({ type: 'activate', tabId: 'c1' });
+    expect(
+      resolveWorkspaceTabShortcut({ key: '9', metaKey: true }, tabs, 'c1'),
+    ).toBeNull();
+    expect(
+      resolveWorkspaceTabShortcut({ key: '0', metaKey: true }, tabs, 'c1'),
+    ).toEqual({ type: 'activate', tabId: 'c2' });
+  });
+
+  test('closes the active tab with Cmd/Ctrl+W and ignores when no active tab', () => {
+    expect(
+      resolveWorkspaceTabShortcut({ key: 'w', metaKey: true }, tabs, 'c2'),
+    ).toEqual({ type: 'close', tabId: 'c2' });
+    expect(
+      resolveWorkspaceTabShortcut({ key: 'w', ctrlKey: true }, tabs, null),
+    ).toBeNull();
+    expect(
+      resolveWorkspaceTabShortcut({ key: 'w', metaKey: true }, tabs, 'missing'),
+    ).toBeNull();
+    expect(
+      resolveWorkspaceTabShortcut(
+        { key: 'w', metaKey: true },
+        [{ chatId: 'page:search', id: 'page:search', kind: 'search', title: 'Search' }],
+        'page:search',
+      ),
+    ).toBeNull();
+  });
+
+  test('cycles previous/next tabs with Cmd/Ctrl+Shift+Arrow keys', () => {
+    expect(
+      resolveWorkspaceTabShortcut(
+        { key: 'ArrowRight', metaKey: true, shiftKey: true },
+        tabs,
+        'c1',
+      ),
+    ).toEqual({ type: 'activate', tabId: 'c2' });
+    expect(
+      resolveWorkspaceTabShortcut(
+        { key: 'ArrowRight', metaKey: true, shiftKey: true },
+        tabs,
+        'c2',
+      ),
+    ).toEqual({ type: 'activate', tabId: 'page:search' });
+    expect(
+      resolveWorkspaceTabShortcut(
+        { key: 'ArrowLeft', metaKey: true, shiftKey: true },
+        tabs,
+        'page:search',
+      ),
+    ).toEqual({ type: 'activate', tabId: 'c2' });
+  });
+
+  test('ignores plain keys and unrelated modified shortcuts', () => {
+    expect(resolveWorkspaceTabShortcut({ key: '1' }, tabs, 'c1')).toBeNull();
+    expect(
+      resolveWorkspaceTabShortcut({ key: '1', metaKey: true, altKey: true }, tabs, 'c1'),
+    ).toBeNull();
+    expect(
+      resolveWorkspaceTabShortcut({ key: 'w', metaKey: true, shiftKey: true }, tabs, 'c1'),
+    ).toBeNull();
+    expect(
+      resolveWorkspaceTabShortcut({ key: 'k', metaKey: true }, tabs, 'c1'),
+    ).toBeNull();
+  });
+});

@@ -5,7 +5,7 @@ import { SOURCE_LABELS, SOURCE_SLUG } from '../../utils/format';
 import { Button } from './button';
 import { Input } from './input';
 
-type FilterKey = ParsedFilterToken['key'];
+type FilterKey = ParsedFilterToken['key'] | 'chatTitle';
 
 interface Suggestion {
   kind: 'key' | 'value';
@@ -16,9 +16,11 @@ interface Suggestion {
 }
 
 const KEY_DEFS: { key: FilterKey; description: string }[] = [
+  { key: 'chatTitle', description: 'Search chat titles only' },
   { key: 'provider', description: 'Source app or coding agent' },
   { key: 'project', description: 'Workspace or archived folder name' },
   { key: 'tag', description: 'Tag assigned at import' },
+  { key: 'import', description: 'Import batch / iteration id' },
   { key: 'is', description: 'Flag: ascii, non-ascii, pinned, hidden, stub' },
   { key: 'has', description: 'Content: thinking, tools, attachment' },
 ];
@@ -66,6 +68,7 @@ function buildSuggestions(
   availableProviders: SourcePlatform[],
   availableProjects: string[],
   availableTags: string[],
+  availableImports: string[],
 ): Suggestion[] {
   const trimmed = freeText.trimStart();
   const colonIdx = trimmed.indexOf(':');
@@ -112,6 +115,22 @@ function buildSuggestions(
           description: 'Import tag',
         }))
         .filter((s) => s.insertValue.toLowerCase().includes(rawVal));
+    }
+
+    if (rawKey === 'import') {
+      return availableImports
+        .map((id) => ({
+          kind: 'value' as const,
+          insertKey: 'import' as const,
+          insertValue: id,
+          label: `import:${id}`,
+          description: 'Import batch / iteration',
+        }))
+        .filter((s) => s.insertValue.toLowerCase().includes(rawVal));
+    }
+
+    if (rawKey === 'chatTitle') {
+      return [];
     }
 
     if (rawKey === 'is' || rawKey === 'has') {
@@ -280,9 +299,13 @@ export function FilterSearchInput({
     () => Array.from(new Set(chats.flatMap((c) => c.import_tags))).sort(),
     [chats],
   );
+  const availableImports = useMemo(
+    () => Array.from(new Set(chats.map((c) => c.import_id).filter((id): id is string => Boolean(id)))).sort(),
+    [chats],
+  );
   const suggestions = useMemo(
-    () => buildSuggestions(freeText, availableProviders, availableProjects, availableTags),
-    [freeText, availableProviders, availableProjects, availableTags],
+    () => buildSuggestions(freeText, availableProviders, availableProjects, availableTags, availableImports),
+    [freeText, availableProviders, availableProjects, availableTags, availableImports],
   );
 
   const afterDate = tokens.find((t) => t.key === 'after')?.value ?? '';
@@ -310,10 +333,13 @@ export function FilterSearchInput({
     if (colonIdx > 0) {
       const k = raw.slice(0, colonIdx).toLowerCase();
       const v = raw.slice(colonIdx + 1).trim();
-      if (v && ['provider', 'tag', 'project', 'is', 'has', 'before', 'after'].includes(k)) {
+      if (
+        v &&
+        ['provider', 'tag', 'project', 'import', 'is', 'has', 'before', 'after', 'chatTitle'].includes(k)
+      ) {
         if (k === 'before') onSetDateTokens(afterDate || undefined, v);
         else if (k === 'after') onSetDateTokens(v, beforeDate || undefined);
-        else onAddToken({ key: k as FilterKey, value: v });
+        else onAddToken({ key: k as ParsedFilterToken['key'], value: v });
         onChangeFreeText('');
       }
     }
@@ -324,7 +350,7 @@ export function FilterSearchInput({
       onChangeFreeText(`${suggestion.insertKey}:`);
       inputRef.current?.focus();
     } else if (suggestion.insertValue) {
-      onAddToken({ key: suggestion.insertKey, value: suggestion.insertValue });
+      onAddToken({ key: suggestion.insertKey as ParsedFilterToken['key'], value: suggestion.insertValue });
       onChangeFreeText('');
       inputRef.current?.focus();
     }

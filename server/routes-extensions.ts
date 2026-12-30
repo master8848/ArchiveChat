@@ -38,6 +38,7 @@ import type { ArchiveManager } from "./library/archive-service";
 import { CopyCollectionService } from "./library/collection-service";
 import type { MoveEvictService } from "./library/move-service";
 import type { SourceHub } from "./library/source-hub";
+import { openApiHandler } from "./docs/openapi";
 import {
   StreamImportService,
   type StreamImportDateFilter,
@@ -2172,6 +2173,11 @@ async function handleMoveAndExportRoutes(
       return badRequest("deleteFromLibrary requires sessionId or sessionIds");
     }
     const format = typeof body.format === "string" ? body.format.toLowerCase() : "mbsksacc";
+    if (format === "md") {
+      return badRequest(
+        "Markdown export is only available for a single chat. Use /api/sessions/:id/export?format=md.",
+      );
+    }
     const asyncRequested =
       body.async === true ||
       url.searchParams.get("async") === "1" ||
@@ -2248,19 +2254,6 @@ async function handleMoveAndExportRoutes(
         exported.filename.replace(/\.mbsksacc$/, ".json"),
       );
     }
-    if (format === "md") {
-      const lines: string[] = ["# Library Export", ""];
-      for (const entry of decoded.sessions.values()) {
-        lines.push(`## ${entry.session.title ?? entry.session.id}`, "");
-        for (const msg of entry.messages) lines.push(`### ${msg.role ?? "message"}`, "");
-        lines.push("");
-      }
-      return bytesResponse(
-        new TextEncoder().encode(lines.join("\n")),
-        "text/markdown; charset=utf-8",
-        exported.filename.replace(/\.mbsksacc$/, ".md"),
-      );
-    }
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>Library Export</title></head><body><h1>Library Export</h1><pre>${JSON.stringify(exported.manifest, null, 2)}</pre></body></html>`;
     return bytesResponse(
       new TextEncoder().encode(html),
@@ -2276,6 +2269,51 @@ async function handleTagRoutes(
   pathname: string,
   ctx: ExtensionContext,
 ): Promise<Response | null> {
+  if (pathname === "/api/preferences") {
+    if (!ctx.library) return forbidden("Library is not available");
+    if (req.method === "GET") {
+      let preferences: Record<string, string> = {};
+      const raw = await ctx.library.getSetting("ui.preferences");
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            preferences = parsed as Record<string, string>;
+          }
+        } catch {
+          preferences = {};
+        }
+      }
+      return json({ preferences });
+    }
+    if (req.method === "PUT" || req.method === "POST" || req.method === "PATCH") {
+      const body = (await readJson(req)) ?? {};
+      const preferences: Record<string, string> = {};
+      if (body.theme === "light" || body.theme === "dark") {
+        preferences.theme = body.theme;
+      }
+      if (
+        typeof body.themePreset === "string" &&
+        ["luma", "github", "chatgpt", "claude", "classic"].includes(body.themePreset)
+      ) {
+        preferences.themePreset = body.themePreset;
+      }
+      if (
+        typeof body.themeRadius === "string" &&
+        ["sharp", "small", "medium", "large"].includes(body.themeRadius)
+      ) {
+        preferences.themeRadius = body.themeRadius;
+      }
+      if (body.railSide === "left" || body.railSide === "right") {
+        preferences.railSide = body.railSide;
+      }
+      if (body.chatLayout === "stacked" || body.chatLayout === "aligned") {
+        preferences.chatLayout = body.chatLayout;
+      }
+      await ctx.library.setSetting("ui.preferences", JSON.stringify(preferences));
+      return json({ ok: true, preferences });
+    }
+  }
   if (pathname === "/api/tags") {
     if (!ctx.library?.listTags) return json({ tags: [] });
     if (req.method === "GET") return json({ tags: await ctx.library.listTags() });
@@ -2846,15 +2884,87 @@ async function handleLibraryRoutes(
       }
     }
 
-    const projectMatch = pathname.match(/^\/api\/library\/projects\/([^/]+)$/);
-    if (projectMatch && (method === "PATCH" || method === "PUT")) {
-      if (!library.renameProject) return forbidden("Project rename is not supported");
-      const projectId = decodeURIComponent(projectMatch[1]);
+    if (pathname === "/api/library/projects" && method === "POST") {
+      if (!library.createLibraryProject) return forbidden("Project creation is not supported");
       const body = (await readJson(req)) ?? {};
       if (typeof body.name !== "string" || !body.name.trim()) {
         return badRequest("Project name is required");
       }
-      const result = await library.renameProject(projectId, body.name.trim());
+      const rawParentId =
+        body.parentId !== undefined ? body.parentId : body.parent_id !== undefined ? body.parent_id : null;
+      const parentId =
+        typeof rawParentId === "string" && rawParentId.trim() ? rawParentId.trim() : null;
+      const source = typeof body.source === "string" && body.source.trim() ? body.source.trim() : null;
+      const worktree = typeof body.worktree === "string" ? body.worktree : undefined;
+      try {
+        const project = await library.createLibraryProject({
+          name: body.name,
+          parentId,
+          worktree,
+          source,
+        });
+        return json({ ok: true, project }, 201);
+      } catch (error) {
+        return badRequest((error as Error).message);
+      }
+    }
+
+    const projectMatch = pathname.match(/^\/api\/library\/projects\/([^/]+)$/);
+    if (projectMatch && method === "DELETE") {
+      if (!library.deleteLibraryProject) return forbidden("Project delete is not supported");
+      const projectId = decodeURIComponent(projectMatch[1]);
+      const body = (await readJson(req)) ?? {};
+      const rawMode = body.mode ?? url.searchParams.get("mode") ?? "delete";
+      const mode = rawMode === "move" ? "move" : "delete";
+      const rawMoveTo =
+        body.moveToProjectId ?? body.parentId ?? url.searchParams.get("moveToProjectId");
+      const moveToProjectId =
+        typeof rawMoveTo === "string" && rawMoveTo.trim() ? rawMoveTo.trim() : null;
+      const source =
+        typeof body.source === "string" && body.source.trim() ? body.source.trim() : null;
+      try {
+        const result = await library.deleteLibraryProject(projectId, {
+          mode,
+          moveToProjectId,
+          source,
+        });
+        if (!result) return notFound("Project not found");
+        return json({ ok: true, projectId, result });
+      } catch (error) {
+        return badRequest((error as Error).message);
+      }
+    }
+    if (projectMatch && (method === "PATCH" || method === "PUT")) {
+      const projectId = decodeURIComponent(projectMatch[1]);
+      const body = (await readJson(req)) ?? {};
+      const name = typeof body.name === "string" ? body.name.trim() : undefined;
+      const hasParent =
+        Object.prototype.hasOwnProperty.call(body, "parentId") ||
+        Object.prototype.hasOwnProperty.call(body, "parent_id");
+      const rawParentId = hasParent
+        ? body.parentId !== undefined
+          ? body.parentId
+          : body.parent_id
+        : undefined;
+      const parentId =
+        typeof rawParentId === "string" && rawParentId.trim() ? rawParentId.trim() : null;
+      if (library.updateLibraryProject) {
+        if (name !== undefined && !name) return badRequest("Project name is required");
+        if (name === undefined && !hasParent) return badRequest("Project name is required");
+        try {
+          const project = await library.updateLibraryProject(projectId, {
+            ...(name !== undefined ? { name } : {}),
+            ...(hasParent ? { parentId } : {}),
+          });
+          if (!project) return notFound("Project not found");
+          return json({ ok: true, projectId, project });
+        } catch (error) {
+          return badRequest((error as Error).message);
+        }
+      }
+      if (!library.renameProject) return forbidden("Project rename is not supported");
+      if (name === undefined || !name) return badRequest("Project name is required");
+      const result = await library.renameProject(projectId, name);
       return json({ ok: true, projectId, result });
     }
     return null;
@@ -3002,9 +3112,16 @@ async function handleListRoutes(
         const parsedName = validateListName(body.name);
         if (!parsedName.ok) return badRequest("List name is required");
         const name = parsedName.value;
+        const parentId =
+          body.parentId === null
+            ? null
+            : typeof body.parentId === "string"
+              ? body.parentId.trim() || null
+              : undefined;
         const list = await library.createSavedList({
           name,
           pinned: body.pinned === true,
+          ...(parentId !== undefined ? { parentId } : {}),
         });
         return json({ list }, 201);
       }
@@ -3043,9 +3160,13 @@ async function handleListRoutes(
       if (method === "PATCH" || method === "PUT") {
         if (!library.updateSavedList) return forbidden("Saved lists are not supported");
         const body = (await readJson(req)) ?? {};
-        const patch: { name?: string; pinned?: boolean } = {};
+        const patch: { name?: string; pinned?: boolean; parentId?: string | null } = {};
         if (typeof body.name === "string") patch.name = body.name;
         if (typeof body.pinned === "boolean") patch.pinned = body.pinned;
+        if (body.parentId === null) patch.parentId = null;
+        else if (typeof body.parentId === "string") {
+          patch.parentId = body.parentId.trim() || null;
+        }
         const list = await library.updateSavedList(listId, patch);
         if (!list) return notFound("List not found");
         return json({ list });
@@ -3180,6 +3301,9 @@ export async function handleExtendedRequest(
 ): Promise<Response | null> {
   const { pathname } = url;
   try {
+    if ((pathname === "/openapi" || pathname.startsWith("/openapi/")) && req.method === "GET") {
+      return await openApiHandler(req);
+    }
     if (pathname === "/standalone.html" && req.method === "GET") {
       const html = await buildStandaloneHtml();
       return new Response(html, {

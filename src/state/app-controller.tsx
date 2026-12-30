@@ -11,15 +11,23 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import type { FolderCleanupScope } from '../components/layout/SidebarBrowser';
 import {
+  resolveWorkspaceTabShortcut,
+  workspaceTabId,
+} from '../components/workspace/WorkspaceTabBar';
+import {
   downloadBlob,
-  exportLibraryArchive,
   exportSessionFile,
+  getUiPreferences,
   jobsEventsUrl,
+  saveUiPreferences,
 } from '../api/client';
 import {
+  createLibraryProject,
   deleteLibraryMessage,
+  deleteLibraryProject,
   deleteLibraryProvider,
   deleteLibrarySession,
+  deleteLibrarySessions,
   pruneLibraryMessageParts,
   pruneLibraryParts,
   updateLibraryProject,
@@ -40,6 +48,7 @@ import {
 import type {
   Chat,
   ChatLayoutMode,
+  ConfirmOptions,
   ConfirmDialogConfig,
   ParsedFilterToken,
   Part,
@@ -49,6 +58,7 @@ import type {
   ScreenId,
   SearchRole,
   SearchScope,
+  SearchTabState,
   SettingsTabId,
   SidebarTabId,
   SmartList,
@@ -58,6 +68,7 @@ import type {
   ThemeMode,
   ThemePreset,
   ThemeRadius,
+  WorkspaceTab,
 } from '../types/vault';
 import type { LibraryPruneClass, LibraryPruneScope } from '../types/library';
 import { formatBytes, isPlaceholderTitle, titleFromMessages } from '../utils/format';
@@ -99,6 +110,38 @@ const SETTINGS_TABS: SettingsTabId[] = ['general', 'storage', 'export'];
 const THEME_MODE_STORAGE_KEY = 'ocv.theme';
 const THEME_PRESET_STORAGE_KEY = 'ocv.themePreset';
 const THEME_RADIUS_STORAGE_KEY = 'ocv.themeRadius';
+const RAIL_SIDE_STORAGE_KEY = 'ocv.railSide';
+const CHAT_LAYOUT_STORAGE_KEY = 'ocv.chatLayout';
+const CHAT_LAYOUT_FLIPPED_KEY = 'ocv.chatLayout.alignedDefault';
+const OPEN_TABS_STORAGE_KEY = 'cv.workspaceTabs';
+const SEARCH_TAB_ID = 'page:search';
+const LISTS_TAB_ID = 'page:lists';
+const IMPORT_TAB_ID = 'page:import';
+
+interface SearchTabEntry {
+  id: string;
+  title: string;
+  state: SearchTabState;
+}
+
+function createDefaultSearchState(): SearchTabState {
+  return {
+    tokens: [],
+    freeText: '',
+    tagMatchMode: 'all',
+    searchScope: 'all',
+    searchRole: 'all',
+  };
+}
+
+function cloneSearchState(state: SearchTabState): SearchTabState {
+  return {
+    ...state,
+    tokens: state.tokens.map((token) => ({ ...token })),
+  };
+}
+
+const EMPTY_SEARCH_STATE: SearchTabState = createDefaultSearchState();
 const THEME_PRESETS: ThemePreset[] = [
   'luma',
   'github',
@@ -144,6 +187,49 @@ function readStoredThemeRadius(): ThemeRadius {
   }
 }
 
+function readStoredRailSide(): RailSide {
+  try {
+    return window.localStorage.getItem(RAIL_SIDE_STORAGE_KEY) === 'right'
+      ? 'right'
+      : 'left';
+  } catch {
+    return 'left';
+  }
+}
+
+let flippedChatLayoutOnRead = false;
+
+function readStoredChatLayout(): ChatLayoutMode {
+  try {
+    const stored = window.localStorage.getItem(CHAT_LAYOUT_STORAGE_KEY);
+    if (window.localStorage.getItem(CHAT_LAYOUT_FLIPPED_KEY) !== '1') {
+      // Older builds persisted the previous "stacked" default automatically.
+      // Flip existing sessions to the right-aligned default once; after this,
+      // explicit choices in Settings are respected.
+      flippedChatLayoutOnRead = true;
+      window.localStorage.setItem(CHAT_LAYOUT_FLIPPED_KEY, '1');
+      window.localStorage.setItem(CHAT_LAYOUT_STORAGE_KEY, 'aligned');
+      return 'aligned';
+    }
+    return stored === 'stacked' ? 'stacked' : 'aligned';
+  } catch {
+    return 'aligned';
+  }
+}
+
+function readStoredOpenTabs(): string[] {
+  try {
+    const raw = window.localStorage.getItem(OPEN_TABS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((value): value is string => typeof value === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 function useAppControllerState() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -180,24 +266,106 @@ function useAppControllerState() {
   const [theme, setTheme] = useState<ThemeMode>(readStoredThemeMode);
   const [themePreset, setThemePreset] = useState<ThemePreset>(readStoredThemePreset);
   const [themeRadius, setThemeRadius] = useState<ThemeRadius>(readStoredThemeRadius);
-  const [railSide, setRailSide] = useState<RailSide>('left');
-  const [chatLayout, setChatLayout] = useState<ChatLayoutMode>('stacked');
+  const [railSide, setRailSide] = useState<RailSide>(readStoredRailSide);
+  const [chatLayout, setChatLayout] = useState<ChatLayoutMode>(readStoredChatLayout);
+  const [prefsHydrated, setPrefsHydrated] = useState(false);
   const [drawerExpanded, setDrawerExpanded] = useState(true);
   const [sidebarTab, setSidebarTab] = useState<SidebarTabId>('sources');
   const [openInspectorToken, setOpenInspectorToken] = useState(0);
+  const [openTabIds, setOpenTabIds] = useState<string[]>(readStoredOpenTabs);
 
-  // Controlled Search / Filter state (shared across FilterToolbar, Smart Lists & Command Palette)
-  const [filterTokens, setFilterTokens] = useState<ParsedFilterToken[]>([]);
-  const [filterFreeText, setFilterFreeText] = useState('');
-  const [filterTagMatchMode, setFilterTagMatchMode] = useState<TagMatchMode>('all');
-  const [searchScope, setSearchScope] = useState<SearchScope>('all');
-  const [searchRole, setSearchRole] = useState<SearchRole>('all');
+  // Workspace page tabs: each Search tab owns an independent filter state.
+  const [searchTabs, setSearchTabs] = useState<Record<string, SearchTabEntry>>(() => ({
+    [SEARCH_TAB_ID]: {
+      id: SEARCH_TAB_ID,
+      title: 'Search',
+      state: createDefaultSearchState(),
+    },
+  }));
+  const [pageTabOrder, setPageTabOrder] = useState<string[]>([SEARCH_TAB_ID]);
+  const [activeSearchTabId, setActiveSearchTabId] = useState<string>(SEARCH_TAB_ID);
+  const searchTabSeqRef = useRef(2);
+  const searchTabIdsInOrder = pageTabOrder.filter((id) => Boolean(searchTabs[id]));
+  const resolvedActiveSearchTabId = searchTabs[activeSearchTabId]
+    ? activeSearchTabId
+    : searchTabIdsInOrder[0] ?? null;
+  const activeSearchState = resolvedActiveSearchTabId
+    ? searchTabs[resolvedActiveSearchTabId]?.state ?? EMPTY_SEARCH_STATE
+    : EMPTY_SEARCH_STATE;
+  const filterTokens = activeSearchState.tokens;
+  const filterFreeText = activeSearchState.freeText;
+  const filterTagMatchMode = activeSearchState.tagMatchMode;
+  const searchScope = activeSearchState.searchScope;
+  const searchRole = activeSearchState.searchRole;
+
+  const updateActiveSearchState = (patch: Partial<SearchTabState>) => {
+    const targetId = resolvedActiveSearchTabId ?? SEARCH_TAB_ID;
+    setSearchTabs((prev) => {
+      const existing = prev[targetId];
+      if (!existing) {
+        return {
+          ...prev,
+          [targetId]: {
+            id: targetId,
+            title: 'Search',
+            state: { ...createDefaultSearchState(), ...patch },
+          },
+        };
+      }
+      return {
+        ...prev,
+        [targetId]: { ...existing, state: { ...existing.state, ...patch } },
+      };
+    });
+    if (!resolvedActiveSearchTabId) {
+      setPageTabOrder((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
+      setActiveSearchTabId(targetId);
+    }
+  };
+
+  const setFilterTokens = (next: ParsedFilterToken[]) =>
+    updateActiveSearchState({ tokens: next });
+  const setFilterFreeText = (next: string) => updateActiveSearchState({ freeText: next });
+  const setFilterTagMatchMode = (next: TagMatchMode) =>
+    updateActiveSearchState({ tagMatchMode: next });
+  const setSearchScope = (next: SearchScope) =>
+    updateActiveSearchState({ searchScope: next });
+  const setSearchRole = (next: SearchRole) =>
+    updateActiveSearchState({ searchRole: next });
+
   const [focusSearchToken, setFocusSearchToken] = useState(0);
   const [commandOpen, setCommandOpen] = useState(false);
 
   const [confirmConfig, setConfirmConfig] = useState<ConfirmDialogConfig | null>(null);
+  const confirmResolverRef = useRef<((confirmed: boolean) => void) | null>(null);
   const [snackbar, setSnackbar] = useState<SnackbarItem | null>(null);
   const snackTimerRef = useRef<number | null>(null);
+
+  const cancelConfirm = useCallback(() => {
+    const resolve = confirmResolverRef.current;
+    confirmResolverRef.current = null;
+    setConfirmConfig(null);
+    resolve?.(false);
+  }, []);
+
+  const confirm = useCallback((options: ConfirmOptions): Promise<boolean> => {
+    return new Promise((resolve) => {
+      confirmResolverRef.current?.(false);
+      confirmResolverRef.current = resolve;
+      setConfirmConfig({
+        title: options.title,
+        description: options.description,
+        detailNote: options.detailNote,
+        confirmLabel: options.confirmLabel ?? 'Confirm',
+        destructive: options.destructive,
+        onConfirm: () => {
+          const pending = confirmResolverRef.current;
+          confirmResolverRef.current = null;
+          pending?.(true);
+        },
+      });
+    });
+  }, []);
 
   const showSnackbar = useCallback(
     (message: string, actionLabel?: string, onAction?: () => void) => {
@@ -262,6 +430,7 @@ function useAppControllerState() {
           next = {
             ...next,
             ...(fallbackTitle ? { title: fallbackTitle } : {}),
+            ...(next.size_bytes === undefined ? { size_bytes: cached.sizeBytes } : {}),
             messages: cached.messages,
             has_ascii: cached.hasAscii || next.has_ascii,
             ascii_ratio: cached.hasAscii ? cached.asciiRatio : next.ascii_ratio,
@@ -271,6 +440,97 @@ function useAppControllerState() {
       }),
     [vault.chats, selectedChatId, metadataQuery.data, detailCache]
   );
+
+  useEffect(() => {
+    if (!selectedChatId) return;
+    setOpenTabIds((prev) =>
+      prev.includes(selectedChatId) ? prev : [...prev, selectedChatId]
+    );
+  }, [selectedChatId]);
+
+  useEffect(() => {
+    if (vault.loading) return;
+    const known = new Set(vault.chats.map((chat) => chat.chat_id));
+    setOpenTabIds((prev) => {
+      const next = prev.filter((id) => known.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [vault.loading, vault.chats]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(OPEN_TABS_STORAGE_KEY, JSON.stringify(openTabIds));
+    } catch {
+      /* localStorage unavailable */
+    }
+  }, [openTabIds]);
+
+  const openTabs = useMemo<WorkspaceTab[]>(() => {
+    const tabs: WorkspaceTab[] = [];
+    for (const tabId of pageTabOrder) {
+      if (tabId === LISTS_TAB_ID) {
+        tabs.push({ chatId: tabId, id: tabId, kind: 'lists', title: 'Lists' });
+        continue;
+      }
+      if (tabId === IMPORT_TAB_ID) {
+        tabs.push({ chatId: tabId, id: tabId, kind: 'import', title: 'Import' });
+        continue;
+      }
+      const entry = searchTabs[tabId];
+      if (entry) {
+        tabs.push({
+          chatId: tabId,
+          id: tabId,
+          kind: 'search',
+          title: entry.title,
+          searchState: entry.state,
+        });
+      }
+    }
+    const byId = new Map(chats.map((chat) => [chat.chat_id, chat]));
+    for (const chatId of openTabIds) {
+      const chat = byId.get(chatId);
+      if (!chat || chat.trashed) continue;
+      tabs.push({ chatId: chat.chat_id, title: chat.title, source: chat.source });
+    }
+    return tabs;
+  }, [pageTabOrder, searchTabs, openTabIds, chats]);
+
+  const activeTabId = useMemo<string | null>(() => {
+    if (activeScreen === 'lists') return LISTS_TAB_ID;
+    if (activeScreen === 'import') return IMPORT_TAB_ID;
+    if (activeScreen === 'chats') return selectedChatId ?? resolvedActiveSearchTabId;
+    return null;
+  }, [activeScreen, selectedChatId, resolvedActiveSearchTabId]);
+
+  useEffect(() => {
+    if (activeScreen === 'lists') {
+      setPageTabOrder((prev) =>
+        prev.includes(LISTS_TAB_ID) ? prev : [...prev, LISTS_TAB_ID]
+      );
+    } else if (activeScreen === 'import') {
+      setPageTabOrder((prev) =>
+        prev.includes(IMPORT_TAB_ID) ? prev : [...prev, IMPORT_TAB_ID]
+      );
+    }
+  }, [activeScreen]);
+
+  useEffect(() => {
+    if (activeScreen !== 'chats' || selectedChatId) return;
+    if (resolvedActiveSearchTabId) return;
+    setSearchTabs((prev) => ({
+      ...prev,
+      [SEARCH_TAB_ID]: {
+        id: SEARCH_TAB_ID,
+        title: 'Search',
+        state: createDefaultSearchState(),
+      },
+    }));
+    setPageTabOrder((prev) =>
+      prev.includes(SEARCH_TAB_ID) ? prev : [SEARCH_TAB_ID, ...prev]
+    );
+    setActiveSearchTabId(SEARCH_TAB_ID);
+  }, [activeScreen, selectedChatId, resolvedActiveSearchTabId]);
 
   const librarySearch = useLibrarySearch({
     sourceId: vault.activeSourceId,
@@ -356,6 +616,46 @@ function useAppControllerState() {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
+    void getUiPreferences()
+      .then((prefs) => {
+        if (cancelled || !prefs) return;
+        if (prefs.theme === 'light' || prefs.theme === 'dark') {
+          setTheme(prefs.theme);
+        }
+        if (
+          typeof prefs.themePreset === 'string' &&
+          (THEME_PRESETS as string[]).includes(prefs.themePreset)
+        ) {
+          setThemePreset(prefs.themePreset);
+        }
+        if (
+          typeof prefs.themeRadius === 'string' &&
+          prefs.themeRadius in THEME_RADIUS_VALUES
+        ) {
+          setThemeRadius(prefs.themeRadius);
+        }
+        if (prefs.railSide === 'left' || prefs.railSide === 'right') {
+          setRailSide(prefs.railSide);
+        }
+        if (prefs.chatLayout === 'stacked' || prefs.chatLayout === 'aligned') {
+          if (!(flippedChatLayoutOnRead && prefs.chatLayout === 'stacked')) {
+            setChatLayout(prefs.chatLayout);
+          }
+        }
+      })
+      .catch(() => {
+        /* preferences endpoint unavailable; fall back to local storage */
+      })
+      .finally(() => {
+        if (!cancelled) setPrefsHydrated(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('dark', theme === 'dark');
     root.dataset.themePreset = themePreset;
@@ -365,10 +665,25 @@ function useAppControllerState() {
       window.localStorage.setItem(THEME_MODE_STORAGE_KEY, theme);
       window.localStorage.setItem(THEME_PRESET_STORAGE_KEY, themePreset);
       window.localStorage.setItem(THEME_RADIUS_STORAGE_KEY, themeRadius);
+      window.localStorage.setItem(RAIL_SIDE_STORAGE_KEY, railSide);
+      window.localStorage.setItem(CHAT_LAYOUT_STORAGE_KEY, chatLayout);
     } catch {
       /* localStorage unavailable */
     }
-  }, [theme, themePreset, themeRadius]);
+  }, [theme, themePreset, themeRadius, railSide, chatLayout]);
+
+  useEffect(() => {
+    if (!prefsHydrated) return;
+    void saveUiPreferences({
+      theme,
+      themePreset,
+      themeRadius,
+      railSide,
+      chatLayout,
+    }).catch(() => {
+      /* keep local storage already updated */
+    });
+  }, [prefsHydrated, theme, themePreset, themeRadius, railSide, chatLayout]);
 
   useEffect(() => {
     if (vault.error) {
@@ -402,7 +717,14 @@ function useAppControllerState() {
     return () => window.removeEventListener('keydown', onGlobalKey);
   }, [navigate]);
 
+  const ensureTabOpen = (chatId: string) => {
+    setOpenTabIds((prev) =>
+      prev.includes(chatId) ? prev : [...prev, chatId]
+    );
+  };
+
   const openChatInReader = (chatId: string, messageId?: string) => {
+    ensureTabOpen(chatId);
     void navigate({
       to: '/chats/$chatId',
       params: { chatId },
@@ -411,19 +733,196 @@ function useAppControllerState() {
   };
 
   const handleOpenChatWithDetails = (chatId: string) => {
+    ensureTabOpen(chatId);
     void navigate({ to: '/chats/$chatId', params: { chatId }, search: {} });
     setOpenInspectorToken((t) => t + 1);
   };
 
   const openAllChats = (focusSearch = false) => {
+    if (resolvedActiveSearchTabId) {
+      setActiveSearchTabId(resolvedActiveSearchTabId);
+    } else {
+      setSearchTabs((prev) => ({
+        ...prev,
+        [SEARCH_TAB_ID]: {
+          id: SEARCH_TAB_ID,
+          title: 'Search',
+          state: createDefaultSearchState(),
+        },
+      }));
+      setPageTabOrder((prev) =>
+        prev.includes(SEARCH_TAB_ID) ? prev : [SEARCH_TAB_ID, ...prev]
+      );
+      setActiveSearchTabId(SEARCH_TAB_ID);
+    }
     void navigate({ to: '/chats', search: {} });
     if (focusSearch) setFocusSearchToken((t) => t + 1);
   };
+
+  const handleActivateTab = (tabId: string) => {
+    if (tabId === activeTabId) return;
+    if (tabId === LISTS_TAB_ID) {
+      setPageTabOrder((prev) =>
+        prev.includes(LISTS_TAB_ID) ? prev : [...prev, LISTS_TAB_ID]
+      );
+      void navigate({ to: '/lists' });
+      return;
+    }
+    if (tabId === IMPORT_TAB_ID) {
+      setPageTabOrder((prev) =>
+        prev.includes(IMPORT_TAB_ID) ? prev : [...prev, IMPORT_TAB_ID]
+      );
+      void navigate({ to: '/import' });
+      return;
+    }
+    if (searchTabs[tabId]) {
+      setActiveSearchTabId(tabId);
+      void navigate({ to: '/chats', search: {} });
+      return;
+    }
+    void navigate({ to: '/chats/$chatId', params: { chatId: tabId }, search: {} });
+  };
+
+  const handleDuplicateTab = (tabId: string) => {
+    const entry = searchTabs[tabId];
+    if (!entry) return;
+    const seq = searchTabSeqRef.current++;
+    const newId = `${SEARCH_TAB_ID}-${seq}`;
+    setSearchTabs((prev) => ({
+      ...prev,
+      [newId]: {
+        id: newId,
+        title: `Search ${seq}`,
+        state: cloneSearchState(entry.state),
+      },
+    }));
+    setPageTabOrder((prev) => {
+      const sourceIndex = prev.indexOf(tabId);
+      if (sourceIndex === -1) return [...prev, newId];
+      return [...prev.slice(0, sourceIndex + 1), newId, ...prev.slice(sourceIndex + 1)];
+    });
+    setActiveSearchTabId(newId);
+    void navigate({ to: '/chats', search: {} });
+  };
+
+  const closeTabs = (tabIds: string[], fallbackTabId?: string | null) => {
+    const closeSet = new Set(tabIds);
+    if (closeSet.size === 0) return;
+    const tabs = openTabs;
+    if (!tabs.some((tab) => closeSet.has(workspaceTabId(tab)))) return;
+
+    const isPageTab = (id: string) =>
+      id === LISTS_TAB_ID || id === IMPORT_TAB_ID || Boolean(searchTabs[id]);
+    const closedPageIds = [...closeSet].filter(isPageTab);
+    const closedChatIds = [...closeSet].filter((id) => !isPageTab(id));
+
+    if (closedPageIds.length > 0) {
+      setPageTabOrder((prev) => prev.filter((id) => !closeSet.has(id)));
+      if (closedPageIds.some((id) => searchTabs[id])) {
+        setSearchTabs((prev) => {
+          const next = { ...prev };
+          let changed = false;
+          for (const id of closedPageIds) {
+            if (next[id]) {
+              delete next[id];
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      }
+    }
+    if (closedChatIds.length > 0) {
+      setOpenTabIds((prev) => prev.filter((id) => !closeSet.has(id)));
+    }
+
+    if (!activeTabId || !closeSet.has(activeTabId)) return;
+
+    const remaining = tabs.filter((tab) => !closeSet.has(workspaceTabId(tab)));
+    const index = tabs.findIndex((tab) => workspaceTabId(tab) === activeTabId);
+    const fallbackIndex = index < 0 ? 0 : Math.min(index, remaining.length - 1);
+    const fallback =
+      remaining.find((tab) => workspaceTabId(tab) === fallbackTabId) ??
+      remaining[fallbackIndex] ??
+      null;
+    if (fallback) {
+      handleActivateTab(workspaceTabId(fallback));
+      return;
+    }
+
+    const remainingSearchId =
+      Object.keys(searchTabs).find((id) => !closeSet.has(id)) ?? null;
+    if (!remainingSearchId) {
+      setSearchTabs((prev) => ({
+        ...prev,
+        [SEARCH_TAB_ID]: {
+          id: SEARCH_TAB_ID,
+          title: 'Search',
+          state: createDefaultSearchState(),
+        },
+      }));
+      setPageTabOrder((prev) =>
+        prev.includes(SEARCH_TAB_ID) ? prev : [SEARCH_TAB_ID, ...prev]
+      );
+      setActiveSearchTabId(SEARCH_TAB_ID);
+    } else {
+      setActiveSearchTabId(remainingSearchId);
+    }
+    void navigate({ to: '/chats', search: {} });
+  };
+
+  const closeTab = (tabId: string) => {
+    closeTabs([tabId]);
+  };
+
+  const handleCloseTabsToRight = (anchorTabId: string) => {
+    const index = openTabs.findIndex((tab) => workspaceTabId(tab) === anchorTabId);
+    if (index === -1) return;
+    closeTabs(
+      openTabs.slice(index + 1).map((tab) => workspaceTabId(tab)),
+      anchorTabId
+    );
+  };
+
+  const handleCloseTabsToLeft = (anchorTabId: string) => {
+    const index = openTabs.findIndex((tab) => workspaceTabId(tab) === anchorTabId);
+    if (index === -1) return;
+    closeTabs(
+      openTabs.slice(0, index).map((tab) => workspaceTabId(tab)),
+      anchorTabId
+    );
+  };
+
+  const handleCloseOtherTabs = (keepTabId: string) => {
+    closeTabs(
+      openTabs
+        .filter((tab) => workspaceTabId(tab) !== keepTabId)
+        .map((tab) => workspaceTabId(tab)),
+      keepTabId
+    );
+  };
+
+  useEffect(() => {
+    const onWorkspaceShortcut = (event: KeyboardEvent) => {
+      const shortcut = resolveWorkspaceTabShortcut(event, openTabs, activeTabId);
+      if (!shortcut) return;
+      if (shortcut.type === 'close') {
+        event.preventDefault();
+        closeTab(shortcut.tabId);
+        return;
+      }
+      event.preventDefault();
+      handleActivateTab(shortcut.tabId);
+    };
+    window.addEventListener('keydown', onWorkspaceShortcut);
+    return () => window.removeEventListener('keydown', onWorkspaceShortcut);
+  });
 
   const handleSwitchSource = (sourceId: string) => {
     if (sourceId === vault.activeSourceId) return;
     vault.setActiveSourceId(sourceId);
     setDetailCache({});
+    setOpenTabIds([]);
     if (selectedChatId) void navigate({ to: '/chats', search: {} });
     showSnackbar('Switched source');
   };
@@ -517,9 +1016,9 @@ function useAppControllerState() {
         includeCold: false,
         tagMatchMode: filterTagMatchMode,
       });
-      showSnackbar(`Saved smart list "${name}"`);
+      showSnackbar(`Saved search "${name}"`);
     } catch (error) {
-      showSnackbar(`Could not save smart list: ${(error as Error).message}`);
+      showSnackbar(`Could not save search: ${(error as Error).message}`);
     }
   };
 
@@ -545,7 +1044,7 @@ function useAppControllerState() {
           : `Unpinned "${list.name}" from sidebar`
       );
     } catch (error) {
-      showSnackbar(`Could not update smart list: ${(error as Error).message}`);
+      showSnackbar(`Could not update saved search: ${(error as Error).message}`);
     }
   };
 
@@ -553,9 +1052,9 @@ function useAppControllerState() {
     const target = smartLists.find((l) => l.smart_id === smartId);
     try {
       await lists.deleteSmart(smartId);
-      if (target) showSnackbar(`Deleted smart list "${target.name}"`);
+      if (target) showSnackbar(`Deleted saved search "${target.name}"`);
     } catch (error) {
-      showSnackbar(`Could not delete smart list: ${(error as Error).message}`);
+      showSnackbar(`Could not delete saved search: ${(error as Error).message}`);
     }
   };
 
@@ -573,14 +1072,20 @@ function useAppControllerState() {
       return;
     }
     if (screen === 'lists') {
+      setPageTabOrder((prev) =>
+        prev.includes(LISTS_TAB_ID) ? prev : [...prev, LISTS_TAB_ID]
+      );
       void navigate({ to: '/lists' });
       return;
     }
     if (screen === 'import') {
+      setPageTabOrder((prev) =>
+        prev.includes(IMPORT_TAB_ID) ? prev : [...prev, IMPORT_TAB_ID]
+      );
       void navigate({ to: '/import' });
       return;
     }
-    void navigate({ to: '/chats', search: {} });
+    openAllChats(false);
   };
 
   const handleEditPartContent = (
@@ -674,10 +1179,50 @@ function useAppControllerState() {
     }
   };
 
-  const handleCreateList = async (name: string) => {
+  const handleCreateList = async (name: string, parentId?: string | null) => {
     try {
-      await lists.createList(name);
+      await lists.createList(name, parentId ?? null);
       showSnackbar(`Created list "${name}"`);
+    } catch (error) {
+      showSnackbar(`Could not create list: ${(error as Error).message}`);
+    }
+  };
+
+  const handleAddChatsToList = async (listId: string, chatIds: string[]) => {
+    const listName = savedLists.find((item) => item.list_id === listId)?.name ?? 'list';
+    try {
+      let added = 0;
+      for (const chatId of chatIds) {
+        const chat = chats.find((item) => item.chat_id === chatId);
+        if (!chat) continue;
+        await lists.addItem(listId, {
+          kind: 'chat',
+          chatId,
+          label: chat.title,
+        });
+        added += 1;
+      }
+      showSnackbar(`Added ${added} ${added === 1 ? 'chat' : 'chats'} to "${listName}"`);
+    } catch (error) {
+      showSnackbar(`Could not add chats to list: ${(error as Error).message}`);
+    }
+  };
+
+  const handleCreateListWithChats = async (name: string, chatIds: string[]) => {
+    try {
+      const created = await lists.createList(name);
+      let added = 0;
+      for (const chatId of chatIds) {
+        const chat = chats.find((item) => item.chat_id === chatId);
+        if (!chat) continue;
+        await lists.addItem(created.list_id, {
+          kind: 'chat',
+          chatId,
+          label: chat.title,
+        });
+        added += 1;
+      }
+      showSnackbar(`Created list "${name}" with ${added} ${added === 1 ? 'chat' : 'chats'}`);
     } catch (error) {
       showSnackbar(`Could not create list: ${(error as Error).message}`);
     }
@@ -757,6 +1302,160 @@ function useAppControllerState() {
     } catch (error) {
       showSnackbar(`Could not delete ${label} chats: ${(error as Error).message}`);
     }
+  };
+
+  const performDeleteFolderChats = async (scope: FolderCleanupScope, chatIds: string[]) => {
+    try {
+      const sessionIds = sessionIdsForChatIds(chatIds);
+      const result = await deleteLibrarySessions(sessionIds);
+      if (result?.job?.id) {
+        showSnackbar(`Deleting chats in ${scope.label} in background`);
+        void queryClient.invalidateQueries({ queryKey: ['jobs'] });
+      } else {
+        showSnackbar(`Deleted chats in ${scope.label}`);
+        invalidateAfterBackgroundJob();
+      }
+    } catch (error) {
+      showSnackbar(`Could not delete chats in ${scope.label}: ${(error as Error).message}`);
+    }
+  };
+
+  const handleDeleteFolderChats = (scope: FolderCleanupScope) => {
+    const chatIds = getFolderChatIds(scope);
+    if (chatIds.length === 0) {
+      showSnackbar(`No chats in ${scope.label}`);
+      return;
+    }
+    setConfirmConfig({
+      title: `Delete all chats in ${scope.label}?`,
+      description:
+        'Permanently deletes every chat in this folder from the Library copy. Vendor source files are not modified. This cannot be undone.',
+      detailNote: `${chatIds.length} ${chatIds.length === 1 ? 'chat' : 'chats'} will be deleted`,
+      confirmLabel: 'Delete all chats',
+      destructive: true,
+      onConfirm: () => {
+        void performDeleteFolderChats(scope, chatIds);
+      },
+    });
+  };
+
+  const handleCreateProject = async (input: {
+    name: string;
+    parentId?: string | null;
+    source?: SourcePlatform;
+  }) => {
+    const name = input.name.trim();
+    if (!name) return;
+    try {
+      await createLibraryProject({
+        name,
+        parentId: input.parentId ?? null,
+        worktree: name,
+        source: input.source ?? null,
+      });
+      invalidateLibraryData();
+      showSnackbar(
+        input.parentId ? `Created subproject "${name}"` : `Created project "${name}"`,
+      );
+    } catch (error) {
+      showSnackbar(`Could not create project: ${(error as Error).message}`);
+    }
+  };
+
+  const performDeleteFolder = async (
+    scope: FolderCleanupScope,
+    projectId: string,
+    mode: 'delete' | 'move',
+    moveToProjectId: string | null,
+  ) => {
+    try {
+      const response = await deleteLibraryProject(projectId, {
+        mode,
+        moveToProjectId,
+        source: scope.source ?? null,
+      });
+      const result = response?.result ?? response ?? {};
+      invalidateAfterBackgroundJob();
+      if (mode === 'move') {
+        const moved = Number(result.movedSessions ?? 0);
+        showSnackbar(
+          `Deleted folder "${scope.label}"${moved > 0 ? ` and moved ${moved} ${moved === 1 ? 'chat' : 'chats'}` : ''}`,
+        );
+      } else {
+        const deleted = Number(result.deletedSessions ?? 0);
+        showSnackbar(
+          `Deleted folder "${scope.label}"${deleted > 0 ? ` and ${deleted} ${deleted === 1 ? 'chat' : 'chats'}` : ''}`,
+        );
+      }
+    } catch (error) {
+      showSnackbar(`Could not delete folder: ${(error as Error).message}`);
+    }
+  };
+
+  const handleDeleteFolder = (scope: FolderCleanupScope) => {
+    if (!scope.project) return;
+    const project = scope.projectId
+      ? vault.projects.find((item) => item.id === scope.projectId) ?? null
+      : vault.projects.find((item) => item.name === scope.project) ?? null;
+    const projectId = project?.id ?? scope.projectId ?? scope.project;
+    const parent = project?.parentId
+      ? vault.projects.find((item) => item.id === project.parentId) ?? null
+      : null;
+    const descendantIds = new Set<string>();
+    if (project) {
+      const pending = [project.id];
+      while (pending.length) {
+        const current = pending.shift() as string;
+        for (const candidate of vault.projects) {
+          if (candidate.parentId === current && !descendantIds.has(candidate.id)) {
+            descendantIds.add(candidate.id);
+            pending.push(candidate.id);
+          }
+        }
+      }
+    }
+    const chatIds = getFolderChatIds(scope);
+    const subfolders = descendantIds.size;
+    const moveLabel = parent
+      ? 'Move chats to parent folder'
+      : 'Move chats to default folder';
+    const moveDescription = parent
+      ? `Chats inside this folder and its subfolders will be moved to "${parent.name}", then the folder will be deleted.`
+      : 'Chats inside this folder and its subfolders will be moved to the default "No project" folder, then the folder will be deleted.';
+    setConfirmConfig({
+      title: `Delete folder "${scope.label}"?`,
+      description:
+        'Choose what should happen to the chats inside this folder and its subfolders.',
+      detailNote: `${chatIds.length} ${chatIds.length === 1 ? 'chat' : 'chats'}${
+        subfolders > 0
+          ? ` · ${subfolders} ${subfolders === 1 ? 'subfolder' : 'subfolders'}`
+          : ''
+      }`,
+      confirmLabel: 'Delete folder',
+      destructive: true,
+      options: [
+        {
+          id: 'delete-chats',
+          label: 'Delete folder and all chats',
+          description:
+            'Permanently deletes the folder, its subfolders, and every chat inside. This cannot be undone.',
+        },
+        {
+          id: 'move-chats',
+          label: moveLabel,
+          description: moveDescription,
+        },
+      ],
+      defaultOptionId: 'delete-chats',
+      onConfirm: (optionId) => {
+        void performDeleteFolder(
+          scope,
+          projectId,
+          optionId === 'move-chats' ? 'move' : 'delete',
+          parent?.id ?? null,
+        );
+      },
+    });
   };
 
   const handleRemoveListItem = async (listId: string, itemId: string) => {
@@ -941,9 +1640,7 @@ function useAppControllerState() {
         delete next[chatId];
         return next;
       });
-      if (selectedChatId === chatId) {
-        void navigate({ to: '/chats', search: {} });
-      }
+      closeTab(chatId);
       if (response?.job?.id) {
         showSnackbar('Queued deleting chat in background');
         void queryClient.invalidateQueries({ queryKey: ['jobs'] });
@@ -1011,11 +1708,35 @@ function useAppControllerState() {
   };
 
   const getFolderChatIds = (scope: FolderCleanupScope): string[] => {
+    let projectNames: Set<string> | null = null;
+    if (scope.project) {
+      projectNames = new Set([scope.project]);
+      if (scope.projectId) {
+        const ids = new Set([scope.projectId]);
+        let grew = true;
+        while (grew) {
+          grew = false;
+          for (const project of vault.projects) {
+            if (
+              project.parentId &&
+              ids.has(project.parentId) &&
+              !ids.has(project.id)
+            ) {
+              ids.add(project.id);
+              grew = true;
+            }
+          }
+        }
+        for (const project of vault.projects) {
+          if (ids.has(project.id) && project.name) projectNames.add(project.name);
+        }
+      }
+    }
     return chats
       .filter((c) => !c.trashed && !c.hidden)
       .filter((c) => {
         if (scope.source && c.source !== scope.source) return false;
-        if (scope.project && c.project_name !== scope.project) return false;
+        if (projectNames && !projectNames.has(c.project_name)) return false;
         if (scope.tag) {
           const tags = c.import_tags.length > 0 ? c.import_tags : ['untagged'];
           if (!tags.includes(scope.tag)) return false;
@@ -1058,53 +1779,6 @@ function useAppControllerState() {
         void performPruneParts(classes, pruneScope, scope.label);
       },
     });
-  };
-
-  const exportChatIds = useCallback(
-    async (chatIds: string[], label: string) => {
-      const idSet = new Set(chatIds);
-      const targets = chats.filter((c) => idSet.has(c.chat_id));
-      if (targets.length === 0) {
-        showSnackbar(`No chats to export from "${label}"`);
-        return;
-      }
-      const bySource = new Map<string | null, string[]>();
-      for (const chat of targets) {
-        const { sourceId, sessionId } = decodeChatId(chat.chat_id);
-        const list = bySource.get(sourceId) ?? [];
-        list.push(sessionId);
-        bySource.set(sourceId, list);
-      }
-      try {
-        let downloads = 0;
-        for (const [sourceId, sessionIds] of bySource) {
-          const { blob, filename } = await exportLibraryArchive({
-            format: 'md',
-            sourceId,
-            sessionIds,
-          });
-          downloadBlob(blob, filename);
-          downloads += 1;
-        }
-        showSnackbar(
-          `Exported ${targets.length} ${
-            targets.length === 1 ? 'chat' : 'chats'
-          } from "${label}" (${downloads} file${downloads === 1 ? '' : 's'})`
-        );
-      } catch (error) {
-        showSnackbar(`Export failed: ${(error as Error).message}`);
-      }
-    },
-    [chats, showSnackbar]
-  );
-
-  const handleExportFolderMarkdown = (scope: FolderCleanupScope) => {
-    void exportChatIds(getFolderChatIds(scope), scope.label);
-  };
-
-  const handleExportListMarkdown = (list: SavedList) => {
-    const ids = Array.from(new Set(list.items.map((i) => i.chat_id)));
-    void exportChatIds(ids, `list "${list.name}"`);
   };
 
   const handleExportChat = async (
@@ -1200,6 +1874,12 @@ function useAppControllerState() {
     openChatInReader,
     handleOpenChatWithDetails,
     openAllChats,
+    handleActivateTab,
+    handleCloseTab: closeTab,
+    handleCloseTabsToRight,
+    handleCloseTabsToLeft,
+    handleCloseOtherTabs,
+    handleDuplicateTab,
     setCommandOpen,
 
     // vault / server state
@@ -1228,6 +1908,8 @@ function useAppControllerState() {
     sidebarTab,
     setSidebarTab,
     openInspectorToken,
+    openTabs,
+    activeTabId,
     filterTokens,
     setFilterTokens,
     filterFreeText,
@@ -1242,6 +1924,8 @@ function useAppControllerState() {
     commandOpen,
     confirmConfig,
     setConfirmConfig,
+    confirm,
+    cancelConfirm,
     snackbar,
     setSnackbar,
     showSnackbar,
@@ -1264,6 +1948,8 @@ function useAppControllerState() {
     handleMoveChatsToProject,
     handleMoveChatToTag,
     handleCreateList,
+    handleAddChatsToList,
+    handleCreateListWithChats,
     handleTogglePinList,
     handleDeleteList,
     handleRemoveListItem,
@@ -1274,12 +1960,12 @@ function useAppControllerState() {
     handlePruneChatsByClass,
     handlePruneFolderByClass,
     handleDeleteProviderChats,
-    handleExportFolderMarkdown,
-    handleExportListMarkdown,
+    handleDeleteFolderChats,
+    handleCreateProject,
+    handleDeleteFolder,
     handleExportChat,
     confirmPrunePart,
     handlePruneChatByClass,
-    exportChatIds,
   };
 }
 

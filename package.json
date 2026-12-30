@@ -1,9 +1,9 @@
 {
-  "name": "@homescriptone/opencode-viewer-extender",
+  "name": "archive-chat",
   "version": "1.7.0",
-  "description": "Local GUI to browse, search, archive, and export AI coding sessions across OpenCode, Pi, Antigravity, and an app-owned Library",
+  "description": "Local-first app to browse, search, archive, and export AI coding sessions across OpenCode, Pi, Antigravity, Jcode, and an app-owned Library",
   "bin": {
-    "opencode-viewer": "bin/cli.js"
+    "archive-chat": "bin/cli.js"
   },
   "files": [
     "bin/",
@@ -11,8 +11,10 @@
     "server/"
   ],
   "scripts": {
-    "dev": "bun run --watch server/launch.ts",
+    "dev": "bun run --parallel --no-orphans dev:server dev:web",
+    "dev:server": "OCV_PORT=3456 OCV_DEV_PORT_FILE=node_modules/.ocv-dev-port bun run --watch server/launch.ts",
     "start": "bun run server/launch.ts",
+    "serve": "bun run server/launch.ts",
     "typecheck": "bun check && tsc -p tsconfig.frontend.json --noEmit",
     "lint": "bun lint --ignore-pattern 'public/**'",
     "lint:fix": "bun lint --fix --ignore-pattern 'public/**'",
@@ -37,15 +39,14 @@
     "bun",
     "plugins"
   ],
-  "author": "Homescriptone Solutions Ltd",
+  "author": "master8848",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/homescriptone/opencode-viewer-extended.git"
+    "url": "git+https://github.com/master8848/ArchiveChat.git"
   },
-  "homepage": "https://homescriptone.github.io/opencode-viewer-extended/",
   "bugs": {
-    "url": "https://github.com/homescriptone/opencode-viewer-extended/issues"
+    "url": "https://github.com/master8848/ArchiveChat/issues"
   },
   "engines": {
     "bun": ">=1.0.0"
@@ -69,12 +70,15 @@
     "bun-types": "1.4.3",
     "drizzle-kit": "0.31.11",
     "happy-dom": "^21.0.4",
+    "shadcn": "^4.24.1",
     "tailwindcss": "^4.3.5",
     "tw-animate-css": "^1.5.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
   },
   "dependencies": {
+    "@base-ui/react": "^1.10.0",
+    "@elysia/openapi": "^2.0.0-rc.2",
     "@shadcn/react": "^0.3.1",
     "@streamdown/code": "^2.0.2",
     "@streamdown/math": "^1.1.0",
@@ -94,7 +98,6 @@
     "katex": "^0.19.5",
     "lucide-react": "^1.96.0",
     "protobufjs": "^8.8.1",
-    "radix-ui": "^1.10.1",
     "react": "^19.3.1",
     "react-day-picker": "^10.0.3",
     "react-dom": "^19.3.1",
@@ -104,5 +107,8 @@
     "tar-stream": "^3.3.0",
     "typebox": "^1.4.13",
     "xz-decompress": "0.2.3"
+  },
+  "patchedDependencies": {
+    "@elysia/openapi@2.0.0-rc.2": "patches/@elysia%2Fopenapi@2.0.0-rc.2.patch"
   }
 }

@@ -20,6 +20,7 @@ export function validateWithSchema<const Schema extends TSchema>(
 
 export const chatsSearchSchema = Type.Object({
   message: Type.Optional(Type.String({ minLength: 1 })),
+  tab: Type.Optional(Type.String({ minLength: 1 })),
 });
 export type ChatsSearch = Static<typeof chatsSearchSchema>;
 

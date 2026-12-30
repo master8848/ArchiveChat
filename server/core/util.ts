@@ -43,6 +43,45 @@ export function newId(prefix: string): string {
   return `${prefix}_${randomUUID().replace(/-/g, "")}`;
 }
 
+export function isPlaceholderTitle(title: string | null | undefined): boolean {
+  const value = String(title ?? "").trim().toLowerCase();
+  return (
+    !value ||
+    value === "untitled" ||
+    value === "untitled session" ||
+    value === "untitled conversation" ||
+    value === "new session" ||
+    value === "new chat"
+  );
+}
+
+export function titleFromText(text: string | null | undefined, maxLength = 90): string | null {
+  const line =
+    String(text ?? "")
+      .split(/\r?\n/)
+      .map((part) => part.trim())
+      .find((part) => part.length > 0) ?? "";
+  if (!line) return null;
+  if (line.length <= maxLength) return line;
+  return `${line.slice(0, maxLength - 1).trimEnd()}…`;
+}
+
+export function importTagFor(importId: string, vendor?: string | null): string {
+  const vendorSlug =
+    String(vendor ?? "import")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 24) || "import";
+  const suffix =
+    importId
+      .replace(/^import[_-]?/i, "")
+      .replace(/[^a-zA-Z0-9]/g, "")
+      .slice(0, 8)
+      .toLowerCase() || "batch";
+  return `import-${vendorSlug}-${suffix}`;
+}
+
 export function parseJSON(value: string | null): JsonObject | null {
   if (!value) return null;
 

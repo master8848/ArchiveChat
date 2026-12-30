@@ -79,10 +79,13 @@ import {
   dataUriToImage,
   extFromMime,
   extractPartImageDataUri,
+  importTagFor,
+  isPlaceholderTitle,
   newId,
   parseJSON,
   parseTimestamp,
   stringifyValue,
+  titleFromText,
   yieldToEventLoop,
 } from "../core/util";
 import { runLibraryCleanup } from "./cleanup-service";
@@ -362,9 +365,12 @@ function rowToProject(row: ProjectRow): Project {
     id: row.id,
     name: row.name,
     worktree: row.worktree,
+    parentId: row.parentId ?? null,
     iconColor: row.iconColor,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+    adapter: row.adapter ?? null,
+    sourceId: row.sourceId ?? null,
     ...(vendorMeta ? { vendorMeta } : {}),
     ...(row.logicalId ? { logicalId: row.logicalId } : {}),
     ...(parseJSON(row.provenanceJson) ? { provenance: parseJSON(row.provenanceJson) as JsonObject } : {}),
@@ -398,9 +404,31 @@ function rowToSession(
     starred: row.starred === 1,
     pinned: row.pinned === 1,
     ...(parseJSON(row.provenanceJson) ? { provenance: parseJSON(row.provenanceJson) as JsonObject } : {}),
+    importId: row.importId ?? null,
     projectName: project?.name ?? null,
     projectWorktree: project?.worktree ?? null,
   };
+}
+
+function canonicalTextFromMessage(message: CanonicalMessage): string | null {
+  for (const part of message.parts ?? []) {
+    const record = part as unknown as JsonObject;
+    if (record.type !== "text") continue;
+    if (typeof record.text === "string" && record.text.trim()) return record.text;
+  }
+  return null;
+}
+
+function canonicalTitleFor(session: CanonicalSession, messages: CanonicalMessage[]): string | null {
+  if (!isPlaceholderTitle(session.title)) return session.title ?? null;
+  const userMessage = messages.find(
+    (message) => String(message.role ?? "").toLowerCase() === "user",
+  );
+  if (userMessage) {
+    const fromPart = titleFromText(canonicalTextFromMessage(userMessage));
+    if (fromPart) return fromPart;
+  }
+  return titleFromText(session.summary) ?? session.title ?? null;
 }
 
 function rowToEvent(row: EventRow): SessionEvent {
@@ -570,14 +598,14 @@ function buildSessionRows(
     idMap.set(entry.session.id, `${packId}:ses:${entry.session.id}`);
   }
   const importedAt = new Date().toISOString();
-  const rows: SessionInsert[] = entries.map(({ session }) => ({
+  const rows: SessionInsert[] = entries.map(({ session, messages }) => ({
     id: idMap.get(session.id) ?? `${packId}:ses:${session.id}`,
     packId,
     projectId: session.projectId ? (projectIdMap.get(session.projectId) ?? null) : null,
     parentId: session.parentId ? (idMap.get(session.parentId) ?? session.parentId) : null,
     parentCallId: session.parentCallId ?? null,
     relation: session.relation ?? null,
-    title: session.title ?? null,
+    title: canonicalTitleFor(session, messages),
     summary: session.summary ?? null,
     directory: session.directory ?? null,
     status: session.status ?? null,
@@ -815,6 +843,7 @@ type RawSessionJoinRow = {
   starred?: number | null;
   pinned?: number | null;
   provenance_json?: string | null;
+  import_id?: string | null;
   project_name: string | null;
   project_worktree: string | null;
 };
@@ -843,6 +872,7 @@ function rawJoinRowToSession(row: RawSessionJoinRow): Session {
     starred: row.starred === 1,
     pinned: row.pinned === 1,
     ...(parseJSON(row.provenance_json ?? null) ? { provenance: parseJSON(row.provenance_json ?? null) as JsonObject } : {}),
+    importId: row.import_id ?? null,
     projectName: row.project_name ?? null,
     projectWorktree: row.project_worktree ?? null,
   };
@@ -879,6 +909,45 @@ export class DrizzleLibraryStore implements LibraryStore {
     migrate(this.db, { migrationsFolder });
     ensureFtsTables(this.sqlite);
     this.seedBuiltinPresets();
+    this.backfillImportTags();
+  }
+
+  private backfillImportTags(): void {
+    const flag = this.db
+      .select({ key: schema.settings.key })
+      .from(schema.settings)
+      .where(eq(schema.settings.key, "import_tags_backfilled_v1"))
+      .get();
+    if (flag) return;
+    const sessionColumns = this.sqlite.query("PRAGMA table_info(sessions)").all() as Array<{
+      name: string;
+    }>;
+    if (!sessionColumns.some((column) => column.name === "import_id")) return;
+    const rows = this.sqlite
+      .query(
+        `SELECT id, logical_id, vendor, import_id FROM sessions WHERE import_id IS NOT NULL AND trim(import_id) <> ''`,
+      )
+      .all() as Array<{
+      id: string;
+      logical_id: string | null;
+      vendor: string;
+      import_id: string;
+    }>;
+    this.sqlite.transaction(() => {
+      for (const row of rows) {
+        const logicalId = row.logical_id ?? `${row.vendor}:${row.id}`;
+        this.attachSessionTag(logicalId, importTagFor(row.import_id, row.vendor));
+      }
+      this.db
+        .insert(schema.settings)
+        .values({
+          key: "import_tags_backfilled_v1",
+          value: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        })
+        .onConflictDoNothing()
+        .run();
+    })();
   }
 
   private seedBuiltinPresets(): void {
@@ -983,7 +1052,59 @@ export class DrizzleLibraryStore implements LibraryStore {
       const meta = this.metadataFor(logicalId, undefined, tags);
       if (meta) metadataMap.set(logicalId, meta);
     }
-    return sessions.map((session) => this.applyMetaToSession(session, metadataMap));
+    const sessionIds = Array.from(new Set(sessions.map((session) => session.id)));
+    const sizeMap = new Map<string, number>();
+    if (sessionIds.length) {
+      const placeholders = sessionIds.map(() => "?").join(",");
+      const sizeRows = this.sqlite
+        .query(
+          `SELECT session_id AS session_id,
+                  CAST(COALESCE(SUM(
+                    COALESCE(LENGTH(CAST(text_content AS BLOB)), 0) +
+                    COALESCE(LENGTH(CAST(data_json AS BLOB)), 0)
+                  ), 0) AS INTEGER) AS bytes
+           FROM parts
+           WHERE session_id IN (${placeholders})
+           GROUP BY session_id`,
+        )
+        .all(...sessionIds) as Array<{ session_id: string; bytes: number }>;
+      for (const row of sizeRows) {
+        sizeMap.set(row.session_id, Number(row.bytes) || 0);
+      }
+    }
+    return sessions.map((session) => {
+      let resolved = session;
+      if (isPlaceholderTitle(resolved.title)) {
+        const fallback = this.lookupSessionTitle(resolved.id);
+        if (fallback) resolved = { ...resolved, title: fallback };
+      }
+      return {
+        ...this.applyMetaToSession(resolved, metadataMap),
+        byteSize: sizeMap.get(resolved.id) ?? 0,
+      };
+    });
+  }
+
+  private lookupSessionTitle(sessionId: string): string | null {
+    try {
+      const row = this.sqlite
+        .query(
+          `SELECT p.text_content AS text
+           FROM messages m
+           INNER JOIN parts p ON p.message_id = m.id
+           WHERE m.session_id = ?
+             AND lower(coalesce(m.role, '')) = 'user'
+             AND p.type = 'text'
+             AND p.text_content IS NOT NULL
+             AND trim(p.text_content) <> ''
+           ORDER BY m.ordinal ASC, p.ordinal ASC
+           LIMIT 1`,
+        )
+        .get(sessionId) as { text: string | null } | null;
+      return titleFromText(row?.text);
+    } catch {
+      return null;
+    }
   }
 
   private applyMetaToSession(session: Session, metadataMap: Map<string, LibrarySessionMetadata>): Session {
@@ -1140,6 +1261,30 @@ export class DrizzleLibraryStore implements LibraryStore {
         .onConflictDoNothing()
         .run();
     }
+  }
+
+  private ensureTagSync(name: string): string {
+    const existing = this.db
+      .select({ id: schema.tags.id })
+      .from(schema.tags)
+      .where(eq(schema.tags.name, name))
+      .get();
+    if (existing) return existing.id;
+    const id = newId("tag");
+    this.db
+      .insert(schema.tags)
+      .values({ id, name, color: null, createdAt: new Date().toISOString() })
+      .run();
+    return id;
+  }
+
+  private attachSessionTag(logicalId: string, name: string): void {
+    const tagId = this.ensureTagSync(name);
+    this.db
+      .insert(schema.sessionTags)
+      .values({ tagId, logicalSessionId: logicalId, createdAt: new Date().toISOString() })
+      .onConflictDoNothing()
+      .run();
   }
 
   async deletePack(
@@ -1549,7 +1694,34 @@ export class DrizzleLibraryStore implements LibraryStore {
       .from(schema.projects)
       .orderBy(desc(schema.projects.updatedAt), asc(schema.projects.name))
       .all();
-    return rows.map(rowToProject);
+    const statsRows = this.sqlite
+      .query(
+        `SELECT s.project_id AS project_id,
+                COUNT(DISTINCT s.id) AS session_count,
+                CAST(COALESCE(SUM(
+                  COALESCE(LENGTH(CAST(p.text_content AS BLOB)), 0) +
+                  COALESCE(LENGTH(CAST(p.data_json AS BLOB)), 0)
+                ), 0) AS INTEGER) AS bytes
+         FROM sessions s
+         LEFT JOIN parts p ON p.session_id = s.id
+         WHERE s.project_id IS NOT NULL
+         GROUP BY s.project_id`,
+      )
+      .all() as Array<{ project_id: string; session_count: number; bytes: number }>;
+    const statsMap = new Map(
+      statsRows.map((row) => [
+        row.project_id,
+        { sessionCount: Number(row.session_count) || 0, byteSize: Number(row.bytes) || 0 },
+      ]),
+    );
+    return rows.map((row) => {
+      const stats = statsMap.get(row.id);
+      return {
+        ...rowToProject(row),
+        sessionCount: stats?.sessionCount ?? 0,
+        byteSize: stats?.byteSize ?? 0,
+      };
+    });
   }
 
   async getProject(id: string): Promise<Project | null> {
@@ -2000,6 +2172,7 @@ export class DrizzleLibraryStore implements LibraryStore {
       id: row.id,
       name: row.name,
       pinned: row.pinned === 1,
+      parentId: row.parentId ?? null,
       items,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
@@ -2053,14 +2226,20 @@ export class DrizzleLibraryStore implements LibraryStore {
     );
   }
 
-  async createSavedList(input: { name: string; pinned?: boolean }): Promise<SavedListRecord> {
+  async createSavedList(input: {
+    name: string;
+    pinned?: boolean;
+    parentId?: string | null;
+  }): Promise<SavedListRecord> {
     const name = input.name.trim();
     if (!name) throw new Error("List name is required");
+    const parentId = this.resolveSavedListParent(input.parentId ?? null, null);
     const now = new Date().toISOString();
     const row = {
       id: newId("list"),
       name,
       pinned: input.pinned ? 1 : 0,
+      parentId,
       createdAt: now,
       updatedAt: now,
     };
@@ -2070,7 +2249,7 @@ export class DrizzleLibraryStore implements LibraryStore {
 
   async updateSavedList(
     id: string,
-    patch: { name?: string; pinned?: boolean },
+    patch: { name?: string; pinned?: boolean; parentId?: string | null },
   ): Promise<SavedListRecord | null> {
     const existing = this.db
       .select()
@@ -2080,16 +2259,61 @@ export class DrizzleLibraryStore implements LibraryStore {
     if (!existing) return null;
     const name = patch.name === undefined ? existing.name : patch.name.trim();
     if (!name) throw new Error("List name is required");
+    const parentId =
+      patch.parentId === undefined
+        ? (existing.parentId ?? null)
+        : this.resolveSavedListParent(patch.parentId, id);
     this.db
       .update(schema.savedLists)
       .set({
         name,
         pinned: patch.pinned === undefined ? existing.pinned : patch.pinned ? 1 : 0,
+        parentId,
         updatedAt: new Date().toISOString(),
       })
       .where(eq(schema.savedLists.id, id))
       .run();
     return this.savedListById(id);
+  }
+
+  private resolveSavedListParent(
+    rawParentId: string | null | undefined,
+    listId: string | null,
+  ): string | null {
+    const parentId =
+      typeof rawParentId === "string" && rawParentId.trim()
+        ? rawParentId.trim()
+        : null;
+    if (!parentId) return null;
+    if (listId && parentId === listId) {
+      throw new Error("A list cannot be its own parent");
+    }
+    const parent = this.db
+      .select()
+      .from(schema.savedLists)
+      .where(eq(schema.savedLists.id, parentId))
+      .get();
+    if (!parent) throw new Error("Parent list not found");
+    if (listId) {
+      let cursor: string | null = parent.parentId ?? null;
+      const seen = new Set<string>([parentId]);
+      while (cursor) {
+        if (cursor === listId) {
+          throw new Error("List hierarchy cannot contain a cycle");
+        }
+        if (seen.has(cursor)) {
+          throw new Error("List hierarchy cannot contain a cycle");
+        }
+        seen.add(cursor);
+        const ancestor = this.db
+          .select({ parentId: schema.savedLists.parentId })
+          .from(schema.savedLists)
+          .where(eq(schema.savedLists.id, cursor))
+          .get();
+        cursor = ancestor?.parentId ?? null;
+      }
+    }
+    return parentId;
   }
 
   async deleteSavedList(id: string): Promise<boolean> {
@@ -2099,6 +2323,11 @@ export class DrizzleLibraryStore implements LibraryStore {
       .where(eq(schema.savedLists.id, id))
       .get();
     if (!existing) return false;
+    this.db
+      .update(schema.savedLists)
+      .set({ parentId: existing.parentId ?? null })
+      .where(eq(schema.savedLists.parentId, id))
+      .run();
     this.db.delete(schema.savedListItems).where(eq(schema.savedListItems.listId, id)).run();
     this.db.delete(schema.savedLists).where(eq(schema.savedLists.id, id)).run();
     return true;
@@ -2937,9 +3166,12 @@ export class DrizzleLibraryStore implements LibraryStore {
         parts: number;
         assets: number;
       };
+      const existingLogicalId =
+        existing.logicalId ?? input.session.logicalId ?? `${input.session.vendor}:${input.session.id}`;
+      this.attachSessionTag(existingLogicalId, importTagFor(importId, existing.vendor));
       return {
         sessionId: existing.id,
-        logicalId: existing.logicalId ?? input.session.logicalId ?? `${input.session.vendor}:${input.session.id}`,
+        logicalId: existingLogicalId,
         messageCount: Number(counts.messages ?? 0),
         partCount: Number(counts.parts ?? 0),
         assetCount: Number(counts.assets ?? 0),
@@ -3038,7 +3270,7 @@ export class DrizzleLibraryStore implements LibraryStore {
       parentId,
       parentCallId: input.session.parentCallId ?? null,
       relation: input.session.relation ?? null,
-      title: input.session.title ?? null,
+      title: canonicalTitleFor(input.session, input.messages ?? []),
       summary: input.session.summary ?? null,
       directory: input.session.directory ?? null,
       status: input.session.status ?? null,
@@ -3098,6 +3330,7 @@ export class DrizzleLibraryStore implements LibraryStore {
           this.db.insert(schema.parts).values(chunk).run();
         });
         this.seedSessionMetadata([sessionRow]);
+        this.attachSessionTag(logicalId, importTagFor(importId, sessionRow.vendor));
         this.refreshPackCounts(packId);
       })();
     } catch (error) {
@@ -3389,7 +3622,12 @@ export class DrizzleLibraryStore implements LibraryStore {
     );
   }
 
-  private createManualProject(name: string, worktree: string): ProjectRow {
+  private createManualProject(
+    name: string,
+    worktree: string,
+    parentId: string | null = null,
+    source?: string | null,
+  ): ProjectRow {
     const id = newId("proj");
     const now = Date.now();
     const effectiveWorktree = worktree.trim() || name.trim();
@@ -3400,17 +3638,216 @@ export class DrizzleLibraryStore implements LibraryStore {
       logicalId: `manual:${effectiveWorktree.toLowerCase() || id}`,
       name: name.trim() || effectiveWorktree,
       worktree: effectiveWorktree,
+      parentId,
       iconColor: null,
       createdAt: now,
       updatedAt: now,
       vendorMetaJson: null,
       adapter: "manual",
       sourceId: null,
-      provenanceJson: serializeJson({ origin: "manual", createdBy: "library" }),
+      provenanceJson: serializeJson({
+        origin: "manual",
+        createdBy: "library",
+        ...(source ? { source } : {}),
+      }),
       metadataJson: null,
     };
     this.db.insert(schema.projects).values(row).run();
     return this.db.select().from(schema.projects).where(eq(schema.projects.id, id)).get()!;
+  }
+
+  async createLibraryProject(input: {
+    name: string;
+    parentId?: string | null;
+    worktree?: string;
+    source?: string | null;
+  }): Promise<Project> {
+    const name = input.name.trim();
+    if (!name) throw new Error("Project name is required");
+    const parentId = input.parentId?.trim() || null;
+    if (parentId) {
+      const parent = this.db
+        .select({ id: schema.projects.id })
+        .from(schema.projects)
+        .where(eq(schema.projects.id, parentId))
+        .get();
+      if (!parent) throw new Error("Parent project not found");
+    }
+    const row = this.createManualProject(
+      name,
+      input.worktree?.trim() || name,
+      parentId,
+      input.source ?? null,
+    );
+    return rowToProject(row);
+  }
+
+  async updateLibraryProject(
+    projectId: string,
+    patch: { name?: string; parentId?: string | null },
+  ): Promise<Project | null> {
+    const id = projectId.trim();
+    if (!id) return null;
+    const existing = this.db
+      .select()
+      .from(schema.projects)
+      .where(eq(schema.projects.id, id))
+      .get();
+    if (!existing) return null;
+    const name = patch.name === undefined ? existing.name : patch.name.trim();
+    if (!name) throw new Error("Project name is required");
+    let parentId = existing.parentId ?? null;
+    if (patch.parentId !== undefined) {
+      const nextParentId = patch.parentId?.trim() || null;
+      if (nextParentId) {
+        if (nextParentId === id) {
+          throw new Error("A project cannot be nested inside itself");
+        }
+        let cursor: string | null = nextParentId;
+        const seen = new Set<string>();
+        while (cursor) {
+          if (cursor === id) {
+            throw new Error("A project cannot be nested inside its own subproject");
+          }
+          if (seen.has(cursor)) break;
+          seen.add(cursor);
+          const parentRow = this.db
+            .select({ parentId: schema.projects.parentId })
+            .from(schema.projects)
+            .where(eq(schema.projects.id, cursor))
+            .get();
+          if (!parentRow) throw new Error("Parent project not found");
+          cursor = parentRow.parentId ?? null;
+        }
+      }
+      parentId = nextParentId;
+    }
+    this.db
+      .update(schema.projects)
+      .set({ name, parentId, updatedAt: Date.now() })
+      .where(eq(schema.projects.id, id))
+      .run();
+    return this.getProject(id);
+  }
+
+  async deleteLibraryProject(
+    projectId: string,
+    options: {
+      mode?: "delete" | "move";
+      moveToProjectId?: string | null;
+      source?: string | null;
+    } = {},
+  ): Promise<{
+    deletedProjects: number;
+    deletedSessions: number;
+    movedSessions: number;
+    targetProjectId: string | null;
+  } | null> {
+    const key = projectId.trim();
+    if (!key) return null;
+    let root = this.db
+      .select()
+      .from(schema.projects)
+      .where(eq(schema.projects.id, key))
+      .get();
+    if (!root) {
+      root = this.db
+        .select()
+        .from(schema.projects)
+        .where(or(eq(schema.projects.logicalId, key), eq(schema.projects.name, key))!)
+        .get();
+    }
+    if (!root) return null;
+    const allRows = this.db
+      .select({ id: schema.projects.id, parentId: schema.projects.parentId })
+      .from(schema.projects)
+      .all();
+    const childrenByParent = new Map<string, string[]>();
+    for (const row of allRows) {
+      if (!row.parentId) continue;
+      const list = childrenByParent.get(row.parentId) ?? [];
+      list.push(row.id);
+      childrenByParent.set(row.parentId, list);
+    }
+    const subtree = new Set<string>([root.id]);
+    const queue = [root.id];
+    while (queue.length) {
+      const current = queue.shift() as string;
+      for (const child of childrenByParent.get(current) ?? []) {
+        if (!subtree.has(child)) {
+          subtree.add(child);
+          queue.push(child);
+        }
+      }
+    }
+    const projectIds = Array.from(subtree);
+    const sessionRows = this.db
+      .select({ id: schema.sessions.id })
+      .from(schema.sessions)
+      .where(inArray(schema.sessions.projectId, projectIds))
+      .all();
+    const sessionIds = sessionRows.map((row) => row.id);
+    const mode = options.mode === "move" ? "move" : "delete";
+    let deletedSessions = 0;
+    let movedSessions = 0;
+    let targetProjectId: string | null = null;
+    if (mode === "delete") {
+      if (sessionIds.length) {
+        const removed = await this.deleteSessions(sessionIds);
+        deletedSessions = removed.removedSessions;
+      }
+    } else {
+      const parentTarget =
+        root.parentId && root.parentId.trim() && !subtree.has(root.parentId)
+          ? root.parentId
+          : null;
+      const requestedTarget = options.moveToProjectId?.trim() || parentTarget;
+      if (requestedTarget) {
+        const target = this.db
+          .select({ id: schema.projects.id })
+          .from(schema.projects)
+          .where(eq(schema.projects.id, requestedTarget))
+          .get();
+        if (target && !subtree.has(target.id)) targetProjectId = target.id;
+      }
+      if (!targetProjectId) {
+        const existingDefault = this.db
+          .select()
+          .from(schema.projects)
+          .where(eq(schema.projects.name, "No project"))
+          .all()
+          .find((row) => !subtree.has(row.id));
+        if (existingDefault) {
+          targetProjectId = existingDefault.id;
+        } else {
+          const row = this.createManualProject(
+            "No project",
+            "No project",
+            null,
+            options.source ?? null,
+          );
+          targetProjectId = row.id;
+        }
+      }
+      if (sessionIds.length && targetProjectId) {
+        this.db
+          .update(schema.sessions)
+          .set({ projectId: targetProjectId })
+          .where(inArray(schema.sessions.projectId, projectIds))
+          .run();
+        movedSessions = this.lastChanges();
+      }
+    }
+    this.db
+      .delete(schema.projects)
+      .where(inArray(schema.projects.id, projectIds))
+      .run();
+    return {
+      deletedProjects: projectIds.length,
+      deletedSessions,
+      movedSessions,
+      targetProjectId,
+    };
   }
 
   async moveSessionProject(
@@ -3958,6 +4395,8 @@ export class DrizzleLibraryStore implements LibraryStore {
     let includeTrashed = Boolean(req.includeTrashed);
     let includePurged = Boolean(req.includePurged);
     const projectTerms: string[] = [];
+    const chatTitleTerms: string[] = [];
+    const importIds = new Set<string>();
 
     for (const token of req.tokens ?? []) {
       if (!token || typeof token !== "object") continue;
@@ -3969,6 +4408,10 @@ export class DrizzleLibraryStore implements LibraryStore {
       else if (key === "provider") providers.add(value);
       else if (key === "vendor") vendors.add(value);
       else if (key === "project") projectTerms.push(value);
+      else if (key === "chattitle" || key === "chat_title" || key === "title") {
+        chatTitleTerms.push(value);
+      }
+      else if (key === "import" || key === "batch") importIds.add(value);
       else if (key === "before") before = before ?? value;
       else if (key === "after") after = after ?? value;
       else if (key === "is") {
@@ -4020,6 +4463,23 @@ export class DrizzleLibraryStore implements LibraryStore {
       const pattern = `%${escapeLikePattern(term.toLowerCase())}%`;
       conditions.push(
         sql`(lower(COALESCE(${schema.projects.name}, '')) LIKE ${pattern} ESCAPE '\\' OR lower(COALESCE(${schema.projects.worktree}, '')) LIKE ${pattern} ESCAPE '\\' OR lower(COALESCE(${schema.projects.logicalId}, '')) LIKE ${pattern} ESCAPE '\\')`,
+      );
+    }
+    for (const term of chatTitleTerms) {
+      const pattern = `%${escapeLikePattern(term.toLowerCase())}%`;
+      conditions.push(
+        sql`lower(COALESCE(${schema.sessions.title}, '')) LIKE ${pattern} ESCAPE '\\'`,
+      );
+    }
+    if (importIds.size) {
+      const list = Array.from(importIds);
+      conditions.push(
+        or(
+          ...list.map((value) => {
+            const pattern = `%${escapeLikePattern(value.toLowerCase())}%`;
+            return sql`lower(COALESCE(${schema.sessions.importId}, '')) LIKE ${pattern} ESCAPE '\\'`;
+          }),
+        )!,
       );
     }
     if (providers.size) {

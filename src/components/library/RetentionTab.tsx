@@ -9,6 +9,7 @@ import {
 import { formatBytes, formatShortDate } from '../../utils/format';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useAppController } from '../../state/app-controller';
 import {
   errorMessage,
   JsonBlock,
@@ -18,6 +19,7 @@ import {
 
 export function RetentionTab() {
   const queryClient = useQueryClient();
+  const { confirm } = useAppController();
   const retentionQuery = useQuery({ queryKey: ['retention'], queryFn: getRetention });
   const [days, setDays] = useState('7');
   const [message, setMessage] = useState<string | null>(null);
@@ -96,14 +98,15 @@ export function RetentionTab() {
             variant="destructive"
             size="sm"
             disabled={cleanupMutation.isPending}
-            onClick={() => {
-              if (
-                window.confirm(
-                  'Purge expired backup packs from the library?\n\nTarget packs referenced by eviction audits are kept.'
-                )
-              ) {
-                cleanupMutation.mutate();
-              }
+            onClick={async () => {
+              const ok = await confirm({
+                title: 'Purge expired backup packs?',
+                description:
+                  'This removes expired backup packs from the library. Target packs referenced by eviction audits are kept.',
+                confirmLabel: 'Purge packs',
+                destructive: true,
+              });
+              if (ok) cleanupMutation.mutate();
             }}
           >
             <Trash2 className="h-3.5 w-3.5" />

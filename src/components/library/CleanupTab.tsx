@@ -13,6 +13,7 @@ import {
 import type { CleanupPreview } from '../../types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useAppController } from '../../state/app-controller';
 import {
   Select,
   SelectContent,
@@ -115,6 +116,7 @@ function PreviewSummary({ preview }: { preview: CleanupPreview }) {
 
 export function CleanupTab() {
   const queryClient = useQueryClient();
+  const { confirm } = useAppController();
   const presetsQuery = useQuery({ queryKey: ['cleanup-presets'], queryFn: getCleanupPresets });
   const archivesQuery = useQuery({ queryKey: ['archives'], queryFn: getArchives });
   const presets = useMemo(() => presetsQuery.data ?? [], [presetsQuery.data]);
@@ -208,7 +210,18 @@ export function CleanupTab() {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1 text-xs">
             <span className="block font-medium text-[var(--cv-ink-muted)]">Library batch</span>
-            <Select value={packId} onValueChange={setPackId}>
+            <Select
+              value={packId}
+              items={{
+                [ALL_LIBRARY]: 'All Library sessions',
+                ...Object.fromEntries(
+                  packs.map((pack) => [pack.id, pack.filename ?? pack.id])
+                ),
+              }}
+              onValueChange={(value) => {
+                if (value) setPackId(value);
+              }}
+            >
               <SelectTrigger aria-label="Library batch" className="h-8 w-full text-xs">
                 <SelectValue />
               </SelectTrigger>
@@ -226,7 +239,18 @@ export function CleanupTab() {
             <span className="block font-medium text-[var(--cv-ink-muted)]">Preset</span>
             <Select
               value={presetId || NONE_VALUE}
-              onValueChange={(value) => setPresetId(value === NONE_VALUE ? '' : value)}
+              items={{
+                [NONE_VALUE]: 'Custom rules',
+                ...Object.fromEntries(
+                  presets.map((preset) => [
+                    preset.id,
+                    `${preset.name}${preset.builtin ? ' (built-in)' : ''}`,
+                  ])
+                ),
+              }}
+              onValueChange={(value) => {
+                if (value) setPresetId(value === NONE_VALUE ? '' : value);
+              }}
             >
               <SelectTrigger aria-label="Cleanup preset" className="h-8 w-full text-xs">
                 <SelectValue />
@@ -259,10 +283,15 @@ export function CleanupTab() {
                 <Button
                   variant="ghost"
                   size="xs"
-                  onClick={() => {
-                    if (window.confirm(`Delete cleanup preset "${selectedPreset.name}"?`)) {
-                      deletePresetMutation.mutate(selectedPreset.id);
-                    }
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: `Delete cleanup preset "${selectedPreset.name}"?`,
+                      description:
+                        'This removes the saved cleanup preset from the Library. This cannot be undone.',
+                      confirmLabel: 'Delete preset',
+                      destructive: true,
+                    });
+                    if (ok) deletePresetMutation.mutate(selectedPreset.id);
                   }}
                   className="text-[11px] text-[var(--cv-danger)] hover:text-[var(--cv-danger)]"
                 >
@@ -311,10 +340,14 @@ export function CleanupTab() {
             variant="default"
             size="sm"
             disabled={busy}
-            onClick={() => {
-              const ok = window.confirm(
-                'Apply cleanup in place to Library sessions?\n\nThis modifies Library rows directly. Original vendor sources are never modified and no new pack is created.'
-              );
+            onClick={async () => {
+              const ok = await confirm({
+                title: 'Apply cleanup in place?',
+                description:
+                  'This modifies Library rows directly. Original vendor sources are never modified and no new pack is created.',
+                confirmLabel: 'Apply cleanup',
+                destructive: true,
+              });
               if (!ok) return;
               applyMutation.mutate();
             }}

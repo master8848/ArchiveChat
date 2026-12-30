@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import { normalizeVendorName } from "../server/adapters/index";
 import { startServer } from "../server/app";
 import { StoreError } from "../server/core/registry";
+import { ensurePortAvailable } from "../server/port-conflict";
 import { createStartupSources } from "../server/startup";
 
 const { values } = parseArgs({
@@ -25,10 +26,10 @@ const { values } = parseArgs({
 
 if (values.help) {
   console.log(`
-  opencode-viewer — Browse local AI coding sessions across vendors
+  archive-chat — Browse local AI coding sessions across vendors
 
   Usage:
-    bunx opencode-viewer [options]
+    bunx archive-chat [options]
 
   Options:
     -p, --port <port>      Port to listen on (default: 3456)
@@ -55,6 +56,7 @@ if (values.help) {
 }
 
 const port = Number(values.port ?? process.env.OCV_PORT) || 3456;
+await ensurePortAvailable(port);
 const rawVendor =
   (values.vendor as string | undefined) ??
   (values.schema ? `v${String(values.schema).replace(/^v/i, "")}` : undefined) ??

@@ -1,5 +1,6 @@
 import type {
   Chat,
+  Message,
   ParsedFilterToken,
   PartClass,
   QuarantineEntry,
@@ -10,16 +11,100 @@ import type {
   TagMatchMode,
 } from '../types/vault';
 
+const PLACEHOLDER_TITLES = new Set([
+  '',
+  'untitled',
+  'untitled session',
+  'untitled conversation',
+  'new session',
+  'new chat',
+]);
+
+export function isPlaceholderTitle(title: string | null | undefined): boolean {
+  return PLACEHOLDER_TITLES.has(String(title ?? '').trim().toLowerCase());
+}
+
+export function titleFromText(text: string | null | undefined, maxLength = 90): string | null {
+  const line =
+    String(text ?? '')
+      .split(/\r?\n/)
+      .map((part) => part.trim())
+      .find((part) => part.length > 0) ?? '';
+  if (!line) return null;
+  if (line.length <= maxLength) return line;
+  return `${line.slice(0, maxLength - 1).trimEnd()}…`;
+}
+
+export function titleFromMessages(messages: Message[]): string | null {
+  for (const message of messages) {
+    if (message.role !== 'user') continue;
+    for (const part of message.parts) {
+      if (part.state !== 'live' || part.class !== 'text') continue;
+      const candidate = titleFromText(part.content);
+      if (candidate) return candidate;
+    }
+  }
+  return null;
+}
+
+export function importTagFromId(importId: string, vendor?: string | null): string {
+  const vendorSlug =
+    String(vendor ?? 'import')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 24) || 'import';
+  const suffix =
+    importId
+      .replace(/^import[_-]?/i, '')
+      .replace(/[^a-zA-Z0-9]/g, '')
+      .slice(0, 8)
+      .toLowerCase() || 'batch';
+  return `import-${vendorSlug}-${suffix}`;
+}
+
 export const SOURCE_LABELS: Record<SourcePlatform, string> = {
   claude_code: 'Claude Code',
   opencode: 'OpenCode',
   codex: 'Codex',
   pi: 'Pi',
   jcode: 'Jcode',
+  antigravity: 'Antigravity',
   claude: 'Claude',
   chatgpt: 'ChatGPT',
   gemini: 'Gemini',
 };
+
+export function sourcePlatformFor(value: string | null | undefined): SourcePlatform | null {
+  const candidate = String(value ?? '').trim().toLowerCase();
+  if (!candidate) return null;
+  if (candidate.includes('opencode')) return 'opencode';
+  if (candidate.includes('antigravity') || candidate === 'agy') return 'antigravity';
+  if (candidate.includes('jcode') || candidate.includes('j-code')) return 'jcode';
+  if (
+    candidate.includes('claude-code') ||
+    candidate.includes('claude_code') ||
+    candidate.includes('claudecode')
+  ) {
+    return 'claude_code';
+  }
+  if (candidate.includes('codex')) return 'codex';
+  if (candidate.includes('claude')) return 'claude';
+  if (candidate.includes('chatgpt') || candidate.includes('openai')) return 'chatgpt';
+  if (candidate.includes('gemini')) return 'gemini';
+  if (/^pi($|[-_: ])/.test(candidate) || candidate.includes('pi-coding')) return 'pi';
+  return null;
+}
+
+export function sourceDisplayLabel(
+  value: string | null | undefined,
+  fallback?: string | null
+): string {
+  const platform = sourcePlatformFor(value);
+  if (platform) return SOURCE_LABELS[platform];
+  const clean = String(fallback ?? value ?? '').trim();
+  return clean || 'Source';
+}
 
 export const SOURCE_KEYS: Record<string, SourcePlatform> = {
   'claude-code': 'claude_code',
@@ -29,6 +114,8 @@ export const SOURCE_KEYS: Record<string, SourcePlatform> = {
   codex: 'codex',
   pi: 'pi',
   jcode: 'jcode',
+  antigravity: 'antigravity',
+  agy: 'antigravity',
   claude: 'claude',
   chatgpt: 'chatgpt',
   gemini: 'gemini',
@@ -40,6 +127,7 @@ export const SOURCE_SLUG: Record<SourcePlatform, string> = {
   codex: 'codex',
   pi: 'pi',
   jcode: 'jcode',
+  antigravity: 'antigravity',
   claude: 'claude',
   chatgpt: 'chatgpt',
   gemini: 'gemini',
@@ -59,6 +147,7 @@ export const CODING_PROVIDERS = new Set<SourcePlatform>([
   'codex',
   'pi',
   'jcode',
+  'antigravity',
 ]);
 
 export function formatBytes(bytes: number): string {
@@ -124,6 +213,10 @@ export function getChatByteTotals(chat: Chat): {
   }
 
   return { raw, compressed, liveRaw, partCount, classes, stubCount, prunedCount };
+}
+
+export function getChatSizeBytes(chat: Chat): number {
+  return chat.size_bytes ?? getChatByteTotals(chat).compressed;
 }
 
 export function compressionRatio(raw: number, compressed: number): string {
@@ -196,6 +289,11 @@ export function chatMatchesFilters(
   for (const tok of tokens) {
     const val = tok.value.toLowerCase();
     if (tok.key === 'provider' || tok.key === 'tag') continue;
+    if (tok.key === 'import') {
+      const chatImport = (chat.import_id ?? '').toLowerCase();
+      if (!chatImport || !chatImport.includes(val)) return { matched: false };
+      continue;
+    }
     if (tok.key === 'excludeTag') {
       if (chat.import_tags.some((t) => t.toLowerCase() === val)) {
         return { matched: false };
@@ -214,6 +312,8 @@ export function chatMatchesFilters(
       const proj = chat.project_name.toLowerCase();
       const ws = (chat.workspace_path ?? '').toLowerCase();
       if (!proj.includes(val) && !ws.includes(val)) return { matched: false };
+    } else if (tok.key === 'chatTitle') {
+      if (!chat.title.toLowerCase().includes(val)) return { matched: false };
     } else if (tok.key === 'tier') {
       if (chat.tier !== val) return { matched: false };
     } else if (tok.key === 'is') {
@@ -258,6 +358,7 @@ export function chatMatchesFilters(
   const metaHaystack = [
     chat.title,
     chat.chat_id,
+    chat.import_id ?? '',
     chat.project_name,
     chat.workspace_path ?? '',
     chat.note ?? '',

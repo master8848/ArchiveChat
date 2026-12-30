@@ -85,7 +85,10 @@ export interface Chat {
   import_id?: string;
   import_tags: string[];
   created_at: string;
+  updated_at?: string;
   imported_at: string;
+  size_bytes?: number;
+  parent_id?: string | null;
   tier: ChatTier;
   hidden: boolean;
   trashed: boolean;
@@ -157,13 +160,62 @@ export interface SnackbarItem {
   onAction?: () => void;
 }
 
+export interface ConfirmDialogOption {
+  id: string;
+  label: string;
+  description?: string;
+}
+
 export interface ConfirmDialogConfig {
   title: string;
   description: string;
   detailNote?: string;
   confirmLabel: string;
   destructive?: boolean;
-  onConfirm: () => void;
+  options?: ConfirmDialogOption[];
+  defaultOptionId?: string;
+  onConfirm: (optionId?: string) => void;
+}
+
+export interface ConfirmOptions {
+  title: string;
+  description: string;
+  detailNote?: string;
+  confirmLabel?: string;
+  destructive?: boolean;
+  options?: ConfirmDialogOption[];
+  defaultOptionId?: string;
+}
+
+export interface UiPreferences {
+  theme?: ThemeMode;
+  themePreset?: ThemePreset;
+  themeRadius?: ThemeRadius;
+  railSide?: RailSide;
+  chatLayout?: ChatLayoutMode;
+}
+
+export type WorkspaceTabKind = 'chat' | 'search' | 'lists' | 'import';
+
+export interface SearchTabState {
+  tokens: ParsedFilterToken[];
+  freeText: string;
+  tagMatchMode: TagMatchMode;
+  searchScope: SearchScope;
+  searchRole: SearchRole;
+}
+
+export interface WorkspaceTab {
+  /** Stable identifier for callbacks; chat tabs use the chat id for backwards compatibility. */
+  chatId: string;
+  title: string;
+  source?: SourcePlatform;
+  /** Optional tab kind; omitted means a chat tab. */
+  kind?: WorkspaceTabKind;
+  /** Optional stable tab id; defaults to chatId. */
+  id?: string;
+  /** Per-search-tab filter state (only present for kind === 'search'). */
+  searchState?: SearchTabState;
 }
 
 export interface StorageStats {
@@ -194,9 +246,29 @@ export interface StorageStats {
 
 export type TagMatchMode = 'any' | 'all';
 export type SortOption = 'newest' | 'oldest' | 'project_newest' | 'largest' | 'messages';
+export type SortKey =
+  | 'created_at'
+  | 'updated_at'
+  | 'title'
+  | 'project'
+  | 'source'
+  | 'size'
+  | 'messages';
+export type SortRule = { key: SortKey; direction: 'asc' | 'desc' };
 
 export interface ParsedFilterToken {
-  key: 'provider' | 'tag' | 'project' | 'tier' | 'is' | 'has' | 'before' | 'after' | 'excludeTag' | 'import';
+  key:
+    | 'provider'
+    | 'tag'
+    | 'project'
+    | 'tier'
+    | 'is'
+    | 'has'
+    | 'before'
+    | 'after'
+    | 'excludeTag'
+    | 'import'
+    | 'chatTitle';
   value: string;
 }
 
@@ -213,6 +285,8 @@ export interface SavedList {
   list_id: string;
   name: string;
   pinned: boolean;
+  parent_id?: string | null;
+  created_at?: string;
   items: SavedListItem[];
 }
 

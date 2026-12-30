@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Bookmark,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Circle,
   Command,
-  Download,
   Filter,
   Folder,
   FolderOpen,
+  FolderPlus,
   Hash,
   MessageSquare,
   MoreHorizontal,
@@ -37,9 +39,22 @@ import {
   chatMatchesFilters,
   CODING_PROVIDERS,
   SOURCE_LABELS,
+  sourceDisplayLabel,
 } from '../../utils/format';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
+import { SourceIcon } from '../ui/source-icon';
+import {
+  FOLDER_COLORS,
+  FOLDER_ICON_DEFS,
+  FolderIcon,
+  folderBasename,
+  loadFolderPrefs,
+  saveFolderPrefs,
+  type FolderPref,
+} from './folder-icons';
+import { ChatActionMenu } from './ChatActionMenu';
+import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import {
   Sidebar,
   SidebarContent,
@@ -60,6 +75,110 @@ export interface FolderCleanupScope {
   projectId?: string;
   tag?: string;
   label: string;
+}
+
+interface SidebarProjectNode {
+  name: string;
+  path?: string;
+  projectId?: string;
+  parentId: string | null;
+  chats: Chat[];
+  children: SidebarProjectNode[];
+}
+
+interface SidebarProviderNode {
+  source: SourcePlatform;
+  label: string;
+  isCoding: boolean;
+  total: number;
+  projects: SidebarProjectNode[];
+}
+
+function SectionActionsMenu({
+  label,
+  onCollapseAll,
+  onExpandAll,
+}: {
+  label: string;
+  onCollapseAll: () => void;
+  onExpandAll: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const itemClass =
+    'h-auto w-full justify-start gap-2 whitespace-normal rounded-lg px-2.5 py-1.5 text-left text-xs font-normal leading-snug text-foreground hover:bg-sidebar-accent';
+  return (
+    <div className="flex shrink-0 items-center gap-0.5">
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        onClick={(e) => {
+          e.stopPropagation();
+          onCollapseAll();
+        }}
+        aria-label={`Collapse all in ${label}`}
+        title="Collapse all"
+        data-testid="sidebar-collapse-all"
+        className="h-5 w-5 rounded p-0 text-muted-foreground/70 hover:bg-muted hover:text-foreground"
+      >
+        <ChevronsDownUp className="h-3.5 w-3.5" />
+      </Button>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={`Section actions for ${label}`}
+              title="Section actions"
+              data-testid="sidebar-section-actions"
+              className={`h-5 w-5 rounded p-0 text-muted-foreground/70 hover:bg-muted hover:text-foreground ${
+                open ? 'bg-muted opacity-100' : ''
+              }`}
+            />
+          }
+        >
+          <MoreHorizontal className="h-3.5 w-3.5" />
+        </PopoverTrigger>
+        <PopoverContent
+          role="menu"
+          align="end"
+          sideOffset={6}
+          className="z-40 w-44 gap-0 rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onCollapseAll();
+            }}
+            className={itemClass}
+          >
+            <ChevronsDownUp className="h-3.5 w-3.5 text-muted-foreground" />
+            <span>Collapse all</span>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onExpandAll();
+            }}
+            className={itemClass}
+          >
+            <ChevronsUpDown className="h-3.5 w-3.5 text-muted-foreground" />
+            <span>Expand all</span>
+          </Button>
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
 }
 
 export function SidebarBrowser({
@@ -88,9 +207,16 @@ export function SidebarBrowser({
   onMoveChatToTag,
   onPruneFolderByClass,
   onDeleteProviderChats,
-  onExportFolderMarkdown,
+  onDeleteFolderChats,
+  onDeleteFolder,
+  onCreateProject,
   projects,
   onDeleteChat,
+  onRenameChat,
+  onUpdateChatTags,
+  onAddChatToList,
+  onCreateListAndAddChat,
+  onOpenChatWithDetails,
 }: {
   chats: Chat[];
   savedLists: SavedList[];
@@ -130,17 +256,45 @@ export function SidebarBrowser({
     targetClass: 'thinking' | 'all_tools'
   ) => void;
   onDeleteProviderChats?: (scope: FolderCleanupScope) => void;
-  onExportFolderMarkdown: (scope: FolderCleanupScope) => void;
+  onDeleteFolderChats?: (scope: FolderCleanupScope) => void;
+  onDeleteFolder?: (scope: FolderCleanupScope) => void;
+  onCreateProject?: (input: {
+    name: string;
+    parentId?: string | null;
+    source?: SourcePlatform;
+  }) => void | Promise<void>;
   onDeleteChat?: (chatId: string) => void;
+  onRenameChat?: (chatId: string, nextTitle: string) => void;
+  onUpdateChatTags?: (chatId: string, nextTags: string[]) => void;
+  onAddChatToList?: (listId: string, chat: Chat) => void;
+  onCreateListAndAddChat?: (listName: string, chat: Chat) => void;
+  onOpenChatWithDetails?: (chatId: string) => void;
 }) {
-  const [collapsedKeys, setCollapsedKeys] = useState<Record<string, boolean>>({});
+  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+  const lastRevealedRef = useRef<string | null>(null);
+  const [creatingProject, setCreatingProject] = useState<{
+    parentId: string | null;
+    parentKey: string;
+    source: SourcePlatform;
+  } | null>(null);
+  const [newProjectName, setNewProjectName] = useState('');
   const [renamingKey, setRenamingKey] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [openFolderMenu, setOpenFolderMenu] = useState<string | null>(null);
+  const [customizeKey, setCustomizeKey] = useState<string | null>(null);
+  const [folderPrefs, setFolderPrefs] =
+    useState<Record<string, FolderPref>>(loadFolderPrefs);
   const [dragChatId, setDragChatId] = useState<string | null>(null);
   const [dragFromTag, setDragFromTag] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
-  const folderMenuRef = useRef<HTMLDivElement>(null);
+  const [chatMenu, setChatMenu] = useState<{
+    chatId: string;
+    rowKey: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [renamingChatKey, setRenamingChatKey] = useState<string | null>(null);
+  const [chatRenameValue, setChatRenameValue] = useState('');
   const { isMobile, setOpenMobile } = useSidebar();
   const showExpanded = isMobile || drawerExpanded;
   const handleToggleDrawer = () => {
@@ -151,97 +305,177 @@ export function SidebarBrowser({
     onToggleDrawer();
   };
 
-  useEffect(() => {
-    const handleOutside = (e: MouseEvent) => {
-      if (
-        folderMenuRef.current &&
-        !folderMenuRef.current.contains(e.target as Node)
-      ) {
-        setOpenFolderMenu(null);
+  const updateFolderPref = (key: string, patch: Partial<FolderPref>) => {
+    setFolderPrefs((prev) => {
+      const current = prev[key] ?? {};
+      const next: FolderPref = { ...current, ...patch };
+      if (!next.icon) delete next.icon;
+      if (!next.color) delete next.color;
+      const updated = { ...prev };
+      if (next.icon || next.color) {
+        updated[key] = next;
+      } else {
+        delete updated[key];
       }
-    };
-    document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
-  }, []);
+      saveFolderPrefs(updated);
+      return updated;
+    });
+  };
+
+  const resetFolderPref = (key: string) => {
+    setFolderPrefs((prev) => {
+      if (!(key in prev)) return prev;
+      const updated = { ...prev };
+      delete updated[key];
+      saveFolderPrefs(updated);
+      return updated;
+    });
+  };
 
   const nonTrashedChats = useMemo(
     () => chats.filter((c) => !c.trashed),
     [chats]
   );
 
-  const projectIdByName = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const project of projects ?? []) {
-      if (project.name) map.set(project.name, project.id);
-    }
-    return map;
-  }, [projects]);
-
   const visibleChats = useMemo(
     () => nonTrashedChats.filter((c) => !c.hidden),
     [nonTrashedChats]
   );
 
-  const smartWithCounts = useMemo(
+  const availableFolders = useMemo(() => {
+    const names = new Set<string>();
+    for (const chat of nonTrashedChats) {
+      if (chat.project_name) names.add(chat.project_name);
+    }
+    for (const project of projects ?? []) {
+      if (project.name) names.add(project.name);
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [nonTrashedChats, projects]);
+
+  const pinnedSmartWithCounts = useMemo(
     () =>
-      smartLists.map((list) => ({
-        list,
-        count: nonTrashedChats.filter(
-          (c) =>
-            chatMatchesFilters(
-              c,
-              list.tokens,
-              list.freeText,
-              false,
-              list.tagMatchMode
-            ).matched
-        ).length,
-      })),
+      smartLists
+        .filter((list) => list.pinned)
+        .map((list) => ({
+          list,
+          count: nonTrashedChats.filter(
+            (c) =>
+              chatMatchesFilters(
+                c,
+                list.tokens,
+                list.freeText,
+                false,
+                list.tagMatchMode
+              ).matched
+          ).length,
+        })),
     [smartLists, nonTrashedChats]
   );
 
-  const providerTree = useMemo(() => {
+  const providerTree = useMemo<SidebarProviderNode[]>(() => {
     const order: SourcePlatform[] = [
       'claude_code',
       'opencode',
       'codex',
       'pi',
       'jcode',
+      'antigravity',
       'claude',
       'chatgpt',
       'gemini',
     ];
+    const projectList = projects ?? [];
+    const projectByName = new Map<string, Project>();
+    for (const project of projectList) {
+      if (project.name && !projectByName.has(project.name)) {
+        projectByName.set(project.name, project);
+      }
+    }
+    const parentIdOf = (project: Project): string | null =>
+      project.parentId && project.parentId.trim() ? project.parentId : null;
+    const sourceOf = (project: Project): string | null => {
+      const provenance = (project.raw as Record<string, unknown> | undefined)?.provenance;
+      if (provenance && typeof provenance === 'object') {
+        const value = (provenance as Record<string, unknown>).source;
+        if (typeof value === 'string' && value) return value;
+      }
+      return null;
+    };
+    const manualProjects = projectList.filter(
+      (project) => project.adapter === 'manual' && Boolean(project.name)
+    );
     return order
-      .map((source) => {
+      .map((source): SidebarProviderNode | null => {
         const sourceChats = visibleChats.filter((c) => c.source === source);
-        if (sourceChats.length === 0) return null;
-        const projectsMap = new Map<string, { path?: string; chats: Chat[] }>();
+        const hasManual = manualProjects.some((project) => sourceOf(project) === source);
+        if (sourceChats.length === 0 && !hasManual) return null;
+        const nodes = new Map<string, SidebarProjectNode>();
         for (const c of sourceChats) {
-          const existing = projectsMap.get(c.project_name);
+          const existing = nodes.get(c.project_name);
           if (existing) {
             existing.chats.push(c);
           } else {
-            projectsMap.set(c.project_name, {
-              path: c.workspace_path,
+            const entity = projectByName.get(c.project_name);
+            nodes.set(c.project_name, {
+              name: c.project_name,
+              path: c.workspace_path ?? entity?.worktree,
+              projectId: entity?.id,
+              parentId: entity ? parentIdOf(entity) : null,
               chats: [c],
+              children: [],
             });
           }
         }
+        let added = true;
+        while (added) {
+          added = false;
+          for (const project of manualProjects) {
+            if (!project.name || nodes.has(project.name)) continue;
+            const parentId = parentIdOf(project);
+            const matchesSource = sourceOf(project) === source;
+            const parentInTree = parentId
+              ? Array.from(nodes.values()).some((node) => node.projectId === parentId)
+              : false;
+            if (!matchesSource && !parentInTree) continue;
+            nodes.set(project.name, {
+              name: project.name,
+              path: project.worktree,
+              projectId: project.id,
+              parentId,
+              chats: [],
+              children: [],
+            });
+            added = true;
+          }
+        }
+        const nodeList = Array.from(nodes.values());
+        const roots: SidebarProjectNode[] = [];
+        for (const node of nodeList) {
+          const parent = node.parentId
+            ? nodeList.find((candidate) => candidate.projectId === node.parentId && candidate !== node)
+            : undefined;
+          if (parent) {
+            parent.children.push(node);
+          } else {
+            roots.push(node);
+          }
+        }
+        const sortNodes = (list: SidebarProjectNode[]) => {
+          list.sort((a, b) => a.name.localeCompare(b.name));
+          for (const node of list) sortNodes(node.children);
+        };
+        sortNodes(roots);
         return {
           source,
           label: SOURCE_LABELS[source],
           isCoding: CODING_PROVIDERS.has(source),
           total: sourceChats.length,
-          projects: Array.from(projectsMap.entries()).map(([name, info]) => ({
-            name,
-            path: info.path,
-            projectId: projectIdByName.get(name),
-            chats: info.chats,
-          })),
+          projects: roots,
         };
       })
-      .filter((x): x is NonNullable<typeof x> => x !== null);
-  }, [visibleChats, projectIdByName]);
+      .filter((x): x is SidebarProviderNode => x !== null);
+  }, [visibleChats, projects]);
 
   const tagTree = useMemo(() => {
     const map = new Map<string, Chat[]>();
@@ -259,8 +493,185 @@ export function SidebarBrowser({
   }, [visibleChats]);
 
   const toggleCollapse = (key: string) => {
-    setCollapsedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+    setExpandedKeys((prev) => {
+      const next = { ...prev };
+      if (next[key]) {
+        delete next[key];
+      } else {
+        next[key] = true;
+      }
+      return next;
+    });
   };
+
+  const collapseAll = () => {
+    setExpandedKeys({});
+  };
+
+  const expandAll = () => {
+    const next: Record<string, boolean> = {};
+    const addProjectKeys = (
+      source: SourcePlatform,
+      list: SidebarProjectNode[]
+    ) => {
+      for (const proj of list) {
+        next[`proj:${source}:${proj.name}`] = true;
+        addProjectKeys(source, proj.children);
+      }
+    };
+    for (const prov of providerTree) {
+      next[`prov:${prov.source}`] = true;
+      addProjectKeys(prov.source, prov.projects);
+    }
+    for (const group of tagTree) {
+      next[`tag:${group.tag}`] = true;
+    }
+    for (const list of savedLists) {
+      next[`list:${list.list_id}`] = true;
+    }
+    setExpandedKeys(next);
+  };
+
+  const selectedChat = useMemo(
+    () =>
+      selectedChatId
+        ? chats.find((c) => c.chat_id === selectedChatId) ?? null
+        : null,
+    [chats, selectedChatId]
+  );
+
+  const revealKeys = useMemo(() => {
+    if (!selectedChat) return [] as string[];
+    if (sidebarTab === 'sources') {
+      const keys = [
+        `prov:${selectedChat.source}`,
+        `proj:${selectedChat.source}:${selectedChat.project_name}`,
+      ];
+      const projectList = projects ?? [];
+      const byId = new Map(projectList.map((project) => [project.id, project]));
+      const direct = projectList.find(
+        (project) => project.name === selectedChat.project_name
+      );
+      let cursor = direct?.parentId ?? null;
+      const seen = new Set<string>();
+      while (cursor && !seen.has(cursor)) {
+        seen.add(cursor);
+        const parent = byId.get(cursor);
+        if (!parent) break;
+        keys.push(`proj:${selectedChat.source}:${parent.name}`);
+        cursor = parent.parentId ?? null;
+      }
+      return keys;
+    }
+    if (sidebarTab === 'tags') {
+      const tags =
+        selectedChat.import_tags.length > 0
+          ? selectedChat.import_tags
+          : ['untagged'];
+      return tags.map((tag) => `tag:${tag}`);
+    }
+    if (sidebarTab === 'lists') {
+      return savedLists
+        .filter((list) =>
+          list.items.some((item) => item.chat_id === selectedChat.chat_id)
+        )
+        .map((list) => `list:${list.list_id}`);
+    }
+    return [] as string[];
+  }, [selectedChat, sidebarTab, savedLists, projects]);
+
+  const startCreateProject = (
+    source: SourcePlatform,
+    parentId: string | null,
+    parentKey: string
+  ) => {
+    if (!onCreateProject) return;
+    setOpenFolderMenu(null);
+    setCustomizeKey(null);
+    setCreatingProject({ parentId, parentKey, source });
+    setNewProjectName('');
+    setExpandedKeys((prev) => ({
+      ...prev,
+      [`prov:${source}`]: true,
+      [parentKey]: true,
+    }));
+  };
+
+  const cancelCreateProject = () => {
+    setCreatingProject(null);
+    setNewProjectName('');
+  };
+
+  const commitCreateProject = () => {
+    const pending = creatingProject;
+    const name = newProjectName.trim();
+    if (!pending || !name) {
+      cancelCreateProject();
+      return;
+    }
+    void onCreateProject?.({
+      name,
+      parentId: pending.parentId,
+      source: pending.source,
+    });
+    cancelCreateProject();
+  };
+
+  const renderCreateProjectInput = () => (
+    <div className="px-1 py-0.5">
+      <Input
+        type="text"
+        autoFocus
+        value={newProjectName}
+        onChange={(e) => setNewProjectName(e.target.value)}
+        onBlur={() => {
+          if (newProjectName.trim()) {
+            commitCreateProject();
+          } else {
+            cancelCreateProject();
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') commitCreateProject();
+          if (e.key === 'Escape') cancelCreateProject();
+        }}
+        placeholder="Project name"
+        aria-label="New project name"
+        data-testid="sidebar-new-project-input"
+        className="h-7 w-full bg-background px-2 py-1 text-xs"
+      />
+    </div>
+  );
+
+  // VS Code-style reveal: opening a chat expands its source/project (or tag/list)
+  // ancestors and scrolls the active row into view. Everything starts collapsed.
+  useEffect(() => {
+    if (activeScreen !== 'chats' || revealKeys.length === 0) return;
+    setExpandedKeys((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const key of revealKeys) {
+        if (!next[key]) {
+          next[key] = true;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    lastRevealedRef.current = null;
+  }, [activeScreen, revealKeys, selectedChatId, sidebarTab]);
+
+  useEffect(() => {
+    if (activeScreen !== 'chats' || !selectedChatId || !showExpanded) return;
+    const revealToken = `${sidebarTab}:${selectedChatId}`;
+    if (lastRevealedRef.current === revealToken) return;
+    const row = document.querySelector(
+      '[data-testid="sidebar-browser"] [data-testid="sidebar-chat-row"][data-active="true"]'
+    );
+    if (!row) return;
+    lastRevealedRef.current = revealToken;
+    row.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [activeScreen, expandedKeys, selectedChatId, showExpanded, sidebarTab]);
 
   const commitRename = (oldName: string, projectId?: string) => {
     const next = renameValue.trim();
@@ -270,38 +681,346 @@ export function SidebarBrowser({
     setRenamingKey(null);
   };
 
+  const hasChatActions = Boolean(
+    onDeleteChat ||
+      onRenameChat ||
+      onUpdateChatTags ||
+      onAddChatToList ||
+      onCreateListAndAddChat ||
+      onOpenChatWithDetails
+  );
+
+  const commitChatRename = (chat: Chat) => {
+    const next = chatRenameValue.trim();
+    if (next && next !== chat.title) {
+      onRenameChat?.(chat.chat_id, next);
+    }
+    setRenamingChatKey(null);
+  };
+
+  const renderCountSlot = (
+    count: number,
+    menuOpen: boolean,
+    menu: ReactNode
+  ) => (
+    <div className="grid shrink-0 items-center justify-items-end">
+      <span
+        className={`col-start-1 row-start-1 font-mono text-[10px] tabular-nums text-muted-foreground/70 ${
+          menuOpen ? 'invisible' : 'group-hover/folder:invisible'
+        }`}
+      >
+        {count}
+      </span>
+      <div className="col-start-1 row-start-1 flex items-center justify-end">
+        {menu}
+      </div>
+    </div>
+  );
+
+  const renderChatRow = (
+    chat: Chat,
+    rowKey: string,
+    dragTag: string | null
+  ) => {
+    const active =
+      activeScreen === 'chats' && selectedChatId === chat.chat_id;
+    const isRenaming = renamingChatKey === rowKey;
+    const menuOpen = chatMenu?.rowKey === rowKey;
+
+    return (
+      <div
+        key={rowKey}
+        data-testid="sidebar-chat-row"
+        data-chat-id={chat.chat_id}
+        data-active={active ? 'true' : undefined}
+        draggable={!isRenaming}
+        onDragStart={() => {
+          setDragChatId(chat.chat_id);
+          setDragFromTag(dragTag);
+        }}
+        onDragEnd={() => {
+          setDragChatId(null);
+          setDragFromTag(null);
+          setDropTarget(null);
+        }}
+        onContextMenu={(e) => {
+          if (!hasChatActions || isRenaming) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setChatMenu({
+            chatId: chat.chat_id,
+            rowKey,
+            x: e.clientX,
+            y: e.clientY,
+          });
+        }}
+        className={`group/chat flex w-full items-center gap-1 rounded-md pr-1 transition-colors ${
+          active
+            ? 'bg-accent text-accent-foreground font-medium'
+            : 'text-foreground hover:bg-sidebar-accent'
+        }`}
+      >
+        {isRenaming ? (
+          <Input
+            type="text"
+            autoFocus
+            value={chatRenameValue}
+            onChange={(e) => setChatRenameValue(e.target.value)}
+            onBlur={() => commitChatRename(chat)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commitChatRename(chat);
+              if (e.key === 'Escape') setRenamingChatKey(null);
+            }}
+            aria-label="Rename chat"
+            data-testid="sidebar-chat-rename-input"
+            className="my-0.5 h-7 w-full bg-background px-2 py-1 text-[13px]"
+          />
+        ) : (
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => onOpenChat(chat.chat_id)}
+              className="h-auto min-w-0 flex-1 justify-start px-2 py-1.5 text-left text-[13px] font-normal text-inherit hover:bg-transparent hover:text-inherit"
+            >
+              <span className="truncate">{chat.title}</span>
+            </Button>
+            {hasChatActions && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setChatMenu({
+                    chatId: chat.chat_id,
+                    rowKey,
+                    x: rect.right - 236,
+                    y: rect.bottom + 4,
+                  });
+                }}
+                aria-label={`Actions for ${chat.title}`}
+                aria-haspopup="menu"
+                title="Chat actions"
+                data-testid="sidebar-chat-actions"
+                className={`rounded p-1 text-current hover:bg-muted/60 ${
+                  menuOpen
+                    ? 'opacity-100'
+                    : 'opacity-60 group-hover/chat:opacity-100'
+                }`}
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" />
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+    );
+  };
+
   const renderFolderMenu = (
     menuKey: string,
     scope: FolderCleanupScope,
-    onRename?: () => void
+    options: {
+      onRename?: () => void;
+      folderKey?: string;
+      folderPath?: string;
+      onCreateSubproject?: () => void;
+    } = {}
   ) => {
+    const { onRename, folderKey, folderPath, onCreateSubproject } = options;
     const isOpen = openFolderMenu === menuKey;
+    const isCustomizing = isOpen && customizeKey === menuKey && Boolean(folderKey);
+    const pref = folderKey ? folderPrefs[folderKey] : undefined;
+    const isProviderScope = Boolean(scope.source && !scope.project && !scope.tag);
+    const headingLabel = scope.tag
+      ? `#${scope.label}`
+      : scope.project
+        ? folderBasename(scope.label) || scope.label
+        : scope.label;
+    const detailPath =
+      folderPath && folderPath !== folderBasename(folderPath) ? folderPath : undefined;
+    const headingIcon = scope.tag ? (
+      <Hash className="h-3.5 w-3.5 shrink-0 text-primary" />
+    ) : isProviderScope && scope.source ? (
+      <SourceIcon source={scope.source} className="h-3.5 w-3.5 shrink-0" />
+    ) : (
+      <FolderIcon
+        name={pref?.icon}
+        className="h-3.5 w-3.5 shrink-0"
+        style={pref?.color ? { color: pref.color } : undefined}
+      />
+    );
+    const menuItemClass =
+      'h-auto w-full justify-start gap-2 whitespace-normal break-words rounded-lg px-2.5 py-1.5 text-left text-xs font-normal leading-snug text-foreground hover:bg-sidebar-accent';
     return (
-      <div className="relative shrink-0" ref={isOpen ? folderMenuRef : undefined}>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          onClick={(e) => {
-            e.stopPropagation();
-            setOpenFolderMenu(isOpen ? null : menuKey);
-          }}
-          aria-label={`Folder actions for ${scope.label}`}
-          title="Folder actions"
-          className={`h-5 w-5 rounded p-0 text-muted-foreground/70 hover:bg-muted hover:text-foreground ${
-            isOpen
-              ? 'bg-muted opacity-100'
-              : 'opacity-0 group-hover:opacity-100'
-          }`}
+      <Popover
+        open={isOpen}
+        onOpenChange={(next) => {
+          if (next) {
+            setOpenFolderMenu(menuKey);
+            setCustomizeKey(null);
+          } else {
+            setOpenFolderMenu(null);
+            setCustomizeKey(null);
+          }
+        }}
+      >
+        <PopoverTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              onClick={(e) => e.stopPropagation()}
+              aria-label={`Folder actions for ${scope.label}`}
+              title="Folder actions"
+              className={`h-5 w-5 rounded p-0 text-muted-foreground/70 hover:bg-muted hover:text-foreground ${
+                isOpen
+                  ? 'bg-muted opacity-100'
+                  : 'opacity-0 group-hover/folder:opacity-100'
+              }`}
+            />
+          }
         >
           <MoreHorizontal className="h-3.5 w-3.5" />
-        </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          role="menu"
+          align="start"
+          side={railSide === 'left' ? 'right' : 'left'}
+          sideOffset={8}
+          className="z-40 max-h-[70vh] w-64 max-w-[calc(100vw-1rem)] gap-0 overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+        >
+            {isCustomizing && folderKey ? (
+              <div className="space-y-2 p-1.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-foreground">
+                      Change icon &amp; color
+                    </div>
+                    <div
+                      className="break-all text-[10px] leading-snug text-muted-foreground"
+                      title={folderPath ?? scope.label}
+                    >
+                      {folderPath ?? scope.label}
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => setCustomizeKey(null)}
+                    className="h-auto shrink-0 rounded px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+                  >
+                    Back
+                  </Button>
+                </div>
 
-        {isOpen && (
-          <div
-            role="menu"
-            className="absolute right-0 top-6 z-40 w-48 rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg"
-          >
+                <div>
+                  <div className="px-0.5 pb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground/70">
+                    Icon
+                  </div>
+                  <div className="grid grid-cols-5 gap-1">
+                    {FOLDER_ICON_DEFS.map((iconDef) => {
+                      const selected = (pref?.icon ?? 'folder') === iconDef.id;
+                      return (
+                        <button
+                          key={iconDef.id}
+                          type="button"
+                          title={iconDef.label}
+                          aria-label={iconDef.label}
+                          aria-pressed={selected}
+                          onClick={() => updateFolderPref(folderKey, { icon: iconDef.id })}
+                          className={`flex h-8 w-8 items-center justify-center rounded-md border transition-colors ${
+                            selected
+                              ? 'border-primary bg-accent text-accent-foreground'
+                              : 'border-border text-muted-foreground hover:bg-sidebar-accent hover:text-foreground'
+                          }`}
+                        >
+                          <FolderIcon name={iconDef.id} className="h-4 w-4" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="px-0.5 pb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground/70">
+                    Color
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {FOLDER_COLORS.map((color) => {
+                      const selected = (pref?.color ?? '') === color.value;
+                      return (
+                        <button
+                          key={color.id}
+                          type="button"
+                          title={color.label}
+                          aria-label={`${color.label} color`}
+                          aria-pressed={selected}
+                          onClick={() => updateFolderPref(folderKey, { color: color.value })}
+                          className={`flex h-5 w-5 items-center justify-center rounded-full border ${
+                            selected ? 'border-foreground ring-1 ring-foreground' : 'border-border'
+                          }`}
+                          style={color.value ? { backgroundColor: color.value } : undefined}
+                        >
+                          {!color.value && (
+                            <span className="block h-full w-full rounded-full bg-muted-foreground/20" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                      <input
+                        type="color"
+                        aria-label="Custom color"
+                        value={pref?.color || '#6366f1'}
+                        onChange={(e) => updateFolderPref(folderKey, { color: e.target.value })}
+                        className="h-6 w-7 cursor-pointer rounded border border-border bg-transparent p-0"
+                      />
+                      Custom
+                    </label>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => resetFolderPref(folderKey)}
+                      className="h-auto rounded px-2 py-1 text-[10px] font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+                    >
+                      Reset
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div
+                  data-testid="folder-menu-heading"
+                  className="mb-1 min-w-0 border-b border-border px-2.5 pb-1.5 pt-1"
+                >
+                  <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
+                    {headingIcon}
+                    <span
+                      className="truncate"
+                      title={scope.project ? scope.label : undefined}
+                    >
+                      {headingLabel}
+                    </span>
+                  </div>
+                  {detailPath && (
+                    <div
+                      className="mt-0.5 break-all text-[10px] leading-snug text-muted-foreground"
+                      title={detailPath}
+                    >
+                      {detailPath}
+                    </div>
+                  )}
+                </div>
             {onRename && (
               <Button
                 type="button"
@@ -310,28 +1029,49 @@ export function SidebarBrowser({
                 role="menuitem"
                 onClick={() => {
                   setOpenFolderMenu(null);
+                  setCustomizeKey(null);
                   onRename();
                 }}
-                className="h-auto w-full justify-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-normal text-foreground hover:bg-sidebar-accent"
+                className={menuItemClass}
               >
                 <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
                 <span>Rename folder</span>
               </Button>
             )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              role="menuitem"
-              onClick={() => {
-                setOpenFolderMenu(null);
-                onExportFolderMarkdown(scope);
-              }}
-              className="h-auto w-full justify-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-normal text-foreground hover:bg-sidebar-accent"
-            >
-              <Download className="h-3.5 w-3.5 text-muted-foreground" />
-              <span>Export Markdown (.zip)</span>
-            </Button>
+            {folderKey && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                role="menuitem"
+                onClick={() => setCustomizeKey(menuKey)}
+                className={menuItemClass}
+              >
+                <FolderIcon
+                  name={pref?.icon}
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={pref?.color ? { color: pref.color } : undefined}
+                />
+                <span>Change icon &amp; color</span>
+              </Button>
+            )}
+            {onCreateSubproject && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                role="menuitem"
+                onClick={() => {
+                  setOpenFolderMenu(null);
+                  setCustomizeKey(null);
+                  onCreateSubproject();
+                }}
+                className={menuItemClass}
+              >
+                <FolderPlus className="h-3.5 w-3.5 text-muted-foreground" />
+                <span>{scope.project ? 'New subproject' : 'New project'}</span>
+              </Button>
+            )}
             <div className="my-1 border-t border-border" />
             <Button
               type="button"
@@ -340,9 +1080,10 @@ export function SidebarBrowser({
               role="menuitem"
               onClick={() => {
                 setOpenFolderMenu(null);
+                setCustomizeKey(null);
                 onPruneFolderByClass(scope, 'thinking');
               }}
-              className="h-auto w-full justify-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-normal text-foreground hover:bg-sidebar-accent"
+              className={menuItemClass}
             >
               <Scissors className="h-3.5 w-3.5 text-muted-foreground" />
               <span>Delete thinking in folder</span>
@@ -354,9 +1095,10 @@ export function SidebarBrowser({
               role="menuitem"
               onClick={() => {
                 setOpenFolderMenu(null);
+                setCustomizeKey(null);
                 onPruneFolderByClass(scope, 'all_tools');
               }}
-              className="h-auto w-full justify-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-normal text-foreground hover:bg-sidebar-accent"
+              className={menuItemClass}
             >
               <Scissors className="h-3.5 w-3.5 text-muted-foreground" />
               <span>Delete tools in folder</span>
@@ -369,13 +1111,197 @@ export function SidebarBrowser({
                 role="menuitem"
                 onClick={() => {
                   setOpenFolderMenu(null);
+                  setCustomizeKey(null);
                   onDeleteProviderChats(scope);
                 }}
-                className="h-auto w-full justify-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-normal text-[var(--cv-danger)] hover:bg-sidebar-accent hover:text-[var(--cv-danger)]"
+                className={`${menuItemClass} text-[var(--cv-danger)] hover:text-[var(--cv-danger)]`}
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                <span>Delete provider chats</span>
+                <span>Delete all chats in provider</span>
               </Button>
+            )}
+            {onDeleteFolderChats && (scope.project || scope.tag) && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                role="menuitem"
+                onClick={() => {
+                  setOpenFolderMenu(null);
+                  setCustomizeKey(null);
+                  onDeleteFolderChats(scope);
+                }}
+                className={`${menuItemClass} text-[var(--cv-danger)] hover:text-[var(--cv-danger)]`}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Delete all chats in folder</span>
+              </Button>
+            )}
+            {onDeleteFolder && scope.project && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                role="menuitem"
+                onClick={() => {
+                  setOpenFolderMenu(null);
+                  setCustomizeKey(null);
+                  onDeleteFolder(scope);
+                }}
+                className={`${menuItemClass} text-[var(--cv-danger)] hover:text-[var(--cv-danger)]`}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Delete folder</span>
+              </Button>
+            )}
+              </>
+            )}
+        </PopoverContent>
+      </Popover>
+    );
+  };
+
+  const countProjectChats = (node: SidebarProjectNode): number =>
+    node.chats.length +
+    node.children.reduce((sum, child) => sum + countProjectChats(child), 0);
+
+  const renderProjectNode = (
+    prov: SidebarProviderNode,
+    proj: SidebarProjectNode
+  ) => {
+    const projKey = `proj:${prov.source}:${proj.name}`;
+    const projOpen = Boolean(expandedKeys[projKey]);
+    const isDropping = dropTarget === projKey;
+    const folderKey = proj.projectId
+      ? `project:${proj.projectId}`
+      : `folder:${prov.source}:${proj.path ?? proj.name}`;
+    const folderPref = folderPrefs[folderKey];
+    const displayName = folderBasename(proj.name) || proj.name;
+    const iconStyle = folderPref?.color
+      ? { color: folderPref.color }
+      : undefined;
+
+    return (
+      <div
+        key={projKey}
+        data-project-key={projKey}
+        onDragOver={(e) => {
+          if (dragChatId) {
+            e.preventDefault();
+            e.stopPropagation();
+            setDropTarget(projKey);
+          }
+        }}
+        onDragLeave={(e) => {
+          e.stopPropagation();
+          if (dropTarget === projKey) setDropTarget(null);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (dragChatId) {
+            onMoveChatToProject(
+              dragChatId,
+              proj.name,
+              prov.source,
+              proj.projectId,
+              proj.path
+            );
+          }
+          setDragChatId(null);
+          setDropTarget(null);
+        }}
+        className={`rounded-md ${isDropping ? 'bg-accent/70' : ''}`}
+      >
+        {renamingKey === projKey ? (
+          <Input
+            type="text"
+            autoFocus
+            value={renameValue}
+            onChange={(e) => setRenameValue(e.target.value)}
+            onBlur={() => commitRename(proj.name, proj.projectId)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                commitRename(proj.name, proj.projectId);
+              }
+              if (e.key === 'Escape') setRenamingKey(null);
+            }}
+            aria-label="Rename workspace folder"
+            className="my-0.5 h-8 w-full bg-background px-2 py-1 text-xs"
+          />
+        ) : (
+          <div className="group/folder flex items-center justify-between gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-foreground">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => toggleCollapse(projKey)}
+              title={proj.path ? `Original path: ${proj.path}` : proj.name}
+              className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-0 text-left text-xs font-medium hover:bg-transparent"
+            >
+              {folderPref?.icon ? (
+                <FolderIcon
+                  name={folderPref.icon}
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={
+                    iconStyle ?? {
+                      color: projOpen ? 'var(--primary)' : undefined,
+                    }
+                  }
+                />
+              ) : projOpen ? (
+                <FolderOpen
+                  className="h-3.5 w-3.5 shrink-0 text-primary"
+                  style={iconStyle}
+                />
+              ) : (
+                <Folder
+                  className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                  style={iconStyle}
+                />
+              )}
+              <span className="truncate font-medium">{displayName}</span>
+            </Button>
+            {renderCountSlot(
+              countProjectChats(proj),
+              openFolderMenu === projKey,
+              renderFolderMenu(
+                projKey,
+                {
+                  source: prov.source,
+                  project: proj.name,
+                  projectId: proj.projectId,
+                  label: proj.name,
+                },
+                {
+                  onRename: () => {
+                    setRenamingKey(projKey);
+                    setRenameValue(proj.name);
+                  },
+                  folderKey,
+                  folderPath: proj.path ?? proj.name,
+                  onCreateSubproject:
+                    onCreateProject && proj.projectId
+                      ? () =>
+                          startCreateProject(
+                            prov.source,
+                            proj.projectId ?? null,
+                            projKey
+                          )
+                      : undefined,
+                }
+              )
+            )}
+          </div>
+        )}
+
+        {projOpen && (
+          <div className="ml-3 space-y-0.5 pl-1">
+            {creatingProject?.parentKey === projKey &&
+              renderCreateProjectInput()}
+            {proj.children.map((child) => renderProjectNode(prov, child))}
+            {proj.chats.map((chat) =>
+              renderChatRow(chat, `src:${chat.chat_id}`, null)
             )}
           </div>
         )}
@@ -390,6 +1316,10 @@ export function SidebarBrowser({
   const sourceOptions = librarySources.length > 0 ? librarySources : sources ?? [];
 
   const collapseLabel = isMobile ? 'Close sidebar' : 'Collapse sidebar';
+
+  const chatMenuChat = chatMenu
+    ? chats.find((chat) => chat.chat_id === chatMenu.chatId) ?? null
+    : null;
 
   const ribbonItems: {
     id: string;
@@ -421,7 +1351,7 @@ export function SidebarBrowser({
     {
       id: 'lists',
       label: 'Lists',
-      title: 'Manual & smart lists',
+      title: 'Lists and pinned searches',
       icon: Bookmark,
       active: sidebarTab === 'lists' || activeScreen === 'lists',
       onClick: () => {
@@ -610,16 +1540,26 @@ export function SidebarBrowser({
         {sidebarTab === 'sources' && (
           <SidebarGroup className="p-0">
             <SidebarGroupLabel className="h-auto justify-between px-2.5 pb-1.5 text-[11px] font-medium text-sidebar-foreground/60">
-              <span>Sources & Projects</span>
-              <span className="font-mono text-[10px] tabular-nums">
-                {visibleChats.length}
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate">Sources &amp; Projects</span>
+                <span className="font-mono text-[10px] tabular-nums">
+                  {visibleChats.length}
+                </span>
               </span>
+              <SectionActionsMenu
+                label="Sources & Projects"
+                onCollapseAll={collapseAll}
+                onExpandAll={expandAll}
+              />
             </SidebarGroupLabel>
 
             {sourceOptions.length > 0 && onSwitchSource && (
               <div className="space-y-0.5 px-1 pb-2" data-testid="source-switcher">
                 {sourceOptions.map((source) => {
-                  const label = source.label ?? source.vendor ?? source.id;
+                  const label = sourceDisplayLabel(
+                    source.vendor ?? source.kind ?? source.id,
+                    source.label
+                  );
                   const active = source.id === activeSourceId;
                   const kindLabel =
                     source.kind === 'library'
@@ -643,11 +1583,10 @@ export function SidebarBrowser({
                       }`}
                     >
                       <span className="flex min-w-0 items-center gap-1.5">
-                        {active ? (
-                          <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-                        ) : (
-                          <Folder className="h-3.5 w-3.5 shrink-0" />
-                        )}
+                        <SourceIcon
+                          source={(source.vendor ?? '') as SourcePlatform}
+                          className="h-3.5 w-3.5 shrink-0"
+                        />
                         <span className="truncate font-medium">{label}</span>
                       </span>
                       <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-muted-foreground/70">
@@ -662,11 +1601,11 @@ export function SidebarBrowser({
             <div className="space-y-1">
               {providerTree.map((prov) => {
                 const provKey = `prov:${prov.source}`;
-                const provOpen = !collapsedKeys[provKey];
+                const provOpen = Boolean(expandedKeys[provKey]);
 
                 return (
                   <div key={prov.source}>
-                    <div className="group flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-foreground">
+                    <div className="group/folder flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-foreground">
                       <Button
                         type="button"
                         variant="ghost"
@@ -679,168 +1618,38 @@ export function SidebarBrowser({
                         ) : (
                           <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                         )}
+                        <SourceIcon
+                          source={prov.source}
+                          className="h-3.5 w-3.5 shrink-0"
+                        />
                         <span className="truncate">{prov.label}</span>
                       </Button>
-                      <div className="flex items-center gap-1">
-                        {renderFolderMenu(provKey, {
-                          source: prov.source,
-                          label: prov.label,
-                        })}
-                        <span className="font-mono text-[10px] tabular-nums text-muted-foreground/70">
-                          {prov.total}
-                        </span>
-                      </div>
+                      {renderCountSlot(
+                        prov.total,
+                        openFolderMenu === provKey,
+                        renderFolderMenu(
+                          provKey,
+                          {
+                            source: prov.source,
+                            label: prov.label,
+                          },
+                          {
+                            onCreateSubproject: onCreateProject
+                              ? () =>
+                                  startCreateProject(prov.source, null, provKey)
+                              : undefined,
+                          }
+                        )
+                      )}
                     </div>
 
                     {provOpen && (
-                      <div className="ml-3 space-y-0.5 border-l border-border pl-2">
-                        {prov.projects.map((proj) => {
-                          const projKey = `proj:${prov.source}:${proj.name}`;
-                          const projOpen = !collapsedKeys[projKey];
-                          const isDropping = dropTarget === projKey;
-
-                          return (
-                            <div
-                              key={projKey}
-                              onDragOver={(e) => {
-                                if (dragChatId) {
-                                  e.preventDefault();
-                                  setDropTarget(projKey);
-                                }
-                              }}
-                              onDragLeave={() => {
-                                if (dropTarget === projKey) setDropTarget(null);
-                              }}
-                              onDrop={(e) => {
-                                e.preventDefault();
-                                if (dragChatId) {
-                                  onMoveChatToProject(
-                                    dragChatId,
-                                    proj.name,
-                                    prov.source,
-                                    proj.projectId,
-                                    proj.path
-                                  );
-                                }
-                                setDragChatId(null);
-                                setDropTarget(null);
-                              }}
-                              className={`rounded-md ${
-                                isDropping ? 'bg-accent/70' : ''
-                              }`}
-                            >
-                              {renamingKey === projKey ? (
-                                <Input
-                                  type="text"
-                                  autoFocus
-                                  value={renameValue}
-                                  onChange={(e) => setRenameValue(e.target.value)}
-                                  onBlur={() => commitRename(proj.name, proj.projectId)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                      commitRename(proj.name, proj.projectId);
-                                    }
-                                    if (e.key === 'Escape') setRenamingKey(null);
-                                  }}
-                                  aria-label="Rename workspace folder"
-                                  className="my-0.5 h-8 w-full bg-background px-2 py-1 text-xs"
-                                />
-                              ) : (
-                                <div className="group flex items-center justify-between gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-foreground">
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="xs"
-                                    onClick={() => toggleCollapse(projKey)}
-                                    title={
-                                      proj.path
-                                        ? `Original path: ${proj.path}`
-                                        : proj.name
-                                    }
-                                    className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-0 text-left text-xs font-medium hover:bg-transparent"
-                                  >
-                                    {projOpen ? (
-                                      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-primary" />
-                                    ) : (
-                                      <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70" />
-                                    )}
-                                    <span className="truncate font-medium">
-                                      {proj.name}
-                                    </span>
-                                  </Button>
-                                  {renderFolderMenu(
-                                    projKey,
-                                    {
-                                      source: prov.source,
-                                      project: proj.name,
-                                      projectId: proj.projectId,
-                                      label: proj.name,
-                                    },
-                                    () => {
-                                      setRenamingKey(projKey);
-                                      setRenameValue(proj.name);
-                                    }
-                                  )}
-                                </div>
-                              )}
-
-                              {projOpen && (
-                                <div className="ml-3 space-y-0.5 pl-1">
-                                  {proj.chats.map((chat) => {
-                                    const active =
-                                      activeScreen === 'chats' &&
-                                      selectedChatId === chat.chat_id;
-                                    return (
-                                      <div
-                                        key={chat.chat_id}
-                                        draggable
-                                        onDragStart={() => {
-                                          setDragChatId(chat.chat_id);
-                                          setDragFromTag(null);
-                                        }}
-                                        onDragEnd={() => {
-                                          setDragChatId(null);
-                                          setDropTarget(null);
-                                        }}
-                                        className={`group/chat flex w-full items-center gap-1 rounded-md pr-1 transition-colors ${
-                                          active
-                                            ? 'bg-accent text-accent-foreground font-medium'
-                                            : 'text-foreground hover:bg-sidebar-accent'
-                                        }`}
-                                      >
-                                        <Button
-                                          type="button"
-                                          variant="ghost"
-                                          size="xs"
-                                          onClick={() => onOpenChat(chat.chat_id)}
-                                          className="h-auto min-w-0 flex-1 justify-start px-2 py-1.5 text-left text-[13px] font-normal hover:bg-transparent"
-                                        >
-                                          <span className="truncate">{chat.title}</span>
-                                        </Button>
-                                        {onDeleteChat && (
-                                          <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="icon-xs"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              onDeleteChat(chat.chat_id);
-                                            }}
-                                            aria-label={`Delete ${chat.title}`}
-                                            title="Delete chat permanently"
-                                            className="rounded p-1 text-muted-foreground/70 opacity-0 hover:bg-destructive/10 hover:text-destructive group-hover/chat:opacity-100"
-                                          >
-                                            <Trash2 className="h-3 w-3" />
-                                          </Button>
-                                        )}
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
+                      <div className="ml-3 space-y-0.5 border-l border-border pl-[7px]">
+                        {creatingProject?.parentKey === provKey &&
+                          renderCreateProjectInput()}
+                        {prov.projects.map((proj) =>
+                          renderProjectNode(prov, proj)
+                        )}
                       </div>
                     )}
                   </div>
@@ -853,16 +1662,23 @@ export function SidebarBrowser({
         {sidebarTab === 'tags' && (
           <SidebarGroup className="p-0">
             <SidebarGroupLabel className="h-auto justify-between px-2.5 pb-1.5 text-[11px] font-medium text-sidebar-foreground/60">
-              <span>Labels (#tags)</span>
-              <span className="font-mono text-[10px] tabular-nums">
-                {tagTree.length}
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate">Labels (#tags)</span>
+                <span className="font-mono text-[10px] tabular-nums">
+                  {tagTree.length}
+                </span>
               </span>
+              <SectionActionsMenu
+                label="Labels"
+                onCollapseAll={collapseAll}
+                onExpandAll={expandAll}
+              />
             </SidebarGroupLabel>
 
             <div className="space-y-1">
               {tagTree.map((group) => {
                 const tagKey = `tag:${group.tag}`;
-                const tagOpen = !collapsedKeys[tagKey];
+                const tagOpen = Boolean(expandedKeys[tagKey]);
                 const isDropping = dropTarget === tagKey;
 
                 return (
@@ -890,7 +1706,7 @@ export function SidebarBrowser({
                       isDropping ? 'bg-accent/70' : ''
                     }`}
                   >
-                    <div className="group flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-foreground">
+                    <div className="group/folder flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-foreground">
                       <Button
                         type="button"
                         variant="ghost"
@@ -913,73 +1729,30 @@ export function SidebarBrowser({
                           size="xs"
                           onClick={() => onFilterByTag(group.tag)}
                           title={`Filter chats by #${group.tag}`}
-                          className="h-auto rounded px-1 py-0 text-[10px] font-normal text-primary opacity-0 hover:bg-transparent hover:underline group-hover:opacity-100"
+                          className="h-auto rounded px-1 py-0 text-[10px] font-normal text-primary opacity-0 hover:bg-transparent hover:underline group-hover/folder:opacity-100"
                         >
                           Filter
                         </Button>
-                        {renderFolderMenu(tagKey, {
-                          tag: group.tag,
-                          label: group.tag,
-                        })}
-                        <span className="font-mono text-[10px] tabular-nums text-muted-foreground/70">
-                          {group.chats.length}
-                        </span>
+                        {renderCountSlot(
+                          group.chats.length,
+                          openFolderMenu === tagKey,
+                          renderFolderMenu(tagKey, {
+                            tag: group.tag,
+                            label: group.tag,
+                          })
+                        )}
                       </div>
                     </div>
 
                     {tagOpen && (
                       <div className="ml-4 space-y-0.5 border-l border-border pl-2">
-                        {group.chats.map((chat) => {
-                          const active =
-                            activeScreen === 'chats' &&
-                            selectedChatId === chat.chat_id;
-                          return (
-                            <div
-                              key={`${group.tag}-${chat.chat_id}`}
-                              draggable
-                              onDragStart={() => {
-                                setDragChatId(chat.chat_id);
-                                setDragFromTag(group.tag);
-                              }}
-                              onDragEnd={() => {
-                                setDragChatId(null);
-                                setDragFromTag(null);
-                                setDropTarget(null);
-                              }}
-                              className={`group/chat flex w-full items-center gap-1 rounded-md pr-1 transition-colors ${
-                                active
-                                  ? 'bg-accent text-accent-foreground font-medium'
-                                  : 'text-foreground hover:bg-sidebar-accent'
-                              }`}
-                            >
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="xs"
-                                onClick={() => onOpenChat(chat.chat_id)}
-                                className="h-auto min-w-0 flex-1 justify-start px-2 py-1.5 text-left text-[13px] font-normal hover:bg-transparent"
-                              >
-                                <span className="truncate">{chat.title}</span>
-                              </Button>
-                              {onDeleteChat && (
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon-xs"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onDeleteChat(chat.chat_id);
-                                  }}
-                                  aria-label={`Delete ${chat.title}`}
-                                  title="Delete chat permanently"
-                                  className="rounded p-1 text-muted-foreground/70 opacity-0 hover:bg-destructive/10 hover:text-destructive group-hover/chat:opacity-100"
-                                >
-                                  <Trash2 className="h-3 w-3" />
-                                </Button>
-                              )}
-                            </div>
-                          );
-                        })}
+                        {group.chats.map((chat) =>
+                          renderChatRow(
+                            chat,
+                            `tag:${group.tag}:${chat.chat_id}`,
+                            group.tag
+                          )
+                        )}
                       </div>
                     )}
                   </div>
@@ -991,41 +1764,48 @@ export function SidebarBrowser({
 
         {sidebarTab === 'lists' && (
           <div className="space-y-4">
-            <SidebarGroup className="p-0">
-              <SidebarGroupLabel className="h-auto px-2.5 pb-1.5 text-[11px] font-medium text-sidebar-foreground/60">
-                Smart Lists (saved searches)
-              </SidebarGroupLabel>
-              <div className="space-y-0.5">
-                {smartWithCounts.map(({ list, count }) => (
-                  <Button
-                    key={list.smart_id}
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    onClick={() => onApplySmartList(list)}
-                    data-testid={`pinned-smart-${list.smart_id}`}
-                    className="h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium text-foreground hover:bg-sidebar-accent"
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Filter className="h-3.5 w-3.5 shrink-0 text-primary" />
-                      <span className="truncate">{list.name}</span>
-                    </span>
-                    <span className="font-mono text-[10px] tabular-nums text-muted-foreground/70">
-                      {count}
-                    </span>
-                  </Button>
-                ))}
-              </div>
-            </SidebarGroup>
+            {pinnedSmartWithCounts.length > 0 && (
+              <SidebarGroup className="p-0">
+                <SidebarGroupLabel className="h-auto px-2.5 pb-1.5 text-[11px] font-medium text-sidebar-foreground/60">
+                  Pinned saved searches
+                </SidebarGroupLabel>
+                <div className="space-y-0.5">
+                  {pinnedSmartWithCounts.map(({ list, count }) => (
+                    <Button
+                      key={list.smart_id}
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => onApplySmartList(list)}
+                      data-testid={`pinned-smart-${list.smart_id}`}
+                      className="h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium text-foreground hover:bg-sidebar-accent"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Filter className="h-3.5 w-3.5 shrink-0 text-primary" />
+                        <span className="truncate">{list.name}</span>
+                      </span>
+                      <span className="font-mono text-[10px] tabular-nums text-muted-foreground/70">
+                        {count}
+                      </span>
+                    </Button>
+                  ))}
+                </div>
+              </SidebarGroup>
+            )}
 
             <SidebarGroup className="p-0">
-              <SidebarGroupLabel className="h-auto px-2.5 pb-1.5 text-[11px] font-medium text-sidebar-foreground/60">
-                Manual Lists (collections)
+              <SidebarGroupLabel className="h-auto justify-between px-2.5 pb-1.5 text-[11px] font-medium text-sidebar-foreground/60">
+                <span>Manual Lists (collections)</span>
+                <SectionActionsMenu
+                  label="Manual Lists"
+                  onCollapseAll={collapseAll}
+                  onExpandAll={expandAll}
+                />
               </SidebarGroupLabel>
               <div className="space-y-0.5">
                 {savedLists.map((list) => {
                   const listKey = `list:${list.list_id}`;
-                  const listOpen = !collapsedKeys[listKey];
+                  const listOpen = Boolean(expandedKeys[listKey]);
                   return (
                     <div key={list.list_id}>
                       <Button
@@ -1123,6 +1903,46 @@ export function SidebarBrowser({
         </Button>
       </SidebarFooter>
         </>
+      )}
+
+      {chatMenu && chatMenuChat && (
+        <ChatActionMenu
+          key={chatMenu.rowKey}
+          chat={chatMenuChat}
+          x={chatMenu.x}
+          y={chatMenu.y}
+          lists={savedLists}
+          onClose={() => setChatMenu(null)}
+          onRename={() => {
+            setChatMenu(null);
+            setRenamingChatKey(chatMenu.rowKey);
+            setChatRenameValue(chatMenuChat.title);
+          }}
+          onOpenDetails={() => onOpenChatWithDetails?.(chatMenuChat.chat_id)}
+          folders={availableFolders}
+          onMoveToFolder={(folder) => {
+            const project = (projects ?? []).find((p) => p.name === folder);
+            onMoveChatToProject(
+              chatMenuChat.chat_id,
+              folder,
+              undefined,
+              project?.id,
+              project?.worktree
+            );
+          }}
+          onAddToList={(listId) => onAddChatToList?.(listId, chatMenuChat)}
+          onCreateListAndAdd={(name) =>
+            onCreateListAndAddChat?.(name, chatMenuChat)
+          }
+          onUpdateTags={(tags) =>
+            onUpdateChatTags?.(chatMenuChat.chat_id, tags)
+          }
+          onDelete={
+            onDeleteChat
+              ? () => onDeleteChat(chatMenuChat.chat_id)
+              : undefined
+          }
+        />
       )}
     </Sidebar>
   );

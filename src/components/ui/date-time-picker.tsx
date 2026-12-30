@@ -59,22 +59,24 @@ export function DateTimePicker({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          aria-label={ariaLabel}
-          className={cn(
-            'h-9 w-full justify-between gap-2 rounded-lg border-[var(--cv-border-strong)] bg-[var(--cv-surface)] px-3 text-left text-xs font-normal text-[var(--cv-ink)] shadow-none hover:bg-[var(--cv-surface-tonal)]',
-            !selected && 'text-[var(--cv-ink-muted)]',
-            className,
-          )}
-        >
-          <span className="truncate">
-            {selected ? format(selected, 'dd MMM yyyy, HH:mm') : placeholder}
-          </span>
-          <CalendarIcon className="h-4 w-4 shrink-0 text-[var(--cv-ink-muted)]" />
-        </Button>
+      <PopoverTrigger
+        render={
+          <Button
+            type="button"
+            variant="outline"
+            aria-label={ariaLabel}
+            className={cn(
+              'h-9 w-full justify-between gap-2 rounded-lg border-[var(--cv-border-strong)] bg-[var(--cv-surface)] px-3 text-left text-xs font-normal text-[var(--cv-ink)] shadow-none hover:bg-[var(--cv-surface-tonal)]',
+              !selected && 'text-[var(--cv-ink-muted)]',
+              className,
+            )}
+          />
+        }
+      >
+        <span className="truncate">
+          {selected ? format(selected, 'dd MMM yyyy, HH:mm') : placeholder}
+        </span>
+        <CalendarIcon className="h-4 w-4 shrink-0 text-[var(--cv-ink-muted)]" />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto p-0">
         <Calendar
@@ -99,7 +101,9 @@ export function DateTimePicker({
           <Select
             value={hours}
             disabled={!selected}
-            onValueChange={(next) => setTime(next, minutes)}
+            onValueChange={(next) => {
+              if (next) setTime(next, minutes);
+            }}
           >
             <SelectTrigger aria-label="Hour" className="h-8 w-[64px] text-xs">
               <SelectValue />
@@ -116,7 +120,9 @@ export function DateTimePicker({
           <Select
             value={minutes}
             disabled={!selected}
-            onValueChange={(next) => setTime(hours, next)}
+            onValueChange={(next) => {
+              if (next) setTime(hours, next);
+            }}
           >
             <SelectTrigger aria-label="Minute" className="h-8 w-[64px] text-xs">
               <SelectValue />

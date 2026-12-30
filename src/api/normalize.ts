@@ -1,4 +1,5 @@
 import { transcriptApi } from "../transcript/renderer";
+import { isPlaceholderTitle, titleFromText } from "../utils/format";
 import type {
   Json,
   NormalizedEvent,
@@ -72,20 +73,33 @@ function normalizeOrdinal(value: unknown): number | undefined {
   return Number.isFinite(num) ? num : undefined;
 }
 
+function normalizeByteSize(value: unknown): number | undefined {
+  if (value === null || value === undefined || value === "") return undefined;
+  const num = Number(value);
+  return Number.isFinite(num) && num >= 0 ? num : undefined;
+}
+
 export function normalizeProject(item: any, index: number): Project {
   const worktree = item?.worktree_path ?? item?.worktreePath ?? item?.worktree ?? item?.path ?? "";
   const id = String(
     item?.id ?? item?.project_id ?? item?.projectId ?? item?.uuid ?? worktree ?? `project-${index}`,
   );
+  const parentIdRaw = item?.parent_id ?? item?.parentId ?? null;
   return {
     raw: item ?? {},
     id,
     name: item?.name ?? item?.project_name ?? item?.projectName ?? item?.title ?? pathTail(worktree) ?? "Unknown",
     worktree,
+    parentId:
+      parentIdRaw === null || parentIdRaw === undefined || parentIdRaw === ""
+        ? null
+        : String(parentIdRaw),
+    adapter: item?.adapter ?? null,
     iconColor: item?.icon_color ?? item?.iconColor ?? null,
     updatedAt: parseTimestamp(
       item?.time_updated ?? item?.updated_at ?? item?.updatedAt ?? item?.last_updated,
     ),
+    byteSize: normalizeByteSize(item?.byteSize ?? item?.byte_size),
   };
 }
 
@@ -103,13 +117,21 @@ export function normalizeSession(item: any, index: number, projects: Project[]):
   const project = projects.find((entry) => entry.id === String(projectId));
   const projectWorktree =
     item?.project_worktree ?? item?.projectWorktree ?? project?.worktree ?? null;
+  const rawTitle = item?.title ?? item?.name ?? item?.session_title ?? item?.sessionTitle ?? "Untitled";
+  const fallbackTitle = titleFromText(item?.summary ?? item?.summary_text ?? item?.summaryText);
+  const importIdRaw = item?.import_id ?? item?.importId ?? null;
+  const parentIdRaw = item?.parent_id ?? item?.parentId ?? null;
   return {
     raw: item ?? {},
     id,
     projectId: projectId === null || projectId === undefined ? null : String(projectId),
+    parentId:
+      parentIdRaw === null || parentIdRaw === undefined || parentIdRaw === ""
+        ? null
+        : String(parentIdRaw),
     projectName: item?.project_name ?? item?.projectName ?? project?.name ?? null,
     projectWorktree,
-    title: item?.title ?? item?.name ?? item?.session_title ?? item?.sessionTitle ?? "Untitled",
+    title: isPlaceholderTitle(rawTitle) ? fallbackTitle ?? "Untitled" : String(rawTitle),
     updatedAt: parseTimestamp(
       item?.time_updated ??
         item?.updated_at ??
@@ -124,6 +146,8 @@ export function normalizeSession(item: any, index: number, projects: Project[]):
     lifecycle: item?.lifecycle ?? null,
     hidden: Boolean(item?.hidden),
     trashed: Boolean(item?.trashed),
+    importId: importIdRaw === null || importIdRaw === undefined || importIdRaw === "" ? null : String(importIdRaw),
+    byteSize: normalizeByteSize(item?.byteSize ?? item?.byte_size),
   };
 }
 

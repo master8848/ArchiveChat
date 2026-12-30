@@ -5,6 +5,7 @@ import { CommandPalette } from '../ui/CommandPalette';
 import { ConfirmDialog, SnackbarHost } from '../ui/Primitives';
 import { Toaster } from '../ui/sonner';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '../ui/sidebar';
+import { WorkspaceTabBar } from '../workspace/WorkspaceTabBar';
 import { useAppController } from '../../state/app-controller';
 
 const sidebarStyle = {
@@ -53,15 +54,53 @@ export function AppShell() {
         onMoveChatToTag={c.handleMoveChatToTag}
         onPruneFolderByClass={c.handlePruneFolderByClass}
         onDeleteProviderChats={c.handleDeleteProviderChats}
-        onExportFolderMarkdown={c.handleExportFolderMarkdown}
+        onDeleteFolderChats={c.handleDeleteFolderChats}
+        onDeleteFolder={c.handleDeleteFolder}
+        onCreateProject={c.handleCreateProject}
         onDeleteChat={c.handleDeleteChat}
+        onOpenChatWithDetails={c.handleOpenChatWithDetails}
+        onRenameChat={(chatId, title) => {
+          void c.handleRenameChat(chatId, title);
+        }}
+        onUpdateChatTags={(chatId, tags) => {
+          void c.handleUpdateChatTags(chatId, tags);
+        }}
+        onAddChatToList={(listId, chat) => {
+          void c.handleAddToList(listId, {
+            kind: 'chat',
+            chat_id: chat.chat_id,
+            label: chat.title,
+          });
+        }}
+        onCreateListAndAddChat={(name, chat) => {
+          void c.handleCreateListAndAdd(name, {
+            kind: 'chat',
+            chat_id: chat.chat_id,
+            label: chat.title,
+          });
+        }}
       />
 
       <SidebarInset className="min-h-0 min-w-0 overflow-hidden bg-background text-foreground">
         <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-card px-3 md:hidden">
           <SidebarTrigger className="text-muted-foreground" />
-          <span className="font-display text-sm font-semibold text-foreground">ChatVault</span>
+          <span className="font-display text-sm font-semibold text-foreground">Archive Chat</span>
         </div>
+
+        {(c.activeScreen === 'chats' ||
+          c.activeScreen === 'lists' ||
+          c.activeScreen === 'import') && (
+          <WorkspaceTabBar
+            tabs={c.openTabs}
+            activeChatId={c.activeTabId}
+            onActivate={c.handleActivateTab}
+            onClose={c.handleCloseTab}
+            onCloseToRight={c.handleCloseTabsToRight}
+            onCloseToLeft={c.handleCloseTabsToLeft}
+            onCloseOthers={c.handleCloseOtherTabs}
+            onDuplicateTab={c.handleDuplicateTab}
+          />
+        )}
 
         {c.showSlimPageTitle && (
           <header className="flex h-12 shrink-0 items-center border-b border-border bg-card px-6">
@@ -93,12 +132,11 @@ export function AppShell() {
         theme={c.theme}
         onToggleTheme={() => c.setTheme((t: 'dark' | 'light') => (t === 'dark' ? 'light' : 'dark'))}
         onFilterByTag={c.handleFilterByTag}
-        onCopyResume={(cmd) => c.handleCopyText(cmd, 'Copied resume command')}
       />
 
       <ConfirmDialog
         config={c.confirmConfig}
-        onCancel={() => c.setConfirmConfig(null)}
+        onCancel={c.cancelConfirm}
       />
 
       <SnackbarHost item={c.snackbar} onDismiss={() => c.setSnackbar(null)} />

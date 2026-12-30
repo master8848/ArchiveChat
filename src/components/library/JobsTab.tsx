@@ -5,6 +5,7 @@ import { cancelJob, getJobs, jobsEventsUrl, retryJob } from '../../api/client';
 import type { JobRecord } from '../../types';
 import { formatShortDate } from '../../utils/format';
 import { Button } from '@/components/ui/button';
+import { useAppController } from '../../state/app-controller';
 import { errorMessage, Notice, SectionCard } from './shared';
 
 function statusColor(status: string): string {
@@ -137,6 +138,7 @@ function JobRow({
 
 export function JobsTab() {
   const queryClient = useQueryClient();
+  const { confirm } = useAppController();
   const jobsQuery = useQuery({
     queryKey: ['jobs'],
     queryFn: getJobs,
@@ -232,8 +234,15 @@ export function JobsTab() {
               key={job.id}
               job={job}
               busy={busy}
-              onCancel={(target) => {
-                if (window.confirm(`Cancel job ${target.id}?`)) cancelMutation.mutate(target.id);
+              onCancel={async (target) => {
+                const ok = await confirm({
+                  title: 'Cancel job?',
+                  description: `Cancel job ${target.id}? Any work already completed is kept.`,
+                  detailNote: `Job: ${target.id}`,
+                  confirmLabel: 'Cancel job',
+                  destructive: true,
+                });
+                if (ok) cancelMutation.mutate(target.id);
               }}
               onRetry={(target) => retryMutation.mutate(target.id)}
             />

@@ -41,14 +41,18 @@ export interface Project {
   id: string;
   name: string;
   worktree: string;
+  parentId?: string | null;
+  adapter?: string | null;
   iconColor: string | null;
   updatedAt: number | null;
+  byteSize?: number;
 }
 
 export interface ProjectSession {
   raw: Json;
   id: string;
   projectId: string | null;
+  parentId?: string | null;
   projectName: string | null;
   projectWorktree: string | null;
   title: string;
@@ -60,6 +64,8 @@ export interface ProjectSession {
   lifecycle: string | null;
   hidden: boolean;
   trashed: boolean;
+  importId?: string | null;
+  byteSize?: number;
 }
 
 export interface NormalizedMessage {
@@ -273,6 +279,7 @@ export interface SavedListRecord {
   id: string;
   name: string;
   pinned: boolean;
+  parentId?: string | null;
   items: SavedListItemRecord[];
   createdAt: string;
   updatedAt: string;

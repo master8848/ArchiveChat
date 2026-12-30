@@ -50,11 +50,34 @@ export async function updateLibrarySession(
 
 export async function updateLibraryProject(
   projectId: string,
-  patch: { name?: string; worktree?: string },
+  patch: { name?: string; worktree?: string; parentId?: string | null },
 ): Promise<any> {
   return fetchJson(
     `/api/library/projects/${encodeURIComponent(projectId)}`,
     jsonBody('PATCH', patch),
+  );
+}
+
+export async function createLibraryProject(input: {
+  name: string;
+  parentId?: string | null;
+  worktree?: string;
+  source?: string | null;
+}): Promise<any> {
+  return fetchJson('/api/library/projects', jsonBody('POST', input));
+}
+
+export async function deleteLibraryProject(
+  projectId: string,
+  options: {
+    mode?: 'delete' | 'move';
+    moveToProjectId?: string | null;
+    source?: string | null;
+  } = {},
+): Promise<any> {
+  return fetchJson(
+    `/api/library/projects/${encodeURIComponent(projectId)}`,
+    jsonBody('DELETE', options),
   );
 }
 

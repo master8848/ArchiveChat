@@ -26,6 +26,7 @@ import type {
   ValidationIssue,
   MbsksaccManifest,
   MbsksaccProfile,
+  Project,
   Session,
   SessionStore,
   StoredAsset,
@@ -223,11 +224,11 @@ export interface LibraryStore extends SessionStore {
   ): Promise<import("./types").LibraryTag[]>;
   listSavedLists?(): Promise<import("./types").SavedListRecord[]>;
   createSavedList?(
-    input: { name: string; pinned?: boolean },
+    input: { name: string; pinned?: boolean; parentId?: string | null },
   ): Promise<import("./types").SavedListRecord>;
   updateSavedList?(
     id: string,
-    patch: { name?: string; pinned?: boolean },
+    patch: { name?: string; pinned?: boolean; parentId?: string | null },
   ): Promise<import("./types").SavedListRecord | null>;
   deleteSavedList?(id: string): Promise<boolean>;
   addSavedListItem?(
@@ -374,6 +375,29 @@ export interface LibraryStore extends SessionStore {
   ): Promise<LibraryImportRecord | null>;
   renameSessionTitle?(sessionId: string, title: string): Promise<SessionMutationResult>;
   renameProject?(projectIdOrName: string, name: string): Promise<SessionMutationResult>;
+  createLibraryProject?(input: {
+    name: string;
+    parentId?: string | null;
+    worktree?: string;
+    source?: string | null;
+  }): Promise<Project>;
+  updateLibraryProject?(
+    projectId: string,
+    patch: { name?: string; parentId?: string | null },
+  ): Promise<Project | null>;
+  deleteLibraryProject?(
+    projectId: string,
+    options?: {
+      mode?: "delete" | "move";
+      moveToProjectId?: string | null;
+      source?: string | null;
+    },
+  ): Promise<{
+    deletedProjects: number;
+    deletedSessions: number;
+    movedSessions: number;
+    targetProjectId: string | null;
+  } | null>;
   moveSessionProject?(
     sessionId: string,
     target: string | { projectId?: string; projectName?: string; worktree?: string; name?: string },

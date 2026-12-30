@@ -415,7 +415,7 @@ export function buildManifest(input: BuildManifestInput): MbsksaccManifest {
     scope: input.scope,
     exportedAt: input.exportedAt ?? new Date().toISOString(),
     exporter: {
-      name: input.exporterName ?? "opencode-viewer-extender",
+      name: input.exporterName ?? "archive-chat",
       version: input.exporterVersion ?? "1.7.0",
     },
     source: {

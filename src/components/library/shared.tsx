@@ -142,7 +142,15 @@ export function RuleFields({
         <span className="block font-medium text-[var(--cv-ink-muted)]">Tool calls</span>
         <Select
           value={state.toolCalls}
-          onValueChange={(value) => patch({ toolCalls: value })}
+          items={{
+            keep_full: 'Keep full',
+            drop_output: 'Drop output',
+            summary_only: 'Summary only',
+            drop: 'Drop with placeholder',
+          }}
+          onValueChange={(value) => {
+            if (value) patch({ toolCalls: value });
+          }}
         >
           <SelectTrigger aria-label="Tool calls" className="h-8 w-full text-xs">
             <SelectValue />
@@ -159,7 +167,10 @@ export function RuleFields({
         <span className="block font-medium text-[var(--cv-ink-muted)]">Reasoning</span>
         <Select
           value={state.reasoning}
-          onValueChange={(value) => patch({ reasoning: value })}
+          items={{ keep: 'Keep', drop: 'Drop' }}
+          onValueChange={(value) => {
+            if (value) patch({ reasoning: value });
+          }}
         >
           <SelectTrigger aria-label="Reasoning" className="h-8 w-full text-xs">
             <SelectValue />

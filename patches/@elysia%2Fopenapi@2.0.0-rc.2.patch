@@ -1,0 +1,11 @@
+--- a/package.json
++++ b/package.json
+@@ -91,5 +91,8 @@
+     },
+     "peerDependencies": {
+         "elysia": ">= 2.0.0-rc.0"
++    },
++    "dependencies": {
++        "typebox": "^1.4.13"
+     }
+ }

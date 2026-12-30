@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useForm } from '@tanstack/react-form';
 import { useMutation, useQueries } from '@tanstack/react-query';
 import {
   Bookmark,
@@ -18,6 +19,10 @@ import { decodeChatId } from '../../state/vault';
 import type { Chat, SavedList, SmartList } from '../../types/vault';
 import { formatFilterQuerySummary } from '../../utils/format';
 import { EmptyState, SegmentedControl } from '../ui/Primitives';
+import { Button } from '../ui/button';
+import { Field, FieldError } from '../ui/field';
+import { Input } from '../ui/input';
+import { validateListName } from '../../../shared/validation';
 import { errorMessage, Notice } from '../library/shared';
 
 type ListsTab = 'manual' | 'smart';
@@ -58,8 +63,16 @@ export function ListsScreen({
   onExportSmartListMarkdown: (list: SmartList, matchingIds: string[]) => void;
 }) {
   const [tab, setTab] = useState<ListsTab>('manual');
-  const [newName, setNewName] = useState('');
   const [exportError, setExportError] = useState<string | null>(null);
+  const listForm = useForm({
+    defaultValues: { name: '' },
+    onSubmit: ({ value }) => {
+      const parsed = validateListName(value.name);
+      if (!parsed.ok) return;
+      onCreateList(parsed.value);
+      listForm.reset();
+    },
+  });
 
   const nonTrashed = useMemo(() => chats.filter((c) => !c.trashed), [chats]);
 
@@ -152,13 +165,6 @@ export function ListsScreen({
       });
   }, [smartLists, nonTrashed, smartQueries]);
 
-  const submitCreate = () => {
-    const trimmed = newName.trim();
-    if (!trimmed) return;
-    onCreateList(trimmed);
-    setNewName('');
-  };
-
   return (
     <div className="mx-auto max-w-[1220px] space-y-6 p-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -184,29 +190,60 @@ export function ListsScreen({
           />
 
           {tab === 'manual' && (
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') submitCreate();
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                listForm.handleSubmit();
+              }}
+              className="flex items-start gap-2"
+            >
+              <listForm.Field
+                name="name"
+                validators={{
+                  onChange: ({ value }) => {
+                    if (!value.trim()) return undefined;
+                    const parsed = validateListName(value);
+                    return parsed.ok ? undefined : parsed.error;
+                  },
                 }}
-                placeholder="New list name…"
-                aria-label="New list name"
-                data-testid="lists-new-input"
-                className="h-9 w-48 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface)] px-3 text-xs text-[var(--cv-ink)] placeholder:text-[var(--cv-ink-subtle)] focus:border-[var(--cv-accent)] focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={submitCreate}
+              >
+                {(field) => (
+                  <Field
+                    data-invalid={field.state.meta.errors.length > 0}
+                    className="w-48 gap-1"
+                  >
+                    <Input
+                      type="text"
+                      value={field.state.value}
+                      onChange={(e) => field.handleChange(e.target.value)}
+                      onBlur={field.handleBlur}
+                      placeholder="New list name…"
+                      aria-label="New list name"
+                      aria-invalid={field.state.meta.errors.length > 0}
+                      data-testid="lists-new-input"
+                    />
+                    <FieldError
+                      errors={field.state.meta.errors.map((error) => ({
+                        message:
+                          typeof error === 'string'
+                            ? error
+                            : error
+                              ? String(error)
+                              : undefined,
+                      }))}
+                    />
+                  </Field>
+                )}
+              </listForm.Field>
+              <Button
+                type="submit"
                 data-testid="lists-create-btn"
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--cv-accent)] px-3.5 text-xs font-medium text-white hover:bg-[var(--cv-accent-hover)] whitespace-nowrap shrink-0 cursor-pointer"
+                className="bg-[var(--cv-accent)] text-white hover:bg-[var(--cv-accent-hover)]"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Create list</span>
-              </button>
-            </div>
+              </Button>
+            </form>
           )}
         </div>
       </div>

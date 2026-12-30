@@ -3,11 +3,36 @@
     "target": "ESNext",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "types": ["bun-types", "node", "bun"],
+    "jsx": "react-jsx",
+    "lib": [
+      "ESNext",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "paths": {
+      "@/*": [
+        "./src/*"
+      ]
+    },
+    "types": [
+      "bun-types",
+      "node",
+      "bun"
+    ],
     "strict": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["server/**/*.ts", "bin/**/*.ts", "tests/**/*.ts"],
-  "exclude": ["node_modules", "src", "public"]
+  "include": [
+    "server/**/*.ts",
+    "bin/**/*.ts",
+    "tests/**/*.ts",
+    "tests/**/*.tsx",
+    "shared/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "src",
+    "public"
+  ]
 }

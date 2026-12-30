@@ -1,25 +1,21 @@
-import type { SettingsTabId } from '../types/vault';
+import {
+  chatsSearchSchema,
+  settingsSearchSchema,
+  validateWithSchema,
+  type ChatsSearch,
+  type SettingsSearch,
+} from '../../shared/validation';
 
-export interface ChatsSearch {
-  message?: string;
-}
+export type { ChatsSearch, SettingsSearch };
 
 export function validateChatsSearch(search: Record<string, unknown>): ChatsSearch {
-  const message =
-    typeof search.message === 'string' && search.message ? search.message : undefined;
-  return message ? { message } : {};
+  const parsed = validateWithSchema(chatsSearchSchema, search);
+  if (!parsed.ok || !parsed.value.message) return {};
+  return { message: parsed.value.message };
 }
-
-export interface SettingsSearch {
-  tab?: SettingsTabId;
-}
-
-const SETTINGS_TABS: SettingsTabId[] = ['general', 'storage', 'export'];
 
 export function validateSettingsSearch(search: Record<string, unknown>): SettingsSearch {
-  const tab =
-    typeof search.tab === 'string' && (SETTINGS_TABS as string[]).includes(search.tab)
-      ? (search.tab as SettingsTabId)
-      : undefined;
-  return tab ? { tab } : {};
+  const parsed = validateWithSchema(settingsSearchSchema, search);
+  if (!parsed.ok || !parsed.value.tab) return {};
+  return { tab: parsed.value.tab };
 }

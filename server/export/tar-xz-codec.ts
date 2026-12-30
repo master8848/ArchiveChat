@@ -1,4 +1,5 @@
 import { XzReadableStream } from "xz-decompress";
+import { extract, pack, type Header } from "tar-stream";
 
 import type { ArchiveLimits, ContainerCodec } from "../core/ports";
 import { StoreError } from "../core/registry";
@@ -6,94 +7,32 @@ import type { ArchivePackEntry } from "../core/types";
 import { resolveArchiveLimits, validateEntryPath, XZ_MAGIC } from "./manifest";
 
 const BLOCK_SIZE = 512;
-const encoder = new TextEncoder();
-const decoder = new TextDecoder("utf-8", { fatal: true });
+type TarStreamInternals = {
+  _readableState?: { update?: () => void };
+  _writableState?: { update?: () => void };
+  _write?: (data: Uint8Array, cb: (err?: Error | null) => void) => void;
+  _final?: (cb: (err?: Error | null) => void) => void;
+  _stream?: unknown;
+  _pending?: unknown[];
+  read?: () => unknown;
+};
 
-function writeOctal(header: Uint8Array, offset: number, length: number, value: number): void {
-  const str = value.toString(8).padStart(length - 1, "0");
-  if (str.length > length - 1) {
-    throw new StoreError(`TAR numeric field overflow at offset ${offset}`, 400);
-  }
-  const bytes = encoder.encode(str);
-  header.set(bytes, offset);
-  header[offset + length - 1] = 0;
+function toStoreError(error: unknown): never {
+  if (error instanceof StoreError) throw error;
+  const message = error instanceof Error ? error.message : String(error);
+  throw new StoreError(`Invalid TAR archive: ${message}`, 400);
 }
 
-function writeString(header: Uint8Array, offset: number, length: number, value: string): void {
-  const bytes = encoder.encode(value);
-  if (bytes.length > length) {
-    throw new StoreError(`TAR string field overflow at offset ${offset}`, 400);
-  }
-  header.set(bytes, offset);
+function toBytes(chunk: unknown): Uint8Array {
+  if (chunk instanceof Uint8Array) return new Uint8Array(chunk);
+  if (typeof chunk === "string") return new TextEncoder().encode(chunk);
+  return new Uint8Array(chunk as ArrayBuffer);
 }
 
-function splitUstarPath(safePath: string): { name: string; prefix: string } {
-  const fullBytes = encoder.encode(safePath);
-  if (fullBytes.length <= 100) return { name: safePath, prefix: "" };
-  if (fullBytes.length > 255) {
-    throw new StoreError(`TAR entry path exceeds 255 bytes: ${safePath}`, 400);
-  }
-  let splitIdx = safePath.lastIndexOf("/");
-  while (splitIdx > 0) {
-    const prefix = safePath.slice(0, splitIdx);
-    const name = safePath.slice(splitIdx + 1);
-    if (encoder.encode(prefix).length <= 155 && encoder.encode(name).length <= 100) {
-      return { name, prefix };
-    }
-    splitIdx = safePath.lastIndexOf("/", splitIdx - 1);
-  }
-  throw new StoreError(`TAR entry path cannot fit in ustar prefix/name: ${safePath}`, 400);
-}
-
-function createTarHeader(safePath: string, size: number): Uint8Array {
-  const header = new Uint8Array(BLOCK_SIZE);
-  const { name, prefix } = splitUstarPath(safePath);
-  writeString(header, 0, 100, name);
-  writeOctal(header, 100, 8, 0o644);
-  writeOctal(header, 108, 8, 0);
-  writeOctal(header, 116, 8, 0);
-  writeOctal(header, 124, 12, size);
-  writeOctal(header, 136, 12, 0);
-  header.fill(0x20, 148, 156);
-  header[156] = 0x30; // '0' regular file
-  writeString(header, 257, 6, "ustar\0");
-  writeString(header, 263, 2, "00");
-  if (prefix) writeString(header, 345, 155, prefix);
-  let sum = 0;
-  for (let i = 0; i < BLOCK_SIZE; i += 1) sum += header[i];
-  const chk = sum.toString(8).padStart(6, "0");
-  header.set(encoder.encode(chk), 148);
-  header[154] = 0;
-  header[155] = 0x20;
-  return header;
-}
-
-export function buildTar(entries: ArchivePackEntry[]): Uint8Array {
-  const sorted = [...entries].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  const seen = new Set<string>();
-  const chunks: Uint8Array[] = [];
-  let totalSize = 0;
-  for (const entry of sorted) {
-    const safePath = validateEntryPath(entry.path);
-    if (seen.has(safePath)) {
-      throw new StoreError(`Duplicate archive entry path: ${safePath}`, 400);
-    }
-    seen.add(safePath);
-    const header = createTarHeader(safePath, entry.data.byteLength);
-    chunks.push(header, entry.data);
-    totalSize += BLOCK_SIZE + entry.data.byteLength;
-    const rem = entry.data.byteLength % BLOCK_SIZE;
-    if (rem !== 0) {
-      const pad = new Uint8Array(BLOCK_SIZE - rem);
-      chunks.push(pad);
-      totalSize += pad.byteLength;
-    }
-  }
-  const trailer = new Uint8Array(BLOCK_SIZE * 2);
-  chunks.push(trailer);
-  totalSize += trailer.byteLength;
-
-  const out = new Uint8Array(totalSize);
+function concatChunks(chunks: Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (const chunk of chunks) total += chunk.byteLength;
+  const out = new Uint8Array(total);
   let offset = 0;
   for (const chunk of chunks) {
     out.set(chunk, offset);
@@ -102,102 +41,127 @@ export function buildTar(entries: ArchivePackEntry[]): Uint8Array {
   return out;
 }
 
-function readCString(bytes: Uint8Array, offset: number, length: number): string {
-  let end = offset;
-  const max = offset + length;
-  while (end < max && bytes[end] !== 0) end += 1;
-  return decoder.decode(bytes.subarray(offset, end));
-}
-
-function readOctal(bytes: Uint8Array, offset: number, length: number): number {
-  const raw = readCString(bytes, offset, length).trim();
-  if (!raw) return 0;
-  if (!/^[0-7]+$/.test(raw)) {
-    throw new StoreError(`Invalid octal field in TAR header: "${raw}"`, 400);
-  }
-  return Number.parseInt(raw, 8);
-}
-
-function verifyTarChecksum(header: Uint8Array): void {
-  const stored = readOctal(header, 148, 8);
-  let sum = 0;
-  for (let i = 0; i < BLOCK_SIZE; i += 1) {
-    sum += i >= 148 && i < 156 ? 0x20 : header[i];
-  }
-  if (sum !== stored) {
-    throw new StoreError("Invalid TAR header checksum", 400);
+function drainReadable(stream: TarStreamInternals, chunks: Uint8Array[]): void {
+  stream._readableState?.update?.();
+  while (true) {
+    const chunk = stream.read?.();
+    if (chunk === null || chunk === undefined) break;
+    chunks.push(toBytes(chunk));
   }
 }
 
-function isZeroBlock(tar: Uint8Array, offset: number): boolean {
-  for (let i = 0; i < BLOCK_SIZE; i += 1) {
-    if (tar[offset + i] !== 0) return false;
+export function buildTar(entries: ArchivePackEntry[]): Uint8Array {
+  const sorted = [...entries].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const seen = new Set<string>();
+  const chunks: Uint8Array[] = [];
+  const packer = pack();
+  const packerInternals = packer as unknown as TarStreamInternals;
+
+  try {
+    for (const entry of sorted) {
+      const safePath = validateEntryPath(entry.path);
+      if (seen.has(safePath)) {
+        throw new StoreError(`Duplicate archive entry path: ${safePath}`, 400);
+      }
+      seen.add(safePath);
+      const sink = packer.entry(
+        {
+          name: safePath,
+          size: entry.data.byteLength,
+          type: "file",
+          mode: 0o644,
+          uid: 0,
+          gid: 0,
+          mtime: new Date(0),
+        },
+        entry.data,
+      ) as unknown as TarStreamInternals;
+      for (let round = 0; round < 8; round += 1) {
+        sink._writableState?.update?.();
+        drainReadable(packerInternals, chunks);
+      }
+    }
+    packer.finalize();
+    drainReadable(packerInternals, chunks);
+  } catch (error) {
+    toStoreError(error);
   }
-  return true;
+
+  return concatChunks(chunks);
 }
 
-function assertAllowedTarType(typeFlag: string, path: string): "file" | "dir" {
-  if (typeFlag === "0" || typeFlag === "\0") return "file";
-  if (typeFlag === "5") return "dir";
-  if (typeFlag === "2") {
+function assertAllowedTarType(type: Header["type"] | null, path: string): "file" | "dir" {
+  if (type === "file") return "file";
+  if (type === "directory") return "dir";
+  if (type === "symlink") {
     throw new StoreError(`TAR archive contains disallowed symlink: ${path}`, 400);
   }
-  if (typeFlag === "1") {
+  if (type === "link") {
     throw new StoreError(`TAR archive contains disallowed hardlink: ${path}`, 400);
   }
-  if (typeFlag === "3" || typeFlag === "4" || typeFlag === "6") {
+  if (type === "character-device" || type === "block-device" || type === "fifo") {
     throw new StoreError(`TAR archive contains disallowed device/fifo entry: ${path}`, 400);
   }
-  throw new StoreError(`TAR archive contains unsupported entry type "${typeFlag}": ${path}`, 400);
+  throw new StoreError(`TAR archive contains unsupported entry type "${type ?? "unknown"}": ${path}`, 400);
 }
 
 export function parseTar(tar: Uint8Array, limits?: ArchiveLimits): Map<string, Uint8Array> {
   const resolved = resolveArchiveLimits(limits);
   const map = new Map<string, Uint8Array>();
-  let offset = 0;
+  const filePaths = new Set<string>();
+  const pending: Array<{ safePath: string; stream: TarStreamInternals }> = [];
   let entryCount = 0;
   let totalBytes = 0;
 
-  while (offset + BLOCK_SIZE <= tar.byteLength) {
-    if (isZeroBlock(tar, offset)) break;
-    const header = tar.subarray(offset, offset + BLOCK_SIZE);
-    offset += BLOCK_SIZE;
-    verifyTarChecksum(header);
+  const extractor = extract();
+  const extractorInternals = extractor as unknown as TarStreamInternals;
 
-    const name = readCString(header, 0, 100);
-    const prefix = readCString(header, 345, 155);
-    const rawPath = prefix ? `${prefix}/${name}` : name;
-    const typeFlag = String.fromCharCode(header[156]);
-    const entryKind = assertAllowedTarType(typeFlag, rawPath);
-    const size = readOctal(header, 124, 12);
-
+  extractor.on("entry", (header, stream, next) => {
     entryCount += 1;
     if (entryCount > resolved.maxEntries) {
       throw new StoreError(`Archive exceeds maxEntries limit (${resolved.maxEntries})`, 400);
     }
-    if (size > resolved.maxEntryBytes) {
+    const entryKind = assertAllowedTarType(header.type as Header["type"] | null, header.name);
+    if (header.size > resolved.maxEntryBytes) {
       throw new StoreError(
-        `Archive entry exceeds maxEntryBytes (${resolved.maxEntryBytes}): ${rawPath}`,
+        `Archive entry exceeds maxEntryBytes (${resolved.maxEntryBytes}): ${header.name}`,
         400,
       );
     }
-    totalBytes += size;
+    totalBytes += header.size;
     if (totalBytes > resolved.maxTotalBytes) {
       throw new StoreError(`Archive exceeds maxTotalBytes limit (${resolved.maxTotalBytes})`, 400);
     }
-    const paddedSize = Math.ceil(size / BLOCK_SIZE) * BLOCK_SIZE;
-    if (offset + paddedSize > tar.byteLength) {
-      throw new StoreError(`Truncated TAR entry: ${rawPath}`, 400);
-    }
-
-    const safePath = validateEntryPath(rawPath);
+    const safePath = validateEntryPath(header.name);
     if (entryKind === "file") {
-      if (map.has(safePath)) {
+      if (filePaths.has(safePath)) {
         throw new StoreError(`Duplicate entry in TAR archive: ${safePath}`, 400);
       }
-      map.set(safePath, tar.slice(offset, offset + size));
+      filePaths.add(safePath);
+      pending.push({ safePath, stream: stream as unknown as TarStreamInternals });
     }
-    offset += paddedSize;
+    next();
+  });
+
+  try {
+    let writeError: Error | null | undefined;
+    extractorInternals._write?.(tar, (err) => {
+      writeError = err;
+    });
+    if (writeError) throw writeError;
+    let finalError: Error | null | undefined;
+    extractorInternals._final?.((err) => {
+      finalError = err;
+    });
+    if (finalError) throw finalError;
+
+    for (const { safePath, stream } of pending) {
+      const chunks: Uint8Array[] = [];
+      drainReadable(stream, chunks);
+      map.set(safePath, concatChunks(chunks));
+    }
+  } catch (error) {
+    toStoreError(error);
   }
 
   return map;

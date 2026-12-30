@@ -67,7 +67,8 @@ export function ChatResultRow({
   const totals = getChatByteTotals(chat);
 
   return (
-    <li
+    <div
+      role="listitem"
       className={`group px-4 py-3 transition-colors ${
         isLast ? 'rounded-b-xl' : ''
       } ${
@@ -293,6 +294,6 @@ export function ChatResultRow({
           ) : null}
         </div>
       </div>
-    </li>
+    </div>
   );
 }

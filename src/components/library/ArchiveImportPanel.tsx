@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useDropzone } from 'react-dropzone';
 import { ArrowLeft, CheckCircle2, FileArchive, Upload } from 'lucide-react';
 import { importArchive, previewArchive } from '../../api/client';
 import {
@@ -12,6 +13,15 @@ import {
   selectClass,
 } from './shared';
 
+const ARCHIVE_ACCEPT = {
+  'application/vnd.mbsksacc': ['.mbsksacc'],
+  'application/zip': ['.zip'],
+  'application/x-tar': ['.tar'],
+  'application/x-xz': ['.xz'],
+  'application/json': ['.json'],
+};
+const ARCHIVE_ACCEPT_ATTR = '.mbsksacc,.zip,.tar,.xz,.json';
+
 export function ArchiveImportPanel({
   initialFile = null,
   onClearInitial,
@@ -22,7 +32,6 @@ export function ArchiveImportPanel({
   onImported?: (payload: any, label: string) => void;
 }) {
   const queryClient = useQueryClient();
-  const inputRef = useRef<HTMLInputElement>(null);
   const [validationMode, setValidationMode] = useState<'tolerant' | 'strict'>('tolerant');
   const [file, setFile] = useState<File | null>(initialFile);
   const [path, setPath] = useState('');
@@ -80,6 +89,12 @@ export function ArchiveImportPanel({
 
   const busy = previewMutation.isPending || importMutation.isPending;
   const targetLabel = file?.name || path.trim();
+  const { getRootProps, getInputProps, isDragActive } = useDropzone({
+    accept: ARCHIVE_ACCEPT,
+    multiple: false,
+    disabled: busy,
+    onDrop: (acceptedFiles) => startFile(acceptedFiles[0]),
+  });
 
   return (
     <SectionCard
@@ -105,16 +120,7 @@ export function ArchiveImportPanel({
         )
       }
     >
-      <input
-        ref={inputRef}
-        type="file"
-        accept=".mbsksacc,.zip,.tar,.xz,.json"
-        className="hidden"
-        onChange={(e) => {
-          startFile(e.target.files?.[0]);
-          e.target.value = '';
-        }}
-      />
+      <input {...getInputProps({ accept: ARCHIVE_ACCEPT_ATTR, className: 'hidden' })} />
 
       {!file && (
         <div className="flex flex-wrap items-end gap-3">
@@ -157,21 +163,13 @@ export function ArchiveImportPanel({
 
       {!file && (
         <div
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault();
-            startFile(e.dataTransfer.files?.[0]);
-          }}
-          onClick={() => inputRef.current?.click()}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              inputRef.current?.click();
-            }
-          }}
-          className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-[var(--cv-border-strong)] bg-[var(--cv-surface)] px-6 py-6 text-center transition-colors hover:border-[var(--cv-accent)] hover:bg-[var(--cv-accent-container)]/15"
+          {...getRootProps({ role: 'button' })}
+          aria-disabled={busy}
+          className={`flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--cv-border-strong)] bg-[var(--cv-surface)] px-6 py-6 text-center transition-colors ${
+            busy
+              ? 'cursor-not-allowed opacity-60'
+              : 'cursor-pointer hover:border-[var(--cv-accent)] hover:bg-[var(--cv-accent-container)]/15'
+          } ${isDragActive ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-container)]/15' : ''}`}
         >
           <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--cv-surface-tonal)] text-[var(--cv-ink-muted)]">
             <Upload className="h-4 w-4" />

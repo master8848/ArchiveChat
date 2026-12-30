@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useDropzone } from 'react-dropzone';
 import { ArrowLeft, Bot, CheckCircle2, Code2, Database, Sparkles, Terminal, Upload } from 'lucide-react';
 import { getCleanupPresets, getConfig } from '../../api/client';
 import { previewVendorImport, startVendorImport } from '../../api/library';
@@ -39,6 +40,15 @@ const SELECTION_MODES: { id: ImportSelectionMode; label: string; hint: string }[
   { id: 'before', label: 'Older', hint: 'Older than N hours or days' },
   { id: 'chats', label: 'Select chats', hint: 'Pick from preview' },
 ];
+
+const ARCHIVE_ACCEPT = {
+  'application/vnd.mbsksacc': ['.mbsksacc'],
+  'application/zip': ['.zip'],
+  'application/x-tar': ['.tar'],
+  'application/x-xz': ['.xz'],
+  'application/json': ['.json'],
+};
+const ARCHIVE_ACCEPT_ATTR = '.mbsksacc,.zip,.tar,.xz,.json';
 
 export function VendorImportPanel({
   onImported,
@@ -169,6 +179,11 @@ export function VendorImportPanel({
     setError(null);
     setCheckedIds([]);
   };
+  const { getRootProps, getInputProps, isDragActive } = useDropzone({
+    accept: ARCHIVE_ACCEPT,
+    multiple: false,
+    onDrop: (acceptedFiles) => setPendingFile(acceptedFiles[0] ?? null),
+  });
 
   if (pendingFile) {
     return (
@@ -246,28 +261,21 @@ export function VendorImportPanel({
           <div className="h-px flex-1 bg-[var(--cv-border)]" />
         </div>
 
-        <label
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault();
-            setPendingFile(e.dataTransfer.files?.[0] ?? null);
-          }}
+        <div
+          {...getRootProps()}
           data-testid="import-dropzone"
-          className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--cv-border-strong)] bg-[var(--cv-surface)] px-8 py-10 text-center transition-colors hover:border-[var(--cv-accent)] hover:bg-[var(--cv-accent-container)]/15"
+          className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--cv-border-strong)] bg-[var(--cv-surface)] px-8 py-10 text-center transition-colors hover:border-[var(--cv-accent)] hover:bg-[var(--cv-accent-container)]/15 ${
+            isDragActive ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-container)]/15' : ''
+          }`}
         >
-          <input
-            type="file"
-            accept=".mbsksacc,.zip,.tar,.xz,.json"
-            className="hidden"
-            onChange={(e) => setPendingFile(e.target.files?.[0] ?? null)}
-          />
+          <input {...getInputProps({ accept: ARCHIVE_ACCEPT_ATTR, className: 'hidden' })} />
           <div className="mb-2.5 flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--cv-surface-tonal)] text-[var(--cv-ink-muted)]">
             <Upload className="h-5 w-5" />
           </div>
           <div className="text-sm font-medium text-[var(--cv-ink)]">
             Drop .mbsksacc archive here, or click to browse
           </div>
-        </label>
+        </div>
       </div>
     );
   }

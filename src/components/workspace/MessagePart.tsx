@@ -1,6 +1,9 @@
+import { lazy, Suspense } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { Part } from '../../types/vault';
 import { formatBytes, PART_CLASS_LABELS } from '../../utils/format';
+
+const MarkdownContent = lazy(() => import('./MarkdownContent'));
 
 export interface MessagePartProps {
   part: Part;
@@ -185,7 +188,7 @@ export function MessagePart({
     <div
       onDoubleClick={onEditText}
       title="Double-click to edit"
-      className={`whitespace-pre-wrap text-[15px] leading-relaxed text-[var(--cv-ink)] ${
+      className={`text-[15px] leading-relaxed text-[var(--cv-ink)] ${
         isUser
           ? 'rounded-xl bg-[var(--cv-surface-tonal)] px-4 py-2.5'
           : part.has_ascii
@@ -193,7 +196,13 @@ export function MessagePart({
             : ''
       }`}
     >
-      {part.content}
+      {part.has_ascii ? (
+        <div className="whitespace-pre-wrap">{part.content}</div>
+      ) : (
+        <Suspense fallback={<div className="whitespace-pre-wrap">{part.content}</div>}>
+          <MarkdownContent content={part.content ?? ''} />
+        </Suspense>
+      )}
       {showAsciiHint && part.has_ascii && (
         <div className="mt-1.5 font-mono text-[10px] text-[var(--cv-accent)]">
           ASCII diagram / table detected

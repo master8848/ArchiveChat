@@ -2,6 +2,7 @@ import { Outlet } from '@tanstack/react-router';
 import { SidebarBrowser } from './SidebarBrowser';
 import { CommandPalette } from '../ui/CommandPalette';
 import { ConfirmDialog, SnackbarHost } from '../ui/Primitives';
+import { Toaster } from '../ui/sonner';
 import { useAppController } from '../../state/app-controller';
 
 export function AppShell() {
@@ -85,6 +86,11 @@ export function AppShell() {
       />
 
       <SnackbarHost item={c.snackbar} onDismiss={() => c.setSnackbar(null)} />
+      <Toaster
+        theme={c.theme}
+        position="bottom-center"
+        toastOptions={{ closeButtonAriaLabel: 'Dismiss notification' }}
+      />
     </div>
   );
 }

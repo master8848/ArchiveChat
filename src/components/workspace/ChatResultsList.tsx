@@ -1,5 +1,6 @@
-import type { RefObject } from 'react';
+import { useRef, type RefObject } from 'react';
 import { Archive, Scissors } from 'lucide-react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import type {
   Chat,
   ParsedFilterToken,
@@ -94,6 +95,27 @@ export function ChatResultsList({
   onOpenImport,
   onDeleteChat,
 }: ChatResultsListProps) {
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const rowVirtualizer = useVirtualizer({
+    count: results.length,
+    getScrollElement: () => listScrollRef.current,
+    estimateSize: () => 112,
+    overscan: 8,
+    initialRect: { width: 0, height: 720 },
+    getItemKey: (index) => results[index]?.chat.chat_id ?? index,
+  });
+  const virtualRows = rowVirtualizer.getVirtualItems();
+  const isVirtualized = virtualRows.length > 0;
+  const renderRows = isVirtualized
+    ? virtualRows.map((row) => ({
+        index: row.index,
+        start: row.start,
+      }))
+    : results.map((result, index) => ({
+        index,
+        start: 0,
+      }));
+
   const availableProjects = (() => {
     const s = new Set<string>();
     chats.forEach((c) => s.add(c.project_name));
@@ -134,37 +156,39 @@ export function ChatResultsList({
   };
 
   return (
-    <div className="mx-auto max-w-[1220px] space-y-4 p-6">
-      <FilterToolbar
-        chats={chats}
-        tokens={tokens}
-        freeText={freeText}
-        tagMatchMode={tagMatchMode}
-        searchScope={searchScope}
-        searchRole={searchRole}
-        sortBy={sortBy}
-        resultCount={results.length}
-        focusSearchToken={focusSearchToken}
-        onAddToken={handleAddToken}
-        onRemoveToken={(idx) =>
-          onChangeTokens(tokens.filter((_, i) => i !== idx))
-        }
-        onRemoveTokenByMatch={handleRemoveTokenByMatch}
-        onSetDateTokens={handleSetDateTokens}
-        onChangeFreeText={onChangeFreeText}
-        onClearAll={() => {
-          onChangeTokens([]);
-          onChangeFreeText('');
-        }}
-        onChangeTagMatchMode={onChangeTagMatchMode}
-        onChangeSearchScope={onChangeSearchScope}
-        onChangeSearchRole={onChangeSearchRole}
-        onChangeSortBy={onChangeSortBy}
-        onSaveSmartList={onSaveSmartList}
-      />
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-[1220px] flex-col gap-4 p-6">
+      <div className="shrink-0">
+        <FilterToolbar
+          chats={chats}
+          tokens={tokens}
+          freeText={freeText}
+          tagMatchMode={tagMatchMode}
+          searchScope={searchScope}
+          searchRole={searchRole}
+          sortBy={sortBy}
+          resultCount={results.length}
+          focusSearchToken={focusSearchToken}
+          onAddToken={handleAddToken}
+          onRemoveToken={(idx) =>
+            onChangeTokens(tokens.filter((_, i) => i !== idx))
+          }
+          onRemoveTokenByMatch={handleRemoveTokenByMatch}
+          onSetDateTokens={handleSetDateTokens}
+          onChangeFreeText={onChangeFreeText}
+          onClearAll={() => {
+            onChangeTokens([]);
+            onChangeFreeText('');
+          }}
+          onChangeTagMatchMode={onChangeTagMatchMode}
+          onChangeSearchScope={onChangeSearchScope}
+          onChangeSearchRole={onChangeSearchRole}
+          onChangeSortBy={onChangeSortBy}
+          onSaveSmartList={onSaveSmartList}
+        />
+      </div>
 
       {selectedIds.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--cv-accent)]/30 bg-[var(--cv-accent-container)] px-4 py-2.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--cv-accent)]/30 bg-[var(--cv-accent-container)] px-4 py-2.5">
           <span className="text-xs font-medium text-[var(--cv-accent-ink)] tabular-nums">
             {selectedIds.length} selected
           </span>
@@ -246,10 +270,10 @@ export function ChatResultsList({
         />
       ) : (
         <div
-          className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)]"
+          className="flex min-h-0 flex-1 flex-col rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)]"
           data-testid="conversation-list"
         >
-          <div className="flex items-center justify-between gap-3 rounded-t-xl border-b border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/50 px-4 py-2 text-xs text-[var(--cv-ink-muted)]">
+          <div className="flex shrink-0 items-center justify-between gap-3 rounded-t-xl border-b border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/50 px-4 py-2 text-xs text-[var(--cv-ink-muted)]">
             <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -274,62 +298,95 @@ export function ChatResultsList({
             </span>
           </div>
 
-          <ul className="divide-y divide-[var(--cv-border)]">
-            {results.map(
-              ({ chat, snippet, snippetLabel, matchedMessageId }, index) => {
+          <div
+            ref={listScrollRef}
+            className="cv-scroll min-h-0 flex-1 overflow-y-auto rounded-b-xl"
+            data-testid="conversation-list-scroll"
+          >
+            <div
+              role="list"
+              className="relative divide-y divide-[var(--cv-border)]"
+              style={
+                isVirtualized
+                  ? { height: `${rowVirtualizer.getTotalSize()}px` }
+                  : undefined
+              }
+            >
+              {renderRows.map((virtualRow) => {
+                const { chat, snippet, snippetLabel, matchedMessageId } =
+                  results[virtualRow.index];
+                const index = virtualRow.index;
                 const rowMenuOpen = openRowMenuId === chat.chat_id;
                 return (
-                  <ChatResultRow
+                  <div
                     key={chat.chat_id}
-                    chat={chat}
-                    snippet={snippet}
-                    snippetLabel={snippetLabel}
-                    matchedMessageId={matchedMessageId}
-                    isLast={index === results.length - 1}
-                    selected={selectedIds.includes(chat.chat_id)}
-                    exportMenuOpen={openExportRowId === chat.chat_id}
-                    rowMenuOpen={rowMenuOpen}
-                    exportMenuRef={exportMenuRef}
-                    rowMenuRef={rowMenuRef}
-                    onToggleSelect={() => toggleSelect(chat.chat_id)}
-                    onSelectChat={onSelectChat}
-                    onAddToken={handleAddToken}
-                    onCopyText={onCopyText}
-                    onToggleExportMenu={() =>
-                      onChangeOpenExportRowId(
-                        openExportRowId === chat.chat_id ? null : chat.chat_id
-                      )
+                    role="listitem"
+                    data-index={index}
+                    ref={rowVirtualizer.measureElement}
+                    className={
+                      isVirtualized ? 'absolute left-0 top-0 w-full' : undefined
                     }
-                    onExport={(format) => {
-                      onChangeOpenExportRowId(null);
-                      onExportChat(chat, format);
-                    }}
-                    onToggleRowMenu={() =>
-                      onChangeOpenRowMenuId(
-                        rowMenuOpen ? null : chat.chat_id
-                      )
-                    }
-                    onOpenChatWithDetails={(chatId) => {
-                      onChangeOpenRowMenuId(null);
-                      onOpenChatWithDetails(chatId);
-                    }}
-                    onToggleHidden={(chatId) => {
-                      onChangeOpenRowMenuId(null);
-                      onToggleHidden(chatId);
-                    }}
-                    onDeleteChat={
-                      onDeleteChat
-                        ? (chatId) => {
-                            onChangeOpenRowMenuId(null);
-                            onDeleteChat(chatId);
+                    style={
+                      isVirtualized
+                        ? {
+                            transform: `translateY(${virtualRow.start}px)`,
                           }
                         : undefined
                     }
-                  />
+                  >
+                    <ChatResultRow
+                      chat={chat}
+                      snippet={snippet}
+                      snippetLabel={snippetLabel}
+                      matchedMessageId={matchedMessageId}
+                      isLast={index === results.length - 1}
+                      selected={selectedIds.includes(chat.chat_id)}
+                      exportMenuOpen={openExportRowId === chat.chat_id}
+                      rowMenuOpen={rowMenuOpen}
+                      exportMenuRef={exportMenuRef}
+                      rowMenuRef={rowMenuRef}
+                      onToggleSelect={() => toggleSelect(chat.chat_id)}
+                      onSelectChat={onSelectChat}
+                      onAddToken={handleAddToken}
+                      onCopyText={onCopyText}
+                      onToggleExportMenu={() =>
+                        onChangeOpenExportRowId(
+                          openExportRowId === chat.chat_id
+                            ? null
+                            : chat.chat_id
+                        )
+                      }
+                      onExport={(format) => {
+                        onChangeOpenExportRowId(null);
+                        onExportChat(chat, format);
+                      }}
+                      onToggleRowMenu={() =>
+                        onChangeOpenRowMenuId(
+                          rowMenuOpen ? null : chat.chat_id
+                        )
+                      }
+                      onOpenChatWithDetails={(chatId) => {
+                        onChangeOpenRowMenuId(null);
+                        onOpenChatWithDetails(chatId);
+                      }}
+                      onToggleHidden={(chatId) => {
+                        onChangeOpenRowMenuId(null);
+                        onToggleHidden(chatId);
+                      }}
+                      onDeleteChat={
+                        onDeleteChat
+                          ? (chatId) => {
+                              onChangeOpenRowMenuId(null);
+                              onDeleteChat(chatId);
+                            }
+                          : undefined
+                      }
+                    />
+                  </div>
                 );
-              }
-            )}
-          </ul>
+              })}
+            </div>
+          </div>
         </div>
       )}
     </div>

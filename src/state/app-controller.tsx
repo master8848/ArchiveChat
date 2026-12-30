@@ -93,7 +93,7 @@ function screenForPathname(pathname: string): ScreenId {
 
 const SETTINGS_TABS: SettingsTabId[] = ['general', 'storage', 'export'];
 
-function createAppController() {
+function useAppControllerState() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -1068,12 +1068,12 @@ function createAppController() {
   };
 }
 
-type AppController = ReturnType<typeof createAppController>;
+type AppController = ReturnType<typeof useAppControllerState>;
 
 const AppControllerContext = createContext<AppController | null>(null);
 
 export function AppControllerProvider({ children }: { children: React.ReactNode }) {
-  const controller = createAppController();
+  const controller = useAppControllerState();
   return (
     <AppControllerContext.Provider value={controller}>
       {children}

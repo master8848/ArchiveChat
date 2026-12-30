@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useForm } from '@tanstack/react-form';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, HardDrive, Sliders } from 'lucide-react';
 import { getRetention, saveRetention } from '../../api/client';
@@ -12,7 +13,11 @@ import type {
 } from '../../types/vault';
 import { formatBytes } from '../../utils/format';
 import { SegmentedControl } from '../ui/Primitives';
-import { btnPrimary, errorMessage, inputClass, Notice } from '../library/shared';
+import { Button } from '../ui/button';
+import { Field, FieldError } from '../ui/field';
+import { Input } from '../ui/input';
+import { validateRetentionDays } from '../../../shared/validation';
+import { errorMessage, Notice } from '../library/shared';
 import { ExportScreen } from './ExportScreen';
 import { StorageScreen } from './StorageScreen';
 
@@ -45,30 +50,36 @@ export function SettingsScreen({
     queryKey: ['library-stats'],
     queryFn: getLibraryStats,
   });
-  const [backupDays, setBackupDays] = useState('7');
   const [retentionMessage, setRetentionMessage] = useState<string | null>(null);
   const [retentionError, setRetentionError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (retentionQuery.data?.settings?.days) {
-      setBackupDays(String(retentionQuery.data.settings.days));
-    }
-  }, [retentionQuery.data?.settings?.days]);
-
   const saveRetentionMutation = useMutation({
-    mutationFn: () => saveRetention(Number(backupDays)),
+    mutationFn: (days: number) => saveRetention(days),
     onMutate: () => {
       setRetentionError(null);
       setRetentionMessage(null);
     },
-    onSuccess: async () => {
-      setRetentionMessage(`Backup retention set to ${Math.floor(Number(backupDays))} day(s).`);
+    onSuccess: async (_data, days) => {
+      setRetentionMessage(`Backup retention set to ${Math.floor(days)} day(s).`);
       await queryClient.invalidateQueries({ queryKey: ['retention'] });
     },
     onError: (err) => setRetentionError(errorMessage(err)),
   });
 
-  const backupDaysValid = Number.isFinite(Number(backupDays)) && Number(backupDays) > 0;
+  const retentionForm = useForm({
+    defaultValues: { backupDays: '7' },
+    onSubmit: ({ value }) => {
+      const parsed = validateRetentionDays(value.backupDays);
+      if (!parsed.ok) return;
+      saveRetentionMutation.mutate(parsed.value);
+    },
+  });
+
+  useEffect(() => {
+    if (retentionQuery.data?.settings?.days) {
+      retentionForm.setFieldValue('backupDays', String(retentionQuery.data.settings.days));
+    }
+  }, [retentionQuery.data?.settings?.days, retentionForm]);
 
   const tabs: {
     id: SettingsTabId;
@@ -207,26 +218,70 @@ export function SettingsScreen({
                       Server-side retention for raw backup packs created by Move/Evict
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="number"
-                      min={1}
-                      value={backupDays}
-                      onChange={(e) => setBackupDays(e.target.value)}
-                      aria-label="Backup pack retention days"
-                      data-testid="settings-backup-retention-input"
-                      className={`${inputClass} w-20`}
-                    />
-                    <button
-                      type="button"
-                      disabled={!backupDaysValid || saveRetentionMutation.isPending}
-                      onClick={() => saveRetentionMutation.mutate()}
-                      className={btnPrimary}
-                      data-testid="settings-backup-retention-save"
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      retentionForm.handleSubmit();
+                    }}
+                    className="flex items-start gap-2"
+                  >
+                    <retentionForm.Field
+                      name="backupDays"
+                      validators={{
+                        onChange: ({ value }) => {
+                          const parsed = validateRetentionDays(value);
+                          return parsed.ok ? undefined : parsed.error;
+                        },
+                      }}
                     >
-                      {saveRetentionMutation.isPending ? 'Saving…' : 'Save'}
-                    </button>
-                  </div>
+                      {(field) => (
+                        <Field
+                          data-invalid={field.state.meta.errors.length > 0}
+                          className="w-24 gap-1"
+                        >
+                          <Input
+                            id="settings-backup-retention-input"
+                            type="number"
+                            min={1}
+                            value={field.state.value}
+                            onChange={(e) => field.handleChange(e.target.value)}
+                            onBlur={field.handleBlur}
+                            aria-label="Backup pack retention days"
+                            aria-invalid={field.state.meta.errors.length > 0}
+                            data-testid="settings-backup-retention-input"
+                            className="w-20"
+                          />
+                          <FieldError
+                            errors={field.state.meta.errors.map((error) => ({
+                              message:
+                                typeof error === 'string'
+                                  ? error
+                                  : error
+                                    ? String(error)
+                                    : undefined,
+                            }))}
+                          />
+                        </Field>
+                      )}
+                    </retentionForm.Field>
+                    <retentionForm.Subscribe
+                      selector={(state) => state.values.backupDays}
+                    >
+                      {(backupDays) => {
+                        const parsed = validateRetentionDays(backupDays);
+                        return (
+                          <Button
+                            type="submit"
+                            size="sm"
+                            disabled={!parsed.ok || saveRetentionMutation.isPending}
+                            data-testid="settings-backup-retention-save"
+                          >
+                            {saveRetentionMutation.isPending ? 'Saving…' : 'Save'}
+                          </Button>
+                        );
+                      }}
+                    </retentionForm.Subscribe>
+                  </form>
                 </div>
               </div>
 

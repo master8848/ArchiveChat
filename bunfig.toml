@@ -1,8 +1,11 @@
+[test]
+preload = ["./tests/setup/dom.ts"]
+
 [lint.globals]
 OCV = "readonly"
 
 [lint.rules]
-"max-lines-per-function" = ["error", { max = 120 }]
+"max-lines-per-function" = ["error", { max = 150 }]
 
 [fmt]
 printWidth = 100

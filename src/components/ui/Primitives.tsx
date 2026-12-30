@@ -1,7 +1,19 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
+import { toast } from 'sonner';
 import type { ConfirmDialogConfig, SnackbarItem } from '../../types/vault';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogTitle,
+} from './alert-dialog';
 import { Button } from './button';
+import { Switch } from './switch';
+import { ToggleGroup, ToggleGroupItem } from './toggle-group';
 
 interface SegmentedOption<T extends string> {
   value: T;
@@ -23,25 +35,28 @@ export function SegmentedControl<T extends string>({
   testId?: string;
 }) {
   return (
-    <div
+    <ToggleGroup
+      type="single"
+      value={value}
+      onValueChange={(next) => onChange((next || value) as T)}
       role="tablist"
       aria-label={ariaLabel}
       data-testid={testId}
-      className="inline-flex items-center gap-0.5 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] p-0.5"
+      spacing={0}
+      className="inline-flex w-fit items-center gap-0.5 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] p-0.5"
     >
       {options.map((opt) => {
         const active = opt.value === value;
         return (
-          <button
+          <ToggleGroupItem
             key={opt.value}
-            type="button"
+            value={opt.value}
             role="tab"
             aria-selected={active}
-            onClick={() => onChange(opt.value)}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+            className={`inline-flex h-auto min-w-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer shadow-none ${
               active
-                ? 'bg-[var(--cv-surface)] text-[var(--cv-ink)] shadow-xs'
-                : 'text-[var(--cv-ink-muted)] hover:text-[var(--cv-ink)]'
+                ? 'bg-[var(--cv-surface)] text-[var(--cv-ink)] shadow-xs data-[state=on]:bg-[var(--cv-surface)] data-[state=on]:text-[var(--cv-ink)] hover:bg-[var(--cv-surface)]'
+                : 'text-[var(--cv-ink-muted)] hover:bg-transparent hover:text-[var(--cv-ink)]'
             }`}
           >
             <span>{opt.label}</span>
@@ -54,10 +69,10 @@ export function SegmentedControl<T extends string>({
                 {opt.count}
               </span>
             )}
-          </button>
+          </ToggleGroupItem>
         );
       })}
-    </div>
+    </ToggleGroup>
   );
 }
 
@@ -75,36 +90,23 @@ export function ToggleSwitch({
   testId?: string;
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      data-testid={testId}
-      onClick={() => onChange(!checked)}
-      className="flex w-full items-center justify-between gap-4 py-2 text-left cursor-pointer group"
-    >
-      <div className="min-w-0">
-        <div className="text-sm font-medium text-[var(--cv-ink)] group-hover:text-[var(--cv-accent)] transition-colors">
+    <label className="flex w-full items-center justify-between gap-4 py-2 text-left cursor-pointer group">
+      <span className="min-w-0 block">
+        <span className="block text-sm font-medium text-[var(--cv-ink)] group-hover:text-[var(--cv-accent)] transition-colors">
           {label}
-        </div>
+        </span>
         {description && (
-          <div className="text-xs text-[var(--cv-ink-subtle)] mt-0.5">
+          <span className="block text-xs text-[var(--cv-ink-subtle)] mt-0.5">
             {description}
-          </div>
+          </span>
         )}
-      </div>
-      <span
-        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-          checked ? 'bg-[var(--cv-accent)]' : 'bg-[var(--cv-border-strong)]'
-        }`}
-      >
-        <span
-          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-            checked ? 'translate-x-4.5' : 'translate-x-1'
-          }`}
-        />
       </span>
-    </button>
+      <Switch
+        checked={checked}
+        onCheckedChange={onChange}
+        data-testid={testId}
+      />
+    </label>
   );
 }
 
@@ -221,17 +223,19 @@ export function ConfirmDialog({
     if (confirmedRef.current) return;
     confirmedRef.current = true;
     config.onConfirm();
-    onCancel();
   };
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="cv-confirm-title"
-      data-testid="confirm-dialog"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]"
+    <AlertDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onCancel();
+      }}
     >
-      <div className="w-full max-w-md rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-6 shadow-xl">
+      <AlertDialogContent
+        data-testid="confirm-dialog"
+        aria-labelledby="cv-confirm-title"
+        className="max-w-md gap-0 rounded-xl border-[var(--cv-border)] bg-[var(--cv-surface)] p-6 shadow-xl sm:max-w-md"
+      >
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">
             {config.destructive && (
@@ -240,25 +244,26 @@ export function ConfirmDialog({
               </div>
             )}
             <div>
-              <h2
+              <AlertDialogTitle
                 id="cv-confirm-title"
                 className="font-display text-base font-semibold text-[var(--cv-ink)]"
               >
                 {config.title}
-              </h2>
-              <p className="mt-1.5 text-sm leading-relaxed text-[var(--cv-ink-muted)]">
+              </AlertDialogTitle>
+              <AlertDialogDescription className="mt-1.5 text-sm leading-relaxed text-[var(--cv-ink-muted)]">
                 {config.description}
-              </p>
+              </AlertDialogDescription>
             </div>
           </div>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="icon-sm"
             aria-label="Close dialog"
             onClick={onCancel}
-            className="rounded-md p-1 text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer"
+            className="text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]"
           >
             <X className="h-4 w-4" />
-          </button>
+          </Button>
         </div>
 
         {config.detailNote && (
@@ -267,24 +272,22 @@ export function ConfirmDialog({
           </div>
         )}
 
-        <div className="mt-6 flex items-center justify-end gap-2">
-          <Button
-            variant="outline"
-            onClick={onCancel}
+        <AlertDialogFooter className="mt-6 flex-row items-center justify-end gap-2">
+          <AlertDialogCancel
             data-testid="confirm-dialog-cancel"
           >
             Cancel
-          </Button>
-          <Button
+          </AlertDialogCancel>
+          <AlertDialogAction
             variant={config.destructive ? 'destructive' : 'default'}
             data-testid="confirm-dialog-accept"
             onClick={accept}
           >
             {config.confirmLabel}
-          </Button>
-        </div>
-      </div>
-    </div>
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
@@ -295,35 +298,51 @@ export function SnackbarHost({
   item: SnackbarItem | null;
   onDismiss: () => void;
 }) {
-  if (!item) return null;
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      data-testid="snackbar"
-      className="fixed bottom-5 left-1/2 z-40 -translate-x-1/2 flex items-center gap-4 rounded-lg border border-[var(--cv-border-strong)] bg-[#1c2128] px-4 py-2.5 text-sm text-[#eef1f5] shadow-lg dark:bg-[#eef1f5] dark:text-[#161b22]"
-    >
-      <span className="whitespace-nowrap">{item.message}</span>
-      {item.actionLabel && item.onAction && (
-        <button
-          type="button"
-          onClick={() => {
-            item.onAction?.();
-            onDismiss();
-          }}
-          className="font-medium text-[#7dd3fc] hover:underline whitespace-nowrap shrink-0 cursor-pointer dark:text-[#1d5b79]"
-        >
-          {item.actionLabel}
-        </button>
-      )}
-      <button
-        type="button"
-        aria-label="Dismiss notification"
-        onClick={onDismiss}
-        className="opacity-70 hover:opacity-100 cursor-pointer"
-      >
-        <X className="h-3.5 w-3.5" />
-      </button>
-    </div>
+  const onDismissRef = useRef(onDismiss);
+  const lastIdRef = useRef<string | null>(null);
+  onDismissRef.current = onDismiss;
+
+  useEffect(() => {
+    if (!item) {
+      if (lastIdRef.current !== null) {
+        toast.dismiss(lastIdRef.current);
+        lastIdRef.current = null;
+      }
+      return;
+    }
+    if (lastIdRef.current !== null && lastIdRef.current !== item.id) {
+      toast.dismiss(lastIdRef.current);
+    }
+    lastIdRef.current = item.id;
+    toast(item.message, {
+      id: item.id,
+      testId: 'snackbar',
+      duration: 4500,
+      closeButton: true,
+      action:
+        item.actionLabel && item.onAction
+          ? {
+              label: item.actionLabel,
+              onClick: () => {
+                item.onAction?.();
+                onDismissRef.current();
+                toast.dismiss(item.id);
+              },
+            }
+          : undefined,
+      onDismiss: () => onDismissRef.current(),
+      onAutoClose: () => onDismissRef.current(),
+    });
+  }, [item]);
+
+  useEffect(
+    () => () => {
+      if (lastIdRef.current !== null) {
+        toast.dismiss(lastIdRef.current);
+      }
+    },
+    [],
   );
+
+  return null;
 }

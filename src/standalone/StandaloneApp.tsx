@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { DragEvent, ChangeEvent } from "react";
+import type { ChangeEvent } from "react";
+import { useDropzone } from "react-dropzone";
 import { renderTranscript } from "../transcript/renderer";
 import { readArchive, toBase64, type ArchiveSession, type ParsedArchive } from "./archive";
+
+const ARCHIVE_ACCEPT = { "application/vnd.mbsksacc": [".mbsksacc"] };
 
 function sessionId(session: ArchiveSession): string {
   return String(session.session.id ?? "");
@@ -20,9 +23,7 @@ export default function StandaloneApp() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [dragging, setDragging] = useState(false);
   const transcriptEl = useRef<HTMLDivElement | null>(null);
-  const dragDepth = useRef(0);
 
   const sessions = useMemo(() => archive?.sessions ?? [], [archive]);
   const selectedSession = useMemo<ArchiveSession | null>(() => {
@@ -90,38 +91,23 @@ export default function StandaloneApp() {
     event.currentTarget.value = "";
   }
 
-  function onDragEnter(event: DragEvent<HTMLDivElement>): void {
-    event.preventDefault();
-    dragDepth.current += 1;
-    setDragging(true);
-  }
-
-  function onDragOver(event: DragEvent<HTMLDivElement>): void {
-    event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
-  }
-
-  function onDragLeave(event: DragEvent<HTMLDivElement>): void {
-    event.preventDefault();
-    dragDepth.current = Math.max(0, dragDepth.current - 1);
-    if (dragDepth.current === 0) setDragging(false);
-  }
-
-  function onDrop(event: DragEvent<HTMLDivElement>): void {
-    event.preventDefault();
-    dragDepth.current = 0;
-    setDragging(false);
-    const file = event.dataTransfer?.files?.[0];
-    if (file) void loadFile(file);
-  }
+  const { getRootProps, isDragActive } = useDropzone({
+    accept: ARCHIVE_ACCEPT,
+    multiple: false,
+    disabled: loading,
+    noClick: true,
+    noKeyboard: true,
+    noPaste: true,
+    onDrop: (acceptedFiles) => {
+      const file = acceptedFiles[0];
+      if (file) void loadFile(file);
+    },
+  });
 
   return (
     <div
-      className={`standalone-page${dragging ? " standalone-dragging" : ""}`}
-      onDragEnter={onDragEnter}
-      onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
-      onDrop={onDrop}
+      {...getRootProps()}
+      className={`standalone-page${isDragActive ? " standalone-dragging" : ""}`}
     >
       {archive ? (
         <div className="standalone-shell">
@@ -165,7 +151,7 @@ export default function StandaloneApp() {
           </div>
         </div>
       ) : (
-        <div className={`standalone-drop${dragging ? " dragging" : ""}`}>
+        <div className={`standalone-drop${isDragActive ? " dragging" : ""}`}>
           <h1>Standalone Archive Viewer</h1>
           <p>
             Drop a <code>.mbsksacc</code> archive here, or choose a file. Everything runs locally in

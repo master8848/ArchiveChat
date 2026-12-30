@@ -31,6 +31,7 @@ import {
   type StreamImportInput,
 } from "./library/stream-import";
 import { buildStandaloneHtml } from "./standalone";
+import { validateListName, validateRetentionDays } from "../shared/validation";
 
 export type ExtensionContext = {
   library?: LibraryStore;
@@ -1272,8 +1273,9 @@ async function handleJobAndRetentionRoutes(
     if (req.method === "POST" || req.method === "PATCH" || req.method === "PUT") {
       const body = (await readJson(req)) ?? {};
       const rawDays = body.days ?? body.retentionDays ?? body.backupDays;
-      const days = Number(rawDays);
-      if (!Number.isFinite(days) || days <= 0) return badRequest("Retention days must be positive");
+      const parsedDays = validateRetentionDays(rawDays);
+      if (!parsedDays.ok) return badRequest("Retention days must be positive");
+      const days = parsedDays.value;
       await ctx.library.setSetting("retention.days", String(Math.floor(days)));
       return json({ ok: true, settings: { days: Math.floor(days), retentionDays: Math.floor(days) } });
     }
@@ -2134,8 +2136,9 @@ async function handleListRoutes(
       if (method === "POST") {
         if (!library.createSavedList) return forbidden("Saved lists are not supported");
         const body = (await readJson(req)) ?? {};
-        const name = typeof body.name === "string" ? body.name.trim() : "";
-        if (!name) return badRequest("List name is required");
+        const parsedName = validateListName(body.name);
+        if (!parsedName.ok) return badRequest("List name is required");
+        const name = parsedName.value;
         const list = await library.createSavedList({
           name,
           pinned: body.pinned === true,
@@ -2200,8 +2203,9 @@ async function handleListRoutes(
       if (method === "POST") {
         if (!library.createSmartList) return forbidden("Smart lists are not supported");
         const body = (await readJson(req)) ?? {};
-        const name = typeof body.name === "string" ? body.name.trim() : "";
-        if (!name) return badRequest("Smart list name is required");
+        const parsedName = validateListName(body.name);
+        if (!parsedName.ok) return badRequest("Smart list name is required");
+        const name = parsedName.value;
         const smartList = await library.createSmartList({
           name,
           pinned: body.pinned === true,

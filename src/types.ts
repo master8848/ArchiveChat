@@ -240,6 +240,37 @@ export interface TagRecord {
   [key: string]: unknown;
 }
 
+export interface SavedListItemRecord {
+  id: string;
+  listId: string;
+  kind: "chat" | "message";
+  chatId: string;
+  messageId: string | null;
+  label: string;
+  addedAt: string;
+}
+
+export interface SavedListRecord {
+  id: string;
+  name: string;
+  pinned: boolean;
+  items: SavedListItemRecord[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SmartListRecord {
+  id: string;
+  name: string;
+  pinned: boolean;
+  tokens: Json[];
+  freeText: string;
+  includeCold: boolean;
+  tagMatchMode: "all" | "any";
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface PluginFormat {
   id: string;
   label?: string;

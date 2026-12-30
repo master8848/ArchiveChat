@@ -23,8 +23,11 @@ import type {
   Project,
   ProjectSession,
   RetentionResponse,
+  SavedListItemRecord,
+  SavedListRecord,
   SessionDetail,
   SessionMetadata,
+  SmartListRecord,
   SourceRegistration,
   TagRecord,
 } from "../types";
@@ -263,6 +266,85 @@ export async function createTag(name: string, color?: string | null): Promise<Ta
 
 export async function deleteTag(idOrName: string): Promise<void> {
   await fetchJson(`/api/tags/${encodeURIComponent(idOrName)}`, { method: "DELETE" });
+}
+
+export async function getSavedLists(): Promise<SavedListRecord[]> {
+  const payload = await fetchJson("/api/lists");
+  return Array.isArray(payload?.lists) ? payload.lists : [];
+}
+
+export async function createSavedList(input: { name: string; pinned?: boolean }): Promise<SavedListRecord> {
+  const payload = await fetchJson("/api/lists", jsonBody("POST", input));
+  return payload.list;
+}
+
+export async function updateSavedList(
+  id: string,
+  patch: { name?: string; pinned?: boolean },
+): Promise<SavedListRecord> {
+  const payload = await fetchJson(`/api/lists/${encodeURIComponent(id)}`, jsonBody("PATCH", patch));
+  return payload.list;
+}
+
+export async function deleteSavedList(id: string): Promise<void> {
+  await fetchJson(`/api/lists/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function addSavedListItem(
+  listId: string,
+  input: { kind: "chat" | "message"; chatId: string; messageId?: string; label: string },
+): Promise<SavedListItemRecord> {
+  const payload = await fetchJson(
+    `/api/lists/${encodeURIComponent(listId)}/items`,
+    jsonBody("POST", input),
+  );
+  return payload.item;
+}
+
+export async function removeSavedListItem(listId: string, itemId: string): Promise<void> {
+  await fetchJson(
+    `/api/lists/${encodeURIComponent(listId)}/items/${encodeURIComponent(itemId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export async function getSmartLists(): Promise<SmartListRecord[]> {
+  const payload = await fetchJson("/api/smart-lists");
+  return Array.isArray(payload?.smartLists) ? payload.smartLists : [];
+}
+
+export async function createSmartList(input: {
+  name: string;
+  pinned?: boolean;
+  tokens?: Json[];
+  freeText?: string;
+  includeCold?: boolean;
+  tagMatchMode?: "all" | "any";
+}): Promise<SmartListRecord> {
+  const payload = await fetchJson("/api/smart-lists", jsonBody("POST", input));
+  return payload.smartList;
+}
+
+export async function updateSmartList(
+  id: string,
+  patch: {
+    name?: string;
+    pinned?: boolean;
+    tokens?: Json[];
+    freeText?: string;
+    includeCold?: boolean;
+    tagMatchMode?: "all" | "any";
+  },
+): Promise<SmartListRecord> {
+  const payload = await fetchJson(
+    `/api/smart-lists/${encodeURIComponent(id)}`,
+    jsonBody("PATCH", patch),
+  );
+  return payload.smartList;
+}
+
+export async function deleteSmartList(id: string): Promise<void> {
+  await fetchJson(`/api/smart-lists/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 export async function getArchives(): Promise<ArchivesResponse> {

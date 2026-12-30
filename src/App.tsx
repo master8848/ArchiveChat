@@ -28,6 +28,7 @@ import {
   useServerSearch,
   useSessionDetail,
   useSessionMetadataFor,
+  useLists,
   useVault,
   useVaultActions,
 } from './state/vault';
@@ -77,8 +78,6 @@ export default function App() {
   const [openInspectorToken, setOpenInspectorToken] = useState(0);
   const [trashAutoCleanDays, setTrashAutoCleanDays] = useState<number | null>(30);
 
-  const [savedLists, setSavedLists] = useState<SavedList[]>([]);
-  const [smartLists, setSmartLists] = useState<SmartList[]>([]);
   const [batches, setBatches] = useState<BatchSummary[]>([]);
   const [extraDedupSaved, setExtraDedupSaved] = useState(0);
   const [compactedOffset] = useState(0);
@@ -125,6 +124,9 @@ export default function App() {
 
   const vault = useVault();
   const actions = useVaultActions();
+  const lists = useLists();
+  const savedLists = lists.savedLists;
+  const smartLists = lists.smartLists;
 
   const detailQuery = useSessionDetail(selectedChatId);
   const metadataQuery = useSessionMetadataFor(selectedChatId);
@@ -363,19 +365,19 @@ export default function App() {
     showSnackbar(label);
   };
 
-  const handleSaveSmartList = (name: string) => {
-    const newSmart: SmartList = {
-      smart_id: `smart_${Date.now()}`,
-      name,
-      pinned: false,
-      tokens: filterTokens,
-      freeText: filterFreeText,
-      includeCold: filterIncludeCold,
-      tagMatchMode: filterTagMatchMode,
-      created_at: new Date().toISOString(),
-    };
-    setSmartLists((prev) => [newSmart, ...prev]);
-    showSnackbar(`Saved smart list "${name}"`);
+  const handleSaveSmartList = async (name: string) => {
+    try {
+      await lists.createSmart({
+        name,
+        tokens: filterTokens,
+        freeText: filterFreeText,
+        includeCold: filterIncludeCold,
+        tagMatchMode: filterTagMatchMode,
+      });
+      showSnackbar(`Saved smart list "${name}"`);
+    } catch (error) {
+      showSnackbar(`Could not save smart list: ${(error as Error).message}`);
+    }
   };
 
   const handleApplySmartList = (list: SmartList) => {
@@ -388,25 +390,30 @@ export default function App() {
     setActiveScreen('chats');
   };
 
-  const handleTogglePinSmartList = (smartId: string) => {
-    setSmartLists((prev) =>
-      prev.map((l) => {
-        if (l.smart_id !== smartId) return l;
-        const nextPinned = !l.pinned;
-        showSnackbar(
-          nextPinned
-            ? `Pinned "${l.name}" to sidebar`
-            : `Unpinned "${l.name}" from sidebar`
-        );
-        return { ...l, pinned: nextPinned };
-      })
-    );
+  const handleTogglePinSmartList = async (smartId: string) => {
+    const list = smartLists.find((item) => item.smart_id === smartId);
+    if (!list) return;
+    const nextPinned = !list.pinned;
+    try {
+      await lists.updateSmart(smartId, { pinned: nextPinned });
+      showSnackbar(
+        nextPinned
+          ? `Pinned "${list.name}" to sidebar`
+          : `Unpinned "${list.name}" from sidebar`
+      );
+    } catch (error) {
+      showSnackbar(`Could not update smart list: ${(error as Error).message}`);
+    }
   };
 
-  const handleDeleteSmartList = (smartId: string) => {
+  const handleDeleteSmartList = async (smartId: string) => {
     const target = smartLists.find((l) => l.smart_id === smartId);
-    setSmartLists((prev) => prev.filter((l) => l.smart_id !== smartId));
-    if (target) showSnackbar(`Deleted smart list "${target.name}"`);
+    try {
+      await lists.deleteSmart(smartId);
+      if (target) showSnackbar(`Deleted smart list "${target.name}"`);
+    } catch (error) {
+      showSnackbar(`Could not delete smart list: ${(error as Error).message}`);
+    }
   };
 
   const handleSelectScreen = (screen: ScreenId) => {
@@ -493,49 +500,50 @@ export default function App() {
     }
   };
 
-  const handleCreateList = (name: string) => {
-    const newList: SavedList = {
-      list_id: `list_${Date.now()}`,
-      name,
-      pinned: false,
-      items: [],
-    };
-    setSavedLists((prev) => [newList, ...prev]);
-    showSnackbar(`Created list "${name}"`);
+  const handleCreateList = async (name: string) => {
+    try {
+      await lists.createList(name);
+      showSnackbar(`Created list "${name}"`);
+    } catch (error) {
+      showSnackbar(`Could not create list: ${(error as Error).message}`);
+    }
   };
 
-  const handleTogglePinList = (listId: string) => {
-    setSavedLists((prev) =>
-      prev.map((l) => {
-        if (l.list_id !== listId) return l;
-        const nextPinned = !l.pinned;
-        showSnackbar(
-          nextPinned
-            ? `Pinned "${l.name}" to sidebar`
-            : `Unpinned "${l.name}" from sidebar`
-        );
-        return { ...l, pinned: nextPinned };
-      })
-    );
+  const handleTogglePinList = async (listId: string) => {
+    const list = savedLists.find((item) => item.list_id === listId);
+    if (!list) return;
+    const nextPinned = !list.pinned;
+    try {
+      await lists.updateList(listId, { pinned: nextPinned });
+      showSnackbar(
+        nextPinned
+          ? `Pinned "${list.name}" to sidebar`
+          : `Unpinned "${list.name}" from sidebar`
+      );
+    } catch (error) {
+      showSnackbar(`Could not update list: ${(error as Error).message}`);
+    }
   };
 
-  const handleDeleteList = (listId: string) => {
+  const handleDeleteList = async (listId: string) => {
     const target = savedLists.find((l) => l.list_id === listId);
-    setSavedLists((prev) => prev.filter((l) => l.list_id !== listId));
-    if (target) showSnackbar(`Deleted list "${target.name}"`);
+    try {
+      await lists.deleteList(listId);
+      if (target) showSnackbar(`Deleted list "${target.name}"`);
+    } catch (error) {
+      showSnackbar(`Could not delete list: ${(error as Error).message}`);
+    }
   };
 
-  const handleRemoveListItem = (listId: string, itemId: string) => {
-    setSavedLists((prev) =>
-      prev.map((list) =>
-        list.list_id !== listId
-          ? list
-          : { ...list, items: list.items.filter((i) => i.id !== itemId) }
-      )
-    );
+  const handleRemoveListItem = async (listId: string, itemId: string) => {
+    try {
+      await lists.removeItem(listId, itemId);
+    } catch (error) {
+      showSnackbar(`Could not remove item: ${(error as Error).message}`);
+    }
   };
 
-  const handleAddToList = (
+  const handleAddToList = async (
     listId: string,
     item: {
       kind: 'chat' | 'message';
@@ -544,31 +552,25 @@ export default function App() {
       label: string;
     }
   ) => {
-    setSavedLists((prev) =>
-      prev.map((list) => {
-        if (list.list_id !== listId) return list;
-        return {
-          ...list,
-          items: [
-            {
-              id: `li_${Date.now()}`,
-              added_at: new Date().toISOString(),
-              ...item,
-            },
-            ...list.items,
-          ],
-        };
-      })
-    );
     const listName = savedLists.find((l) => l.list_id === listId)?.name ?? 'list';
-    showSnackbar(
-      item.kind === 'message'
-        ? `Saved message ref to "${listName}"`
-        : `Saved chat to "${listName}"`
-    );
+    try {
+      await lists.addItem(listId, {
+        kind: item.kind,
+        chatId: item.chat_id,
+        messageId: item.message_id,
+        label: item.label,
+      });
+      showSnackbar(
+        item.kind === 'message'
+          ? `Saved message ref to "${listName}"`
+          : `Saved chat to "${listName}"`
+      );
+    } catch (error) {
+      showSnackbar(`Could not add to list: ${(error as Error).message}`);
+    }
   };
 
-  const handleCreateListAndAdd = (
+  const handleCreateListAndAdd = async (
     listName: string,
     item: {
       kind: 'chat' | 'message';
@@ -577,20 +579,18 @@ export default function App() {
       label: string;
     }
   ) => {
-    const newList: SavedList = {
-      list_id: `list_${Date.now()}`,
-      name: listName,
-      pinned: false,
-      items: [
-        {
-          id: `li_${Date.now()}`,
-          added_at: new Date().toISOString(),
-          ...item,
-        },
-      ],
-    };
-    setSavedLists((prev) => [newList, ...prev]);
-    showSnackbar(`Created list "${listName}" and added item`);
+    try {
+      const created = await lists.createList(listName);
+      await lists.addItem(created.list_id, {
+        kind: item.kind,
+        chatId: item.chat_id,
+        messageId: item.message_id,
+        label: item.label,
+      });
+      showSnackbar(`Created list "${listName}" and added item`);
+    } catch (error) {
+      showSnackbar(`Could not create list: ${(error as Error).message}`);
+    }
   };
 
   const runCleanupForChatIds = useCallback(

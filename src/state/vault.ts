@@ -1,18 +1,28 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  addSavedListItem,
+  createSavedList,
+  createSmartList,
+  deleteSavedList,
+  deleteSmartList,
   fetchJson,
   getConfig,
   getProjects,
+  getSavedLists,
   getSessionDetail,
   getSessionMetadata,
+  getSmartLists,
   getSources,
   patchSessionMetadata,
   purgeSession,
+  removeSavedListItem,
   restoreSession,
   scopedUrl,
   searchSessions,
   trashSession,
+  updateSavedList,
+  updateSmartList,
 } from '../api/client';
 import {
   extractHasMore,
@@ -21,6 +31,8 @@ import {
   normalizeSession,
 } from '../api/normalize';
 import type {
+  SavedListRecord,
+  SmartListRecord,
   ConfigResponse,
   NormalizedMessage,
   Project,
@@ -34,6 +46,9 @@ import type {
   ChatTier,
   Part,
   PartClass,
+  ParsedFilterToken,
+  SavedList,
+  SmartList,
   SourcePlatform,
 } from '../types/vault';
 
@@ -947,5 +962,135 @@ export function useVaultActions() {
     trashChat,
     restoreChat,
     purgeChat,
+  };
+}
+
+const FILTER_TOKEN_KEYS = new Set<ParsedFilterToken['key']>([
+  'provider',
+  'tag',
+  'project',
+  'tier',
+  'is',
+  'has',
+  'before',
+  'after',
+  'excludeTag',
+]);
+
+function recordToSavedList(record: SavedListRecord): SavedList {
+  return {
+    list_id: record.id,
+    name: record.name,
+    pinned: record.pinned,
+    items: record.items.map((item) => ({
+      id: item.id,
+      kind: item.kind,
+      chat_id: item.chatId,
+      message_id: item.messageId ?? undefined,
+      label: item.label,
+      added_at: item.addedAt,
+    })),
+  };
+}
+
+function recordToSmartList(record: SmartListRecord): SmartList {
+  const tokens: ParsedFilterToken[] = [];
+  for (const raw of record.tokens) {
+    const key = String(raw.key ?? '');
+    const value = String(raw.value ?? '');
+    if (FILTER_TOKEN_KEYS.has(key as ParsedFilterToken['key']) && value) {
+      tokens.push({ key: key as ParsedFilterToken['key'], value });
+    }
+  }
+  return {
+    smart_id: record.id,
+    name: record.name,
+    pinned: record.pinned,
+    tokens,
+    freeText: record.freeText,
+    includeCold: record.includeCold,
+    tagMatchMode: record.tagMatchMode,
+    created_at: record.createdAt,
+  };
+}
+
+export function useLists() {
+  const queryClient = useQueryClient();
+  const savedQuery = useQuery({
+    queryKey: ['vault', 'saved-lists'],
+    queryFn: () => getSavedLists(),
+    staleTime: 30_000,
+    retry: 0,
+  });
+  const smartQuery = useQuery({
+    queryKey: ['vault', 'smart-lists'],
+    queryFn: () => getSmartLists(),
+    staleTime: 30_000,
+    retry: 0,
+  });
+
+  const invalidate = useCallback(async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['vault', 'saved-lists'] }),
+      queryClient.invalidateQueries({ queryKey: ['vault', 'smart-lists'] }),
+    ]);
+  }, [queryClient]);
+
+  const run = useCallback(
+    async <T,>(action: () => Promise<T>): Promise<T> => {
+      const result = await action();
+      await invalidate();
+      return result;
+    },
+    [invalidate],
+  );
+
+  return {
+    savedLists: useMemo(
+      () => (savedQuery.data ?? []).map(recordToSavedList),
+      [savedQuery.data],
+    ),
+    smartLists: useMemo(
+      () => (smartQuery.data ?? []).map(recordToSmartList),
+      [smartQuery.data],
+    ),
+    listsError:
+      savedQuery.error instanceof Error
+        ? savedQuery.error.message
+        : smartQuery.error instanceof Error
+          ? smartQuery.error.message
+          : null,
+    createList: (name: string) =>
+      run(async () => recordToSavedList(await createSavedList({ name }))),
+    updateList: (id: string, patch: { name?: string; pinned?: boolean }) =>
+      run(async () => recordToSavedList(await updateSavedList(id, patch))),
+    deleteList: (id: string) => run(() => deleteSavedList(id)),
+    addItem: (
+      listId: string,
+      item: { kind: 'chat' | 'message'; chatId: string; messageId?: string; label: string },
+    ) => run(() => addSavedListItem(listId, item)),
+    removeItem: (listId: string, itemId: string) =>
+      run(() => removeSavedListItem(listId, itemId)),
+    createSmart: (input: {
+      name: string;
+      tokens: ParsedFilterToken[];
+      freeText: string;
+      includeCold: boolean;
+      tagMatchMode: 'all' | 'any';
+    }) =>
+      run(async () =>
+        recordToSmartList(
+          await createSmartList({
+            name: input.name,
+            tokens: input.tokens.map((token) => ({ key: token.key, value: token.value })),
+            freeText: input.freeText,
+            includeCold: input.includeCold,
+            tagMatchMode: input.tagMatchMode,
+          }),
+        ),
+      ),
+    updateSmart: (id: string, patch: { name?: string; pinned?: boolean }) =>
+      run(async () => recordToSmartList(await updateSmartList(id, patch))),
+    deleteSmart: (id: string) => run(() => deleteSmartList(id)),
   };
 }

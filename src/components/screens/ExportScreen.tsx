@@ -48,6 +48,7 @@ export function ExportScreen({
       if (scope === 'library') {
         return {
           result: await exportLibraryArchive({
+            sourceId: 'library',
             format: 'mbsksacc',
             profile: 'readable',
             includeSubagents: true,

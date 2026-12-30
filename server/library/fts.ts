@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 
-const FTS_BOOTSTRAP_SQL = `
+const FTS_TABLES_SQL = `
 CREATE VIRTUAL TABLE IF NOT EXISTS projects_fts USING fts5(
   project_id UNINDEXED,
   pack_id UNINDEXED,
@@ -24,25 +24,47 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
   role UNINDEXED,
   text_content
 );
+`;
 
-CREATE TRIGGER IF NOT EXISTS projects_fts_ai AFTER INSERT ON projects BEGIN
+const FTS_UPGRADE_MARKER = "fts_rowid_alignment_v2";
+
+/**
+ * FTS rows are aligned to the rowid of their source row (projects/sessions/
+ * parts). That makes every trigger delete/update an O(log n) rowid lookup
+ * instead of a full scan over UNINDEXED columns, which caused catastrophic
+ * freezes when pruning or deleting large libraries.
+ */
+const FTS_TRIGGERS_SQL = `
+DROP TRIGGER IF EXISTS projects_fts_ai;
+DROP TRIGGER IF EXISTS projects_fts_ad;
+DROP TRIGGER IF EXISTS projects_fts_au;
+DROP TRIGGER IF EXISTS sessions_fts_ai;
+DROP TRIGGER IF EXISTS sessions_fts_ad;
+DROP TRIGGER IF EXISTS sessions_fts_au;
+DROP TRIGGER IF EXISTS parts_fts_ai;
+DROP TRIGGER IF EXISTS parts_fts_ad;
+DROP TRIGGER IF EXISTS parts_fts_au;
+DROP TRIGGER IF EXISTS messages_fts_au_role;
+
+CREATE TRIGGER projects_fts_ai AFTER INSERT ON projects BEGIN
   INSERT INTO projects_fts (project_id, pack_id, name, worktree)
   VALUES (new.id, new.pack_id, COALESCE(new.name, ''), COALESCE(new.worktree, ''));
 END;
 
-CREATE TRIGGER IF NOT EXISTS projects_fts_ad AFTER DELETE ON projects BEGIN
+CREATE TRIGGER projects_fts_ad AFTER DELETE ON projects BEGIN
   DELETE FROM projects_fts WHERE project_id = old.id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS projects_fts_au AFTER UPDATE ON projects BEGIN
+CREATE TRIGGER projects_fts_au AFTER UPDATE ON projects BEGIN
   DELETE FROM projects_fts WHERE project_id = old.id;
   INSERT INTO projects_fts (project_id, pack_id, name, worktree)
   VALUES (new.id, new.pack_id, COALESCE(new.name, ''), COALESCE(new.worktree, ''));
 END;
 
-CREATE TRIGGER IF NOT EXISTS sessions_fts_ai AFTER INSERT ON sessions BEGIN
-  INSERT INTO sessions_fts (session_id, pack_id, title, summary, directory)
+CREATE TRIGGER sessions_fts_ai AFTER INSERT ON sessions BEGIN
+  INSERT INTO sessions_fts (rowid, session_id, pack_id, title, summary, directory)
   VALUES (
+    new.rowid,
     new.id,
     new.pack_id,
     COALESCE(new.title, ''),
@@ -51,14 +73,15 @@ CREATE TRIGGER IF NOT EXISTS sessions_fts_ai AFTER INSERT ON sessions BEGIN
   );
 END;
 
-CREATE TRIGGER IF NOT EXISTS sessions_fts_ad AFTER DELETE ON sessions BEGIN
-  DELETE FROM sessions_fts WHERE session_id = old.id;
+CREATE TRIGGER sessions_fts_ad AFTER DELETE ON sessions BEGIN
+  DELETE FROM sessions_fts WHERE rowid = old.rowid;
 END;
 
-CREATE TRIGGER IF NOT EXISTS sessions_fts_au AFTER UPDATE ON sessions BEGIN
+CREATE TRIGGER sessions_fts_au AFTER UPDATE ON sessions BEGIN
   DELETE FROM sessions_fts WHERE session_id = old.id;
-  INSERT INTO sessions_fts (session_id, pack_id, title, summary, directory)
+  INSERT INTO sessions_fts (rowid, session_id, pack_id, title, summary, directory)
   VALUES (
+    new.rowid,
     new.id,
     new.pack_id,
     COALESCE(new.title, ''),
@@ -67,10 +90,11 @@ CREATE TRIGGER IF NOT EXISTS sessions_fts_au AFTER UPDATE ON sessions BEGIN
   );
 END;
 
-CREATE TRIGGER IF NOT EXISTS parts_fts_ai AFTER INSERT ON parts
+CREATE TRIGGER parts_fts_ai AFTER INSERT ON parts
 WHEN new.text_content IS NOT NULL AND new.text_content != '' BEGIN
-  INSERT INTO messages_fts (part_id, message_id, session_id, pack_id, role, text_content)
+  INSERT INTO messages_fts (rowid, part_id, message_id, session_id, pack_id, role, text_content)
   VALUES (
+    new.rowid,
     new.id,
     new.message_id,
     new.session_id,
@@ -80,14 +104,15 @@ WHEN new.text_content IS NOT NULL AND new.text_content != '' BEGIN
   );
 END;
 
-CREATE TRIGGER IF NOT EXISTS parts_fts_ad AFTER DELETE ON parts BEGIN
-  DELETE FROM messages_fts WHERE part_id = old.id;
+CREATE TRIGGER parts_fts_ad AFTER DELETE ON parts BEGIN
+  DELETE FROM messages_fts WHERE rowid = old.rowid;
 END;
 
-CREATE TRIGGER IF NOT EXISTS parts_fts_au AFTER UPDATE ON parts BEGIN
-  DELETE FROM messages_fts WHERE part_id = old.id;
-  INSERT INTO messages_fts (part_id, message_id, session_id, pack_id, role, text_content)
+CREATE TRIGGER parts_fts_au AFTER UPDATE ON parts BEGIN
+  DELETE FROM messages_fts WHERE rowid = old.rowid;
+  INSERT INTO messages_fts (rowid, part_id, message_id, session_id, pack_id, role, text_content)
   SELECT
+    new.rowid,
     new.id,
     new.message_id,
     new.session_id,
@@ -97,11 +122,12 @@ CREATE TRIGGER IF NOT EXISTS parts_fts_au AFTER UPDATE ON parts BEGIN
   WHERE new.text_content IS NOT NULL AND new.text_content != '';
 END;
 
-CREATE TRIGGER IF NOT EXISTS messages_fts_au_role AFTER UPDATE OF role ON messages
+CREATE TRIGGER messages_fts_au_role AFTER UPDATE OF role ON messages
 WHEN old.role IS NOT new.role BEGIN
-  DELETE FROM messages_fts WHERE message_id = new.id;
-  INSERT INTO messages_fts (part_id, message_id, session_id, pack_id, role, text_content)
+  DELETE FROM messages_fts WHERE rowid IN (SELECT rowid FROM parts WHERE message_id = new.id);
+  INSERT INTO messages_fts (rowid, part_id, message_id, session_id, pack_id, role, text_content)
   SELECT
+    p.rowid,
     p.id,
     p.message_id,
     p.session_id,
@@ -113,14 +139,76 @@ WHEN old.role IS NOT new.role BEGIN
 END;
 `;
 
+const FTS_REBUILD_SQL = `
+DELETE FROM projects_fts;
+INSERT INTO projects_fts (project_id, pack_id, name, worktree)
+  SELECT id, pack_id, COALESCE(name, ''), COALESCE(worktree, '') FROM projects;
+
+DELETE FROM sessions_fts;
+INSERT INTO sessions_fts (rowid, session_id, pack_id, title, summary, directory)
+  SELECT rowid, id, pack_id, COALESCE(title, ''), COALESCE(summary, ''), COALESCE(directory, '') FROM sessions;
+
+DELETE FROM messages_fts;
+INSERT INTO messages_fts (rowid, part_id, message_id, session_id, pack_id, role, text_content)
+  SELECT
+    p.rowid,
+    p.id,
+    p.message_id,
+    p.session_id,
+    p.pack_id,
+    COALESCE((SELECT role FROM messages WHERE id = p.message_id), ''),
+    p.text_content
+  FROM parts p
+  WHERE p.text_content IS NOT NULL AND p.text_content != '';
+`;
+
+function hasUpgradeMarker(sqlite: Database): boolean {
+  try {
+    const row = sqlite
+      .query("SELECT value FROM settings WHERE key = ?")
+      .get(FTS_UPGRADE_MARKER) as { value?: string } | null;
+    return Boolean(row?.value);
+  } catch {
+    return false;
+  }
+}
+
+function markUpgraded(sqlite: Database): void {
+  try {
+    sqlite
+      .query(
+        "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+      )
+      .run(FTS_UPGRADE_MARKER, new Date().toISOString(), new Date().toISOString());
+  } catch {
+    /* settings table may not exist in isolated tests */
+  }
+}
+
 export function ensureFtsTables(sqlite: Database): void {
-  sqlite.exec(FTS_BOOTSTRAP_SQL);
+  sqlite.exec(FTS_TABLES_SQL);
+  if (hasUpgradeMarker(sqlite)) {
+    // Ensure the triggers exist even if the marker was set on a fresh DB.
+    const trigger = sqlite
+      .query("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'parts_fts_au'")
+      .get() as { sql?: string } | null;
+    if (trigger?.sql?.includes("rowid = old.rowid")) return;
+  }
+  sqlite.transaction(() => {
+    sqlite.exec(FTS_TRIGGERS_SQL);
+    sqlite.exec(FTS_REBUILD_SQL);
+    markUpgraded(sqlite);
+  })();
 }
 
 export function deletePackFtsEntries(sqlite: Database, packId: string): void {
   sqlite.query("DELETE FROM projects_fts WHERE pack_id = ?").run(packId);
-  sqlite.query("DELETE FROM sessions_fts WHERE pack_id = ?").run(packId);
-  sqlite.query("DELETE FROM messages_fts WHERE pack_id = ?").run(packId);
+  sqlite
+    .query("DELETE FROM sessions_fts WHERE rowid IN (SELECT rowid FROM sessions WHERE pack_id = ?)")
+    .run(packId);
+  sqlite
+    .query("DELETE FROM messages_fts WHERE rowid IN (SELECT rowid FROM parts WHERE pack_id = ?)")
+    .run(packId);
 }
 
 export function escapeFtsQuery(raw: string): string {

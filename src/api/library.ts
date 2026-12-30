@@ -1,4 +1,5 @@
-import { fetchJson } from './client';
+import { fetchJson, waitForJob } from './client';
+import type { JobRecord } from '../types';
 import type {
   ImportRecord,
   ImportSelectionBody,
@@ -73,12 +74,20 @@ export async function deleteLibraryMessage(
   );
 }
 
-export async function pruneLibraryParts(request: LibraryPruneRequest): Promise<LibraryPruneResult> {
-  const payload = await fetchJson('/api/library/prune', jsonBody('POST', request));
-  const result = payload?.result ?? payload ?? {};
+export interface PruneLibraryResponse {
+  job?: JobRecord;
+  result?: LibraryPruneResult;
+}
+
+function normalizePruneResult(
+  raw: any,
+  fallbackClasses: LibraryPruneRequest['classes'],
+  fallbackPreview: boolean,
+): LibraryPruneResult {
+  const result = raw?.result ?? raw ?? {};
   return {
-    classes: Array.isArray(result.classes) ? result.classes : request.classes,
-    preview: Boolean(result.preview ?? request.preview),
+    classes: Array.isArray(result.classes) ? result.classes : fallbackClasses,
+    preview: Boolean(result.preview ?? fallbackPreview),
     matchedParts: Number(result.matchedParts ?? 0),
     prunedParts: Number(result.prunedParts ?? 0),
     affectedMessages: Number(result.affectedMessages ?? 0),
@@ -86,24 +95,51 @@ export async function pruneLibraryParts(request: LibraryPruneRequest): Promise<L
   };
 }
 
+export async function pruneLibraryParts(
+  request: LibraryPruneRequest,
+): Promise<PruneLibraryResponse> {
+  const payload = await fetchJson(
+    '/api/library/prune',
+    jsonBody('POST', { ...request, async: !request.preview }),
+  );
+  if (payload?.job) return { job: payload.job as JobRecord };
+  return {
+    result: normalizePruneResult(payload, request.classes, Boolean(request.preview)),
+  };
+}
+
 export async function pruneLibraryMessageParts(
   sessionId: string,
   messageId: string,
   request: { classes?: LibraryPruneRequest['classes']; preview?: boolean } = {},
-): Promise<LibraryPruneResult> {
+): Promise<PruneLibraryResponse> {
   const payload = await fetchJson(
     `/api/library/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/prune`,
-    jsonBody('POST', request),
+    jsonBody('POST', { ...request, async: request.preview !== true }),
   );
-  const result = payload?.result ?? payload ?? {};
+  if (payload?.job) return { job: payload.job as JobRecord };
   return {
-    classes: Array.isArray(result.classes) ? result.classes : request.classes ?? [],
-    preview: Boolean(result.preview ?? request.preview),
-    matchedParts: Number(result.matchedParts ?? 0),
-    prunedParts: Number(result.prunedParts ?? 0),
-    affectedMessages: Number(result.affectedMessages ?? 0),
-    affectedSessions: Number(result.affectedSessions ?? 0),
+    result: normalizePruneResult(payload, request.classes ?? [], request.preview === true),
   };
+}
+
+export async function waitForJobResult<T = any>(jobId: string): Promise<T> {
+  const job = await waitForJob(jobId);
+  return (job.result ?? {}) as T;
+}
+
+export async function deleteLibrarySessions(sessionIds: string[]): Promise<any> {
+  return fetchJson(
+    '/api/library/delete',
+    jsonBody('POST', { scope: { sessionIds }, deleteChats: true }),
+  );
+}
+
+export async function deleteLibraryProvider(provider: string): Promise<any> {
+  return fetchJson(
+    `/api/library/providers/${encodeURIComponent(provider)}`,
+    jsonBody('POST', {}),
+  );
 }
 
 export async function searchLibrary(request: LibrarySearchRequest): Promise<LibrarySearchResult> {
@@ -188,7 +224,15 @@ export async function retryImport(
 }
 
 export async function deleteImport(id: string): Promise<any> {
-  return fetchJson(`/api/imports/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  const payload = await fetchJson(
+    `/api/imports/${encodeURIComponent(id)}?async=1`,
+    { method: 'DELETE' },
+  );
+  if (payload?.job?.id) {
+    const job = await waitForJob(payload.job.id);
+    return job.result ?? payload;
+  }
+  return payload;
 }
 
 export async function evaluateSmartList(

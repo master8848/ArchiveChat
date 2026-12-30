@@ -725,6 +725,18 @@ export type LibraryPruneResult = {
   byClass: Record<LibraryPruneClass, number>;
 };
 
+export type LibraryTaskProgress = {
+  progress?: number;
+  total?: number;
+  message?: string;
+};
+
+export type LibraryTaskHooks = {
+  onProgress?: (update: LibraryTaskProgress) => void | Promise<void>;
+  isCanceled?: () => boolean;
+  throwIfCanceled?: () => void;
+};
+
 export type LibrarySearchScope = "user" | "assistant" | "tools" | "thinking";
 
 export type LibrarySearchRequest = {

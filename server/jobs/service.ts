@@ -1,6 +1,6 @@
 import type { LibraryStore } from "../core/ports";
 import type { JobRecord, JobStatus, JsonObject } from "../core/types";
-import { newId } from "../core/util";
+import { newId, yieldToEventLoop } from "../core/util";
 
 export type JobEvent = {
   type: "job";
@@ -33,8 +33,17 @@ export class JobManager {
   private readonly memory = new Map<string, JobRecord>();
   private readonly listeners = new Set<JobListener>();
   private readonly cancelRequests = new Set<string>();
+  // Jobs currently being executed (id -> completion promise).
   private readonly active = new Map<string, Promise<JobRecord | null>>();
+  // Jobs created or attached to this process that must not be marked stalled.
   private readonly owned = new Set<string>();
+  // Registered runners and FIFO queue for background execution.
+  private readonly runners = new Map<string, JobRunner>();
+  private readonly pending: string[] = [];
+  private readonly promises = new Map<string, Promise<JobRecord | null>>();
+  private readonly resolvers = new Map<string, (job: JobRecord | null) => void>();
+  private runningId: string | null = null;
+  private pumpScheduled = false;
   private readonly bootedAt = nowIso();
   private reconcilePromise: Promise<void> | null = null;
 
@@ -100,13 +109,17 @@ export class JobManager {
     return this.reconcilePromise;
   }
 
+  private isLocalJob(id: string): boolean {
+    return this.active.has(id) || this.owned.has(id) || this.pending.includes(id);
+  }
+
   private async doReconcileStalled(): Promise<void> {
     const jobs = this.store?.listJobs
       ? await this.store.listJobs()
       : Array.from(this.memory.values());
     for (const job of jobs) {
       if (job.status !== "queued" && job.status !== "running") continue;
-      if (this.active.has(job.id) || this.owned.has(job.id)) continue;
+      if (this.isLocalJob(job.id)) continue;
       const updated = await this.persistUpdate(job.id, {
         status: "stalled",
         message: "Stalled",
@@ -123,7 +136,7 @@ export class JobManager {
     const imports = await this.store.listImports();
     for (const record of imports) {
       if (record.status !== "running") continue;
-      if (record.jobId && (this.active.has(record.jobId) || this.owned.has(record.jobId))) {
+      if (record.jobId && this.isLocalJob(record.jobId)) {
         continue;
       }
       if ((record.updatedAt ?? record.createdAt) >= this.bootedAt) continue;
@@ -214,29 +227,97 @@ export class JobManager {
     return Array.from(this.memory.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  create(type: string, payload: JsonObject, options?: { id?: string; total?: number; message?: string }): Promise<JobRecord> {
+  create(
+    type: string,
+    payload: JsonObject,
+    options?: { id?: string; total?: number; message?: string },
+  ): Promise<JobRecord> {
     return this.persistCreate(type, payload, options).then((job) => {
       this.emit(job);
       return job;
     });
   }
 
+  /**
+   * Attach a runner to a queued job and schedule it on the persistent FIFO
+   * queue. Jobs execute one at a time in the background so large operations
+   * never block HTTP handlers or the UI.
+   */
   start(id: string, runner: JobRunner): Promise<JobRecord | null> {
-    const existing = this.active.get(id);
+    const existing = this.promises.get(id);
     if (existing) return existing;
-    const promise = this.execute(id, runner).finally(() => {
-      this.active.delete(id);
-      this.cancelRequests.delete(id);
+    this.runners.set(id, runner);
+    this.owned.add(id);
+    let resolveFn!: (job: JobRecord | null) => void;
+    const promise = new Promise<JobRecord | null>((resolve) => {
+      resolveFn = resolve;
     });
-    this.active.set(id, promise);
+    this.promises.set(id, promise);
+    this.resolvers.set(id, resolveFn);
+    if (!this.pending.includes(id)) this.pending.push(id);
+    this.schedulePump();
     return promise;
   }
 
+  private schedulePump(): void {
+    if (this.pumpScheduled || this.runningId) return;
+    this.pumpScheduled = true;
+    setTimeout(() => {
+      this.pumpScheduled = false;
+      void this.pump();
+    }, 0);
+  }
+
+  private settleWaiter(id: string, job: JobRecord | null): void {
+    const resolve = this.resolvers.get(id);
+    if (!resolve) return;
+    this.resolvers.delete(id);
+    this.promises.delete(id);
+    resolve(job);
+  }
+
+  private async pump(): Promise<void> {
+    if (this.runningId) return;
+    while (this.pending.length) {
+      const id = this.pending.shift() as string;
+      const runner = this.runners.get(id);
+      if (!runner) {
+        this.settleWaiter(id, await this.get(id));
+        continue;
+      }
+      const current = await this.get(id);
+      if (!current || current.status === "canceled") {
+        this.runners.delete(id);
+        this.owned.delete(id);
+        this.settleWaiter(id, current);
+        continue;
+      }
+      this.runningId = id;
+      let job: JobRecord | null = null;
+      try {
+        job = await this.execute(id, runner);
+      } finally {
+        this.runningId = null;
+        this.runners.delete(id);
+        this.owned.delete(id);
+        this.cancelRequests.delete(id);
+        this.settleWaiter(id, job);
+      }
+      // Let HTTP/SSE requests breathe between queued jobs.
+      await yieldToEventLoop();
+    }
+  }
+
   private async execute(id: string, runner: JobRunner): Promise<JobRecord | null> {
+    const initial = await this.get(id);
+    if (!initial) {
+      this.settleWaiter(id, null);
+      return null;
+    }
     let job = await this.persistUpdate(id, {
       status: "running",
       startedAt: nowIso(),
-      message: "Running",
+      message: initial.message && initial.message !== "Queued" ? initial.message : "Running",
     });
     if (job) this.emit(job);
     const context: JobContext = {
@@ -254,38 +335,46 @@ export class JobManager {
         }
       },
     };
-    try {
-      const result = await runner(context);
-      context.throwIfCanceled();
-      job = await this.persistUpdate(id, {
-        status: "completed",
-        progress: job?.total ?? 0,
-        message: "Completed",
-        result: result ?? null,
-        completedAt: nowIso(),
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (error instanceof Error && error.name === "JobCanceledError") {
+    const active = (async () => {
+      try {
+        const result = await runner(context);
+        context.throwIfCanceled();
         job = await this.persistUpdate(id, {
-          status: "canceled",
-          message: "Canceled",
-          canceledAt: nowIso(),
+          status: "completed",
+          progress: Math.max(job?.progress ?? 0, job?.total ?? 0),
+          message: "Completed",
+          result: result ?? null,
           completedAt: nowIso(),
         });
-        await this.settleImportsForJob(id, "canceled");
-      } else {
-        job = await this.persistUpdate(id, {
-          status: "failed",
-          message: "Failed",
-          error: message,
-          completedAt: nowIso(),
-        });
-        await this.settleImportsForJob(id, "failed", message);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (error instanceof Error && error.name === "JobCanceledError") {
+          job = await this.persistUpdate(id, {
+            status: "canceled",
+            message: "Canceled",
+            canceledAt: nowIso(),
+            completedAt: nowIso(),
+          });
+          await this.settleImportsForJob(id, "canceled");
+        } else {
+          job = await this.persistUpdate(id, {
+            status: "failed",
+            message: "Failed",
+            error: message,
+            completedAt: nowIso(),
+          });
+          await this.settleImportsForJob(id, "failed", message);
+        }
       }
+      if (job) this.emit(job);
+      return job;
+    })();
+    this.active.set(id, active);
+    try {
+      return await active;
+    } finally {
+      this.active.delete(id);
     }
-    if (job) this.emit(job);
-    return job;
   }
 
   async cancel(id: string): Promise<JobRecord | null> {
@@ -300,14 +389,19 @@ export class JobManager {
       return existing;
     }
     this.cancelRequests.add(id);
-    if (existing.status === "queued") {
+    if (existing.status === "queued" || this.pending.includes(id)) {
+      const pendingIndex = this.pending.indexOf(id);
+      if (pendingIndex >= 0) this.pending.splice(pendingIndex, 1);
+      this.runners.delete(id);
       const updated = await this.persistUpdate(id, {
         status: "canceled",
         message: "Canceled",
         canceledAt: nowIso(),
         completedAt: nowIso(),
       });
+      this.owned.delete(id);
       if (updated) this.emit(updated);
+      this.settleWaiter(id, updated);
       return updated;
     }
     const running = await this.get(id);
@@ -318,6 +412,8 @@ export class JobManager {
   async wait(id: string): Promise<JobRecord | null> {
     const active = this.active.get(id);
     if (active) return active;
+    const queued = this.promises.get(id);
+    if (queued) return queued;
     return this.get(id);
   }
 

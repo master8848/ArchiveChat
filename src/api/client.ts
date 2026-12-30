@@ -301,8 +301,12 @@ export async function updateSavedList(
   return payload.list;
 }
 
-export async function deleteSavedList(id: string): Promise<void> {
-  await fetchJson(`/api/lists/${encodeURIComponent(id)}`, { method: "DELETE" });
+export async function deleteSavedList(
+  id: string,
+  deleteChats = false,
+): Promise<any> {
+  const query = deleteChats ? "?deleteChats=1" : "";
+  return fetchJson(`/api/lists/${encodeURIComponent(id)}${query}`, { method: "DELETE" });
 }
 
 export async function addSavedListItem(
@@ -371,7 +375,15 @@ export async function getArchives(): Promise<ArchivesResponse> {
 }
 
 export async function deleteArchive(packId: string): Promise<any> {
-  return fetchJson(`/api/archives/${encodeURIComponent(packId)}`, { method: "DELETE" });
+  const payload = await fetchJson(
+    `/api/archives/${encodeURIComponent(packId)}?async=1`,
+    { method: "DELETE" },
+  );
+  if (payload?.job?.id) {
+    const job = await waitForJob(payload.job.id);
+    return job.result ?? payload;
+  }
+  return payload;
 }
 
 async function archiveRequest(
@@ -381,6 +393,7 @@ async function archiveRequest(
     path?: string;
     validationMode?: "tolerant" | "strict";
     origin?: string;
+    async?: boolean;
   },
 ): Promise<any> {
   if (options.file) {
@@ -388,6 +401,7 @@ async function archiveRequest(
       validationMode: options.validationMode ?? "tolerant",
     });
     if (options.origin) params.set("origin", options.origin);
+    if (options.async) params.set("async", "1");
     return fetchJson(`${url}?${params.toString()}`, {
       method: "POST",
       headers: {
@@ -398,7 +412,7 @@ async function archiveRequest(
     });
   }
   return fetchJson(
-    url,
+    `${url}${options.async ? "?async=1" : ""}`,
     jsonBody("POST", {
       path: options.path,
       validationMode: options.validationMode ?? "tolerant",
@@ -420,7 +434,16 @@ export async function importArchive(options: {
   path?: string;
   validationMode?: "tolerant" | "strict";
 }): Promise<any> {
-  return archiveRequest("/api/archives/import", { ...options, origin: "import" });
+  const payload = await archiveRequest("/api/archives/import", {
+    ...options,
+    origin: "import",
+    async: true,
+  });
+  if (payload?.job?.id) {
+    const job = await waitForJob(payload.job.id);
+    return job.result ?? {};
+  }
+  return payload;
 }
 
 export async function getCleanupPresets(): Promise<CleanupPreset[]> {
@@ -480,7 +503,23 @@ export async function previewCleanup(body: CleanupTarget): Promise<CleanupRespon
 }
 
 export async function applyCleanup(body: CleanupTarget): Promise<CleanupResponse> {
-  return fetchJson("/api/cleanup/apply", jsonBody("POST", body));
+  const payload = await fetchJson(
+    "/api/cleanup/apply",
+    jsonBody("POST", { ...body, async: true }),
+  );
+  if (payload?.job?.id) {
+    const job = await waitForJob(payload.job.id);
+    const result = (job.result ?? {}) as any;
+    return {
+      ok: true,
+      preview: result.preview,
+      summary: result.summary,
+      ...(result.transformRecordId
+        ? { transform: { id: result.transformRecordId }, transformRecordId: result.transformRecordId }
+        : {}),
+    };
+  }
+  return payload;
 }
 
 export async function movePreflight(body: Json): Promise<MovePreflight> {
@@ -496,8 +535,15 @@ export async function exportLibraryArchive(body: Json): Promise<{ blob: Blob; fi
   const response = await fetch("/api/export", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ ...(body as Record<string, unknown>), async: true }),
   });
+  if (response.status === 202) {
+    const payload = (await response.json()) as { job?: JobRecord };
+    if (payload?.job?.id) {
+      const job = await waitForJob(payload.job.id);
+      return downloadJobFile(job.id);
+    }
+  }
   if (!response.ok) {
     const text = await response.text();
     let reason = response.statusText || `HTTP ${response.status}`;
@@ -534,11 +580,19 @@ export async function exportSessionFile(
     params.set("includeSubagents", String(options.includeSubagents));
   }
   if (options.deleteFromLibrary) params.set("deleteFromLibrary", "true");
+  params.set("async", "1");
   const url = scopedUrl(
     `/api/sessions/${encodeURIComponent(sessionId)}/export?${params.toString()}`,
     options.sourceId,
   );
   const response = await fetch(url);
+  if (response.status === 202) {
+    const payload = (await response.json()) as { job?: JobRecord };
+    if (payload?.job?.id) {
+      const job = await waitForJob(payload.job.id);
+      return downloadJobFile(job.id);
+    }
+  }
   if (!response.ok) {
     const text = await response.text();
     let reason = `Export failed (HTTP ${response.status})`;
@@ -571,6 +625,58 @@ export async function importFromVendor(body: Json): Promise<any> {
 export async function getJobs(): Promise<JobRecord[]> {
   const payload = await fetchJson("/api/jobs");
   return Array.isArray(payload?.jobs) ? payload.jobs : [];
+}
+
+export async function getJob(id: string): Promise<JobRecord> {
+  const payload = await fetchJson(`/api/jobs/${encodeURIComponent(id)}`);
+  return payload?.job as JobRecord;
+}
+
+export async function waitForJob(
+  id: string,
+  options: {
+    pollMs?: number;
+    onUpdate?: (job: JobRecord) => void;
+  } = {},
+): Promise<JobRecord> {
+  const pollMs = options.pollMs ?? 300;
+  // Poll in the background; the server runs the job in its SQLite queue.
+  while (true) {
+    const job = await getJob(id);
+    options.onUpdate?.(job);
+    if (job.status === "completed") return job;
+    if (job.status === "failed") {
+      throw new Error(job.error || job.message || "Job failed");
+    }
+    if (job.status === "canceled") throw new Error("Job canceled");
+    if (job.status === "stalled") throw new Error("Job stalled");
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+}
+
+export async function downloadJobFile(
+  id: string,
+): Promise<{ blob: Blob; filename: string }> {
+  const response = await fetch(`/api/jobs/${encodeURIComponent(id)}/download`);
+  if (!response.ok) {
+    const text = await response.text();
+    let reason = response.statusText || `Download failed (HTTP ${response.status})`;
+    try {
+      const parsed = JSON.parse(text);
+      reason = parsed?.error || parsed?.message || reason;
+    } catch {
+      if (text) reason = text;
+    }
+    throw new Error(reason);
+  }
+  const blob = await response.blob();
+  return {
+    blob,
+    filename: filenameFromDisposition(
+      response.headers.get("Content-Disposition"),
+      "export.bin",
+    ),
+  };
 }
 
 export async function cancelJob(id: string): Promise<any> {

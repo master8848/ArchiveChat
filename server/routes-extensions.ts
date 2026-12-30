@@ -5,6 +5,7 @@ import {
   openSync,
   rmSync,
   statSync,
+  writeFileSync,
   writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,10 +26,13 @@ import type {
   LibrarySearchRequest,
   LibrarySearchScope,
   LibrarySessionMetadata,
+  LibraryTaskHooks,
+  JsonObject,
   MbsksaccProfile,
   SessionLifecycle,
 } from "./core/types";
-import { badRequest, forbidden, json, newId, notFound } from "./core/util";
+import { badRequest, forbidden, json, newId, notFound, slugify } from "./core/util";
+import { createExporter } from "./core/export";
 import type { JobContext, JobManager } from "./jobs/service";
 import type { ArchiveManager } from "./library/archive-service";
 import { CopyCollectionService } from "./library/collection-service";
@@ -54,6 +58,428 @@ export type ExtensionContext = {
 };
 
 type JsonBody = Record<string, unknown>;
+
+function jobHooks(job: JobContext): LibraryTaskHooks {
+  return {
+    onProgress: async (update) => {
+      await job.update(update);
+    },
+    isCanceled: () => job.isCanceled(),
+    throwIfCanceled: () => job.throwIfCanceled(),
+  };
+}
+
+async function enqueueJob(
+  ctx: ExtensionContext,
+  type: string,
+  payload: JsonObject,
+  options: { total?: number; message?: string } | undefined,
+  runner: (job: JobContext) => Promise<JsonObject | null | undefined>,
+): Promise<JobRecord> {
+  const job = await ctx.jobs.create(type, payload, options);
+  void ctx.jobs.start(job.id, runner);
+  return job;
+}
+
+function enqueueKnownJob(
+  ctx: ExtensionContext,
+  type: string,
+  payload: JsonObject,
+  options?: { total?: number; message?: string },
+): Promise<JobRecord> {
+  return enqueueJob(ctx, type, payload, options, (jobContext) =>
+    runKnownJob(ctx, type, payload, jobContext),
+  );
+}
+
+const KNOWN_JOB_TYPES = new Set([
+  "prune-parts",
+  "cleanup-apply",
+  "delete-session",
+  "delete-sessions",
+  "delete-message",
+  "delete-provider",
+  "delete-list",
+  "delete-pack",
+  "delete-import",
+  "import-archive",
+  "export-library",
+  "export-session",
+]);
+
+function decodeListChatId(chatId: string): string {
+  const index = chatId.indexOf("::");
+  return index >= 0 ? chatId.slice(index + 2) : chatId;
+}
+
+async function findActiveJob(
+  ctx: ExtensionContext,
+  type: string,
+  matches: (payload: JsonObject) => boolean,
+): Promise<JobRecord | undefined> {
+  const jobs = await ctx.jobs.list();
+  return jobs.find(
+    (job) =>
+      (job.status === "queued" || job.status === "running") &&
+      job.type === type &&
+      matches(job.payload ?? {}),
+  );
+}
+
+function resolveJobStore(ctx: ExtensionContext, sourceId: string | null | undefined) {
+  if (sourceId && sourceId.length) return ctx.sourceHub.getStore(sourceId);
+  if (ctx.library) return ctx.library as unknown as import("./core/ports").SessionStore;
+  return ctx.sourceHub.getStore();
+}
+
+async function runKnownJob(
+  ctx: ExtensionContext,
+  type: string,
+  payload: JsonObject,
+  job: JobContext,
+): Promise<JsonObject | null | undefined> {
+  const hooks = jobHooks(job);
+  switch (type) {
+    case "prune-parts": {
+      if (!ctx.library?.pruneLibraryParts) throw new StoreError("Library pruning is not supported", 403);
+      const result = await ctx.library.pruneLibraryParts(payload as unknown as LibraryPruneRequest, hooks);
+      return result as unknown as JsonObject;
+    }
+    case "cleanup-apply": {
+      if (!ctx.library?.applyLibraryCleanup) {
+        throw new StoreError("Library cleanup is not supported", 403);
+      }
+      const result = await ctx.library.applyLibraryCleanup(
+        payload as unknown as LibraryCleanupRequest,
+        hooks,
+      );
+      return result as unknown as JsonObject;
+    }
+    case "delete-session": {
+      const sessionId = String(payload.sessionId ?? "");
+      if (!ctx.library?.deleteLibrarySession) {
+        throw new StoreError("Session delete is not supported", 403);
+      }
+      await job.update({ message: "Deleting chat", total: 1 });
+      const result = await ctx.library.deleteLibrarySession(sessionId, hooks);
+      await job.update({ progress: 1, total: 1, message: "Deleted chat" });
+      return { sessionId, result } as unknown as JsonObject;
+    }
+    case "delete-sessions": {
+      const sessionIds = Array.isArray(payload.sessionIds)
+        ? payload.sessionIds.filter((value): value is string => typeof value === "string")
+        : [];
+      if (!ctx.library?.deleteSessions) throw new StoreError("Session delete is not supported", 403);
+      const result = await ctx.library.deleteSessions(sessionIds, hooks);
+      return { sessionIds, ...result } as unknown as JsonObject;
+    }
+    case "delete-message": {
+      const sessionId = String(payload.sessionId ?? "");
+      const messageId = String(payload.messageId ?? "");
+      if (!ctx.library?.deleteLibraryMessage) {
+        throw new StoreError("Message delete is not supported", 403);
+      }
+      const result = await ctx.library.deleteLibraryMessage(sessionId, messageId, hooks);
+      return { sessionId, messageId, result } as unknown as JsonObject;
+    }
+    case "delete-provider": {
+      const providers = Array.isArray(payload.providers)
+        ? payload.providers.map((value) => String(value ?? "").trim()).filter(Boolean)
+        : [String(payload.provider ?? payload.vendor ?? "").trim()].filter(Boolean);
+      if (!providers.length) throw new StoreError("provider is required", 400);
+      if (!ctx.library?.listSessionIdsByProvider || !ctx.library.deleteSessions) {
+        throw new StoreError("Provider delete is not supported", 403);
+      }
+      await job.update({ message: `Resolving chats for ${providers.join(", ")}` });
+      const sessionIdSet = new Set<string>();
+      for (const provider of providers) {
+        const ids = await ctx.library.listSessionIdsByProvider(provider);
+        for (const id of ids) sessionIdSet.add(id);
+      }
+      const sessionIds = Array.from(sessionIdSet);
+      await job.update({ total: sessionIds.length, message: `Deleting ${sessionIds.length} chats` });
+      const result = await ctx.library.deleteSessions(sessionIds, hooks);
+      return {
+        ...(providers.length === 1 ? { provider: providers[0] } : { providers }),
+        ...result,
+      } as unknown as JsonObject;
+    }
+    case "delete-list": {
+      const listId = String(payload.listId ?? "");
+      const deleteChats = payload.deleteChats === true;
+      if (!ctx.library?.listSavedLists || !ctx.library.deleteSavedList) {
+        throw new StoreError("Saved lists are not supported", 403);
+      }
+      const lists = await ctx.library.listSavedLists();
+      const target = lists.find((list) => list.id === listId);
+      if (!target) return { listId, deleted: false, alreadyDeleted: true };
+      let removedSessions = 0;
+      if (deleteChats) {
+        const chatIds = Array.from(
+          new Set((target.items ?? []).map((item) => decodeListChatId(item.chatId)).filter(Boolean)),
+        );
+        if (chatIds.length && ctx.library.deleteSessions) {
+          await job.update({ total: chatIds.length, message: "Deleting chats in list" });
+          const result = await ctx.library.deleteSessions(chatIds, hooks);
+          removedSessions = result.removedSessions;
+        }
+      }
+      await ctx.library.deleteSavedList(listId);
+      await job.update({ progress: 1, total: 1, message: "Deleted list" });
+      return {
+        listId,
+        deleted: true,
+        deleteChats,
+        removedSessions,
+        listDeleted: true,
+      } as unknown as JsonObject;
+    }
+    case "delete-pack": {
+      const packId = String(payload.packId ?? "");
+      if (!ctx.library?.deletePack) throw new StoreError("Pack delete is not supported", 403);
+      const result = await ctx.library.deletePack(packId, hooks);
+      return { packId, ...result } as unknown as JsonObject;
+    }
+    case "delete-import": {
+      const importId = String(payload.importId ?? "");
+      if (!ctx.library?.deleteImportData) {
+        throw new StoreError("Import delete is not supported", 403);
+      }
+      const result = await ctx.library.deleteImportData(importId, hooks);
+      return result as unknown as JsonObject;
+    }
+    case "import-archive": {
+      if (!ctx.archive) throw new StoreError("Library archive service is not available", 403);
+      const path = String(payload.path ?? "");
+      const filename = String(payload.filename ?? "archive.mbsksacc");
+      const validationMode = payload.validationMode === "strict" ? "strict" : "tolerant";
+      const origin = typeof payload.origin === "string" ? payload.origin : "import";
+      const cleanupDir = typeof payload.cleanupDir === "string" ? payload.cleanupDir : null;
+      try {
+        await job.update({ message: "Importing archive" });
+        const result = await ctx.archive.importPath(path, { validationMode, origin });
+        const record = result as unknown as {
+          pack?: { id?: string; sessionCount?: number };
+          deduplicated?: boolean;
+        };
+        const sessionCount = Number(record.pack?.sessionCount ?? 0);
+        try {
+          if (ctx.library?.createImport) {
+            await ctx.library.createImport({
+              vendor: "archive",
+              sourceId: filename || path || "archive",
+              mode: "copy",
+              status: "completed",
+              completedAt: new Date().toISOString(),
+              totalCount: sessionCount,
+              importedCount: record.deduplicated ? 0 : sessionCount,
+              skippedCount: record.deduplicated ? sessionCount : 0,
+              failedCount: 0,
+              packId: record.pack?.id ?? null,
+              options: { origin: "file", filename, path },
+              resultJson: {
+                packId: record.pack?.id ?? null,
+                sessionCount,
+                deduplicated: record.deduplicated === true,
+              },
+            });
+          }
+        } catch {
+          /* import history is best effort */
+        }
+        return { ok: true, ...(result as unknown as JsonObject) };
+      } finally {
+        if (cleanupDir) {
+          rmSync(cleanupDir, { recursive: true, force: true });
+        }
+      }
+    }
+    case "export-library": {
+      if (!ctx.archive) throw new StoreError("Library archive service is not available", 403);
+      const sourceId = typeof payload.sourceId === "string" ? payload.sourceId : null;
+      const store = resolveJobStore(ctx, sourceId);
+      const format =
+        typeof payload.format === "string" ? payload.format.toLowerCase() : "mbsksacc";
+      const profile = payload.profile === "compact" ? "compact" : "readable";
+      const sessionIds = Array.isArray(payload.sessionIds)
+        ? payload.sessionIds.filter((value): value is string => typeof value === "string")
+        : undefined;
+      const projectIds = Array.isArray(payload.projectIds)
+        ? payload.projectIds.filter((value): value is string => typeof value === "string")
+        : undefined;
+      const includeSubagents = payload.includeSubagents !== false;
+      const filenameStem = typeof payload.filename === "string" ? payload.filename : undefined;
+      await job.update({ message: `Exporting ${format}` });
+      let filePath: string;
+      let filename: string;
+      let contentType = ctx.mbsksaccMime;
+      let cleanup: (() => void) | null = null;
+      if (format === "mbsksacc") {
+        const exported = await exportStoreStreaming(store, {
+          profile,
+          sessionIds,
+          projectIds,
+          includeSubagents,
+          filenameStem,
+        });
+        filePath = exported.filePath;
+        filename = exported.filename;
+        cleanup = exported.cleanup;
+      } else {
+        try {
+          const exported = await ctx.archive.exportStore(store, {
+            profile,
+            sessionIds,
+            projectIds,
+            includeSubagents,
+            filename: filenameStem,
+          });
+          const tempDir = mkdtempSync(join(tmpdir(), "ocv-export-"));
+          cleanup = () => {
+            try {
+              rmSync(tempDir, { recursive: true, force: true });
+            } catch {
+              /* ignore */
+            }
+          };
+          if (format === "json") {
+            const decoded = await ctx.archive.importer.decodeBytes(exported.bytes, undefined, {
+              validationMode: "tolerant",
+            });
+            const payloadJson = {
+              schemaVersion: 1,
+              exportedAt: new Date().toISOString(),
+              manifest: exported.manifest,
+              sessions: Array.from(decoded.sessions.values()).map((entry) => ({
+                session: entry.session,
+                events: entry.events,
+                messages: entry.messages,
+              })),
+            };
+            filePath = join(tempDir, exported.filename.replace(/\.mbsksacc$/, ".json"));
+            writeFileSync(filePath, JSON.stringify(payloadJson, null, 2));
+            filename = exported.filename.replace(/\.mbsksacc$/, ".json");
+            contentType = "application/json; charset=utf-8";
+          } else {
+            filePath = join(tempDir, exported.filename.replace(/\.mbsksacc$/, ".html"));
+            const html = `<!doctype html><html><head><meta charset="utf-8"><title>Library Export</title></head><body><h1>Library Export</h1><pre>${JSON.stringify(exported.manifest, null, 2)}</pre></body></html>`;
+            writeFileSync(filePath, html);
+            filename = exported.filename.replace(/\.mbsksacc$/, ".html");
+            contentType = "text/html; charset=utf-8";
+          }
+        } catch (error) {
+          throw error;
+        }
+      }
+      try {
+        if (
+          payload.deleteFromLibrary === true &&
+          store.kind === "library" &&
+          sessionIds &&
+          sessionIds.length
+        ) {
+          const library = store as unknown as import("./core/ports").LibraryStore;
+          await library.deleteSessions?.(sessionIds, hooks);
+        }
+        let size = 0;
+        try {
+          size = statSync(filePath).size;
+        } catch {
+          size = 0;
+        }
+        await job.update({ progress: 1, total: 1, message: "Export ready" });
+        return { filePath, filename, contentType, size } as unknown as JsonObject;
+      } catch (error) {
+        cleanup?.();
+        throw error;
+      }
+    }
+    case "export-session": {
+      const sessionId = String(payload.sessionId ?? "");
+      const format = typeof payload.format === "string" ? payload.format.toLowerCase() : "mbsksacc";
+      const sourceId = typeof payload.sourceId === "string" ? payload.sourceId : null;
+      const store = resolveJobStore(ctx, sourceId);
+      const profile = payload.profile === "compact" ? "compact" : "readable";
+      const includeSubagents = payload.includeSubagents !== false;
+      await job.update({ message: `Exporting chat (${format})` });
+      let filePath: string;
+      let filename: string;
+      let contentType = ctx.mbsksaccMime;
+      let cleanup: (() => void) | null = null;
+      if (format === "mbsksacc") {
+        const exported = await exportStoreStreaming(store, {
+          profile,
+          includeSubagents,
+          sessionIds: [sessionId],
+        });
+        filePath = exported.filePath;
+        filename = exported.filename;
+        cleanup = exported.cleanup;
+      } else {
+        const tempDir = mkdtempSync(join(tmpdir(), "ocv-export-"));
+        cleanup = () => {
+          try {
+            rmSync(tempDir, { recursive: true, force: true });
+          } catch {
+            /* ignore */
+          }
+        };
+        const exporter = ctx.archive?.exporter ?? createExporter(store);
+        const doc = await exporter.buildDocument(sessionId);
+        if (!doc) {
+          cleanup();
+          throw new StoreError("Session not found", 404);
+        }
+        const stem = slugify(doc.session.title ?? "session");
+        if (format === "json") {
+          filePath = join(tempDir, `${stem}.json`);
+          writeFileSync(filePath, exporter.renderJson(doc));
+          filename = `${stem}.json`;
+          contentType = "application/json; charset=utf-8";
+        } else if (format === "html") {
+          filePath = join(tempDir, `${stem}.html`);
+          writeFileSync(filePath, exporter.renderHtml(doc));
+          filename = `${stem}.html`;
+          contentType = "text/html; charset=utf-8";
+        } else {
+          filePath = join(tempDir, `${stem}.md`);
+          writeFileSync(filePath, exporter.renderMarkdown(doc));
+          filename = `${stem}.md`;
+          contentType = "text/markdown; charset=utf-8";
+        }
+      }
+      try {
+        if (
+          payload.deleteFromLibrary === true &&
+          store.kind === "library"
+        ) {
+          const library = store as unknown as import("./core/ports").LibraryStore;
+          await library.deleteSessions?.([sessionId], hooks);
+        }
+        let size = 0;
+        try {
+          size = statSync(filePath).size;
+        } catch {
+          size = 0;
+        }
+        await job.update({ progress: 1, total: 1, message: "Export ready" });
+        return {
+          filePath,
+          filename,
+          contentType,
+          size,
+          sessionId,
+        } as unknown as JsonObject;
+      } catch (error) {
+        cleanup?.();
+        throw error;
+      }
+    }
+    default:
+      throw new StoreError(`Job type "${type}" cannot run in the background`, 400);
+  }
+}
+
 
 async function readJson(req: Request): Promise<JsonBody | null> {
   try {
@@ -756,6 +1182,33 @@ async function handleArchiveRoutes(
   if (pathname === "/api/archives/import" && req.method === "POST") {
     if (!ctx.archive) return forbidden("Library archive service is not available");
     const input = await readArchiveRequest(req, url);
+    const asyncRequested =
+      url.searchParams.get("async") === "1" || url.searchParams.get("async") === "true";
+    if (asyncRequested) {
+      let stagedPath = input.path;
+      let cleanupDir = input.cleanupDir;
+      if (!stagedPath && input.bytes) {
+        const dir = mkdtempSync(join(tmpdir(), "ocv-archive-upload-"));
+        const safeName = (input.filename || "archive.mbsksacc").replace(/[\\/]/g, "_");
+        stagedPath = join(dir, safeName);
+        writeFileSync(stagedPath, input.bytes);
+        cleanupDir = dir;
+      }
+      if (!stagedPath) return badRequest("Archive import requires a file path or upload");
+      const job = await enqueueKnownJob(
+        ctx,
+        "import-archive",
+        {
+          path: stagedPath,
+          filename: input.filename,
+          validationMode: input.mode,
+          origin: input.origin ?? "import",
+          ...(cleanupDir ? { cleanupDir } : {}),
+        },
+        { total: 1, message: `Importing ${input.filename}` },
+      );
+      return json({ ok: true, job }, 202);
+    }
     let result;
     try {
       result = input.bytes
@@ -817,6 +1270,17 @@ async function handleArchiveRoutes(
       return json({ pack });
     }
     if (req.method === "DELETE") {
+      const existing = await ctx.library.getPack(packId);
+      if (!existing) return notFound("Pack not found");
+      if (url.searchParams.get("async") === "1" || url.searchParams.get("async") === "true") {
+        const job = await enqueueKnownJob(
+          ctx,
+          "delete-pack",
+          { packId },
+          { total: 1, message: `Deleting batch ${existing.filename ?? packId}` },
+        );
+        return json({ ok: true, packId, job }, 202);
+      }
       const result = await ctx.library.deletePack(packId);
       if (!result.deleted) return notFound("Pack not found");
       return json({ ok: true, packId, ...result });
@@ -1027,11 +1491,27 @@ async function handleCleanupRoutes(
       const result = await ctx.library.previewLibraryCleanup({ ...request, preview: true });
       return json({ ok: true, preview: result.preview, summary: result.summary });
     }
-    const result = await ctx.library.applyLibraryCleanup({
+    const applyRequest: LibraryCleanupRequest = {
       ...request,
       preview: false,
       recordTransform: body.recordTransform !== false,
-    });
+    };
+    const asyncRequested =
+      body.async === true ||
+      url.searchParams.get("async") === "1" ||
+      url.searchParams.get("async") === "true";
+    if (asyncRequested) {
+      const active = await findActiveJob(ctx, "cleanup-apply", (payload) => {
+        return JSON.stringify(payload) === JSON.stringify(applyRequest);
+      });
+      if (active) return json({ ok: true, job: active }, 202);
+      const job = await enqueueKnownJob(ctx, "cleanup-apply", applyRequest as unknown as JsonObject, {
+        total: 1,
+        message: "Applying cleanup in background",
+      });
+      return json({ ok: true, job }, 202);
+    }
+    const result = await ctx.library.applyLibraryCleanup(applyRequest);
     return json({
       ok: true,
       preview: result.preview,
@@ -1067,6 +1547,51 @@ async function handleJobAndRetentionRoutes(
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache, no-transform",
         Connection: "keep-alive",
+      },
+    });
+  }
+  const jobDownloadMatch = pathname.match(/^\/api\/jobs\/([^/]+)\/download$/);
+  if (jobDownloadMatch && req.method === "GET") {
+    const id = decodeURIComponent(jobDownloadMatch[1]);
+    const job = await ctx.jobs.get(id);
+    if (!job) return notFound("Job not found");
+    if (job.status !== "completed") return badRequest("Job is not completed");
+    const result = job.result ?? {};
+    const filePath = typeof result.filePath === "string" ? result.filePath : "";
+    if (!filePath) return notFound("Job has no downloadable file");
+    const resolvedPath = resolve(filePath);
+    const tempRoot = resolve(tmpdir());
+    if (resolvedPath !== tempRoot && !resolvedPath.startsWith(`${tempRoot}/`)) {
+      return forbidden("Refusing to serve a file outside the temporary export directory");
+    }
+    if (!existsSync(resolvedPath)) return notFound("Exported file not found");
+    const filename =
+      typeof result.filename === "string" && result.filename
+        ? result.filename.replace(/[^\w.\-]+/g, "_").slice(0, 160) || "export.bin"
+        : "export.bin";
+    const contentType =
+      typeof result.contentType === "string" && result.contentType
+        ? result.contentType
+        : ctx.mbsksaccMime;
+    const cleanup = () => {
+      try {
+        rmSync(dirname(resolvedPath), { recursive: true, force: true });
+      } catch {
+        /* ignore cleanup errors */
+      }
+    };
+    let size: string | null = null;
+    try {
+      size = String(statSync(resolvedPath).size);
+    } catch {
+      size = null;
+    }
+    return new Response(streamExportedFile({ filePath: resolvedPath, cleanup }), {
+      headers: {
+        "Content-Type": contentType,
+        "Content-Disposition": `attachment; filename="${filename}"`,
+        "Cache-Control": "no-store",
+        ...(size !== null ? { "Content-Length": size } : {}),
       },
     });
   }
@@ -1145,6 +1670,13 @@ async function handleJobAndRetentionRoutes(
         ...(typeof payload.mode === "string" ? { mode: payload.mode } : {}),
         async: true,
       });
+    }
+    if (KNOWN_JOB_TYPES.has(existing.type)) {
+      const job = await enqueueKnownJob(ctx, existing.type, payload, {
+        total: existing.total,
+        message: `Retrying ${existing.type}`,
+      });
+      return json({ ok: true, job }, 202);
     }
     return badRequest(`Job type "${existing.type}" cannot be retried`);
   }
@@ -1605,9 +2137,10 @@ async function handleMoveAndExportRoutes(
       typeof body.sourceId === "string"
         ? body.sourceId
         : url.searchParams.get("source") ?? undefined;
-    const { store } = sourceId
-      ? { store: ctx.sourceHub.getStore(sourceId) }
+    const resolvedSource = sourceId
+      ? { sourceId, store: ctx.sourceHub.getStore(sourceId) }
       : ctx.sourceHub.resolveRequestSource(url);
+    const { store } = resolvedSource;
     const profile =
       body.profile === "compact" || body.profile === "readable"
         ? (body.profile as MbsksaccProfile)
@@ -1639,6 +2172,30 @@ async function handleMoveAndExportRoutes(
       return badRequest("deleteFromLibrary requires sessionId or sessionIds");
     }
     const format = typeof body.format === "string" ? body.format.toLowerCase() : "mbsksacc";
+    const asyncRequested =
+      body.async === true ||
+      url.searchParams.get("async") === "1" ||
+      url.searchParams.get("async") === "true";
+    if (asyncRequested) {
+      const job = await enqueueKnownJob(
+        ctx,
+        "export-library",
+        {
+          ...(resolvedSource.sourceId ? { sourceId: resolvedSource.sourceId } : {}),
+          format,
+          profile,
+          ...(sessionIds ? { sessionIds } : {}),
+          ...(projectIds ? { projectIds } : {}),
+          includeSubagents: body.includeSubagents !== false,
+          ...(typeof body.filename === "string" ? { filename: body.filename } : {}),
+          ...(removeAfterExport && removableLibrary && sessionIds
+            ? { deleteFromLibrary: true }
+            : {}),
+        },
+        { total: 1, message: `Queued library export (${format})` },
+      );
+      return json({ ok: true, job }, 202);
+    }
     if (format === "mbsksacc") {
       const streamed = await exportStoreStreaming(store, {
         profile,
@@ -1936,6 +2493,102 @@ async function handleLibraryRoutes(
   const method = req.method.toUpperCase();
 
   if (isLibrary) {
+    if (pathname === "/api/library/delete" && method === "POST") {
+      const body = (await readJson(req)) ?? {};
+      const rawScope =
+        body.scope && typeof body.scope === "object" && !Array.isArray(body.scope)
+          ? (body.scope as JsonBody)
+          : body;
+      const providers =
+        stringList(rawScope.providers) ??
+        stringList(rawScope.vendors) ??
+        (typeof rawScope.provider === "string"
+          ? [rawScope.provider]
+          : typeof rawScope.vendor === "string"
+            ? [rawScope.vendor]
+            : []);
+      const sessionIds =
+        stringList(rawScope.sessionIds) ?? stringList(rawScope.logicalSessionIds) ?? [];
+      const listId = typeof rawScope.listId === "string" ? rawScope.listId.trim() : "";
+      const deleteChats = body.deleteChats !== false;
+      if (providers.length) {
+        const key = providers.join(",");
+        const active = await findActiveJob(
+          ctx,
+          "delete-provider",
+          (payload) =>
+            (String(payload.provider ?? "") === providers[0] && providers.length === 1) ||
+            (Array.isArray(payload.providers) &&
+              (payload.providers as unknown[]).map(String).join(",") === key),
+        );
+        if (active) return json({ ok: true, job: active }, 202);
+        const job = await enqueueKnownJob(
+          ctx,
+          "delete-provider",
+          providers.length === 1 ? { provider: providers[0] } : { providers },
+          { message: `Deleting provider data (${providers.join(", ")})` },
+        );
+        return json({ ok: true, job }, 202);
+      }
+      if (sessionIds.length) {
+        const job = await enqueueKnownJob(
+          ctx,
+          "delete-sessions",
+          { sessionIds },
+          { message: `Deleting ${sessionIds.length} sessions` },
+        );
+        return json({ ok: true, job }, 202);
+      }
+      if (listId) {
+        const job = await enqueueKnownJob(
+          ctx,
+          "delete-list",
+          { listId, deleteChats },
+          { message: deleteChats ? "Deleting list and its chats" : "Deleting list" },
+        );
+        return json({ ok: true, job }, 202);
+      }
+      return badRequest("Select a provider, listId, or sessionIds to delete");
+    }
+    if (pathname === "/api/library/providers/delete" && method === "POST") {
+      const body = (await readJson(req)) ?? {};
+      const providers =
+        stringList(body.providers) ??
+        stringList(body.vendors) ??
+        (typeof body.provider === "string"
+          ? [body.provider]
+          : typeof body.vendor === "string"
+            ? [body.vendor]
+            : []);
+      if (!providers.length) return badRequest("provider is required");
+      const job = await enqueueKnownJob(
+        ctx,
+        "delete-provider",
+        providers.length === 1 ? { provider: providers[0] } : { providers },
+        { message: `Deleting provider data (${providers.join(", ")})` },
+      );
+      return json({ ok: true, job }, 202);
+    }
+    const providerDeleteMatch = pathname.match(/^\/api\/library\/providers\/([^/]+)(?:\/delete)?$/);
+    if (providerDeleteMatch && (method === "POST" || method === "DELETE")) {
+      const provider = decodeURIComponent(providerDeleteMatch[1]);
+      const active = await findActiveJob(
+        ctx,
+        "delete-provider",
+        (payload) =>
+          String(payload.provider ?? "") === provider ||
+          (Array.isArray(payload.providers) &&
+            (payload.providers as unknown[]).map(String).includes(provider)),
+      );
+      if (active) return json({ ok: true, job: active }, 202);
+      const job = await enqueueKnownJob(
+        ctx,
+        "delete-provider",
+        { provider },
+        { message: `Deleting provider data (${provider})` },
+      );
+      return json({ ok: true, job }, 202);
+    }
     if (pathname === "/api/library/stats" && method === "GET") {
       const stats = await library.getStats();
       return json({ ok: true, stats });
@@ -2028,8 +2681,25 @@ async function handleLibraryRoutes(
         scope: parsePruneScope(body.scope),
         preview: body.preview === true,
       };
-      const result = await library.pruneLibraryParts(request);
-      return json({ ok: true, result });
+      const asyncRequested =
+        !request.preview &&
+        (body.async !== false || url.searchParams.get("async") === "1");
+      if (!asyncRequested) {
+        const result = await library.pruneLibraryParts(request);
+        return json({ ok: true, result });
+      }
+      const payload = request as unknown as JsonObject;
+      const active = await findActiveJob(
+        ctx,
+        "prune-parts",
+        (existing) => JSON.stringify(existing) === JSON.stringify(payload),
+      );
+      if (active) return json({ ok: true, job: active }, 202);
+      const label = request.classes?.join(", ") ?? "parts";
+      const job = await enqueueKnownJob(ctx, "prune-parts", payload, {
+        message: `Queued clearing ${label}`,
+      });
+      return json({ ok: true, job }, 202);
     }
 
     const messagePruneMatch = pathname.match(
@@ -2040,12 +2710,29 @@ async function handleLibraryRoutes(
       const sessionId = decodeURIComponent(messagePruneMatch[1]);
       const messageId = decodeURIComponent(messagePruneMatch[2]);
       const body = (await readJson(req)) ?? {};
-      const result = await library.pruneLibraryParts({
+      const request: LibraryPruneRequest = {
         classes: parsePruneClasses(body.classes, ["thinking", "tool_call", "tool_output"]),
         scope: { sessionIds: [sessionId], messageIds: [messageId] } as LibraryPruneScope,
         preview: body.preview === true,
+      };
+      const asyncRequested =
+        !request.preview &&
+        (body.async !== false || url.searchParams.get("async") === "1");
+      if (!asyncRequested) {
+        const result = await library.pruneLibraryParts(request);
+        return json({ ok: true, result });
+      }
+      const payload = request as unknown as JsonObject;
+      const active = await findActiveJob(
+        ctx,
+        "prune-parts",
+        (existing) => JSON.stringify(existing) === JSON.stringify(payload),
+      );
+      if (active) return json({ ok: true, job: active }, 202);
+      const job = await enqueueKnownJob(ctx, "prune-parts", payload, {
+        message: "Queued clearing message blocks",
       });
-      return json({ ok: true, result });
+      return json({ ok: true, job }, 202);
     }
 
     const messageDeleteMatch = pathname.match(
@@ -2055,8 +2742,23 @@ async function handleLibraryRoutes(
       if (!library.deleteLibraryMessage) return forbidden("Library message delete is not supported");
       const sessionId = decodeURIComponent(messageDeleteMatch[1]);
       const messageId = decodeURIComponent(messageDeleteMatch[2]);
-      const result = await library.deleteLibraryMessage(sessionId, messageId);
-      return json({ ok: true, sessionId, messageId, result });
+      if (url.searchParams.get("sync") === "1") {
+        const result = await library.deleteLibraryMessage(sessionId, messageId);
+        return json({ ok: true, sessionId, messageId, result });
+      }
+      const payload = { sessionId, messageId } as JsonObject;
+      const active = await findActiveJob(
+        ctx,
+        "delete-message",
+        (existing) =>
+          String(existing.sessionId ?? "") === sessionId &&
+          String(existing.messageId ?? "") === messageId,
+      );
+      if (active) return json({ ok: true, job: active }, 202);
+      const job = await enqueueKnownJob(ctx, "delete-message", payload, {
+        message: "Queued message delete",
+      });
+      return json({ ok: true, sessionId, messageId, job }, 202);
     }
 
     const sessionMatch = pathname.match(/^\/api\/library\/sessions\/([^/]+)$/);
@@ -2106,8 +2808,41 @@ async function handleLibraryRoutes(
       }
       if (method === "DELETE") {
         if (!library.deleteLibrarySession) return forbidden("Session delete is not supported");
-        const result = await library.deleteLibrarySession(sessionId);
-        return json({ ok: true, sessionId, result });
+        if (url.searchParams.get("sync") === "1") {
+          const result = await library.deleteLibrarySession(sessionId);
+          if (!result.deleted) {
+            return json({ ok: true, sessionId, alreadyDeleted: true, result });
+          }
+          return json({ ok: true, sessionId, result });
+        }
+        const exists = library.hasSessionKey
+          ? await library.hasSessionKey(sessionId).catch(() => false)
+          : Boolean(await library.getSession(sessionId).catch(() => null));
+        if (!exists) {
+          const active = await findActiveJob(
+            ctx,
+            "delete-session",
+            (payload) => String(payload.sessionId ?? "") === sessionId,
+          );
+          if (active) return json({ ok: true, sessionId, job: active }, 202);
+          return json({
+            ok: true,
+            sessionId,
+            alreadyDeleted: true,
+            result: { deleted: 0, sessionId: null },
+          });
+        }
+        const active = await findActiveJob(
+          ctx,
+          "delete-session",
+          (payload) => String(payload.sessionId ?? "") === sessionId,
+        );
+        if (active) return json({ ok: true, sessionId, job: active }, 202);
+        const job = await enqueueKnownJob(ctx, "delete-session", { sessionId }, {
+          total: 1,
+          message: "Queued chat delete",
+        });
+        return json({ ok: true, sessionId, job }, 202);
       }
     }
 
@@ -2229,6 +2964,12 @@ async function handleLibraryRoutes(
       if (existing.status === "running") {
         return badRequest("Cancel the active import job before deleting its data");
       }
+      if (url.searchParams.get("async") === "1" || url.searchParams.get("async") === "true") {
+        const job = await enqueueKnownJob(ctx, "delete-import", { importId }, {
+          message: `Deleting import ${importId}`,
+        });
+        return json({ ok: true, importId, job }, 202);
+      }
       const result = await library.deleteImportData(importId);
       if (!result.deleted) return notFound("Import not found");
       return json({ ok: true, result });
@@ -2239,6 +2980,7 @@ async function handleLibraryRoutes(
 
 async function handleListRoutes(
   req: Request,
+  url: URL,
   pathname: string,
   ctx: ExtensionContext,
 ): Promise<Response | null> {
@@ -2310,9 +3052,37 @@ async function handleListRoutes(
       }
       if (method === "DELETE") {
         if (!library.deleteSavedList) return forbidden("Saved lists are not supported");
+        const body = (await readJson(req)) ?? {};
+        const mode = String(body.mode ?? url.searchParams.get("mode") ?? "").toLowerCase();
+        const deleteChats =
+          body.deleteChats === true ||
+          url.searchParams.get("deleteChats") === "1" ||
+          url.searchParams.get("deleteChats") === "true" ||
+          mode === "delete-chats" ||
+          mode === "deletechats" ||
+          mode === "cascade";
+        const lists = library.listSavedLists ? await library.listSavedLists() : [];
+        const existing = lists.find((list) => list.id === listId);
+        if (!existing) return notFound("List not found");
+        if (deleteChats) {
+          const active = await findActiveJob(
+            ctx,
+            "delete-list",
+            (payload) =>
+              String(payload.listId ?? "") === listId && payload.deleteChats === true,
+          );
+          if (active) return json({ ok: true, listId, job: active }, 202);
+          const job = await enqueueKnownJob(
+            ctx,
+            "delete-list",
+            { listId, deleteChats: true },
+            { message: `Deleting list "${existing.name}" and its chats` },
+          );
+          return json({ ok: true, listId, deleteChats: true, job }, 202);
+        }
         const deleted = await library.deleteSavedList(listId);
         if (!deleted) return notFound("List not found");
-        return json({ ok: true });
+        return json({ ok: true, listId, deleteChats: false });
       }
       return null;
     }
@@ -2422,6 +3192,63 @@ export async function handleExtendedRequest(
     if (pathname === "/api/health" && req.method === "GET") {
       return json({ ok: true, version: ctx.version ?? "0.0.0" });
     }
+    const asyncSessionExportMatch = pathname.match(
+      /^\/api\/sessions\/([^/]+)\/export$/,
+    );
+    if (
+      asyncSessionExportMatch &&
+      req.method === "GET" &&
+      (url.searchParams.get("async") === "1" || url.searchParams.get("async") === "true")
+    ) {
+      const sessionId = decodeURIComponent(asyncSessionExportMatch[1]);
+      const requestedSourceId = url.searchParams.get("source") ?? undefined;
+      const resolved = requestedSourceId
+        ? { sourceId: requestedSourceId, store: ctx.sourceHub.getStore(requestedSourceId) }
+        : ctx.sourceHub.resolveRequestSource(url);
+      const format = (url.searchParams.get("format") ?? "mbsksacc").toLowerCase();
+      const profile = url.searchParams.get("profile") === "compact" ? "compact" : "readable";
+      const includeSubagents = url.searchParams.get("includeSubagents") !== "false";
+      const removeAfterExport = ["1", "true", "yes"].includes(
+        (
+          url.searchParams.get("deleteFromLibrary") ??
+          url.searchParams.get("removeAfterExport") ??
+          url.searchParams.get("deleteAfterExport") ??
+          ""
+        ).toLowerCase(),
+      );
+      const removableLibrary =
+        removeAfterExport && resolved.store.kind === "library"
+          ? (resolved.store as unknown as LibraryStore)
+          : null;
+      if (removeAfterExport && (!removableLibrary || !removableLibrary.deleteSessions)) {
+        return forbidden(
+          "Only Library sessions can be removed after export; live vendor sources are read-only.",
+        );
+      }
+      const presetKey =
+        url.searchParams.get("presetId") ??
+        url.searchParams.get("preset") ??
+        url.searchParams.get("presetName");
+      if (presetKey) {
+        return badRequest(
+          "Cleanup presets are applied in the Library; clean the session in place before exporting.",
+        );
+      }
+      const job = await enqueueKnownJob(
+        ctx,
+        "export-session",
+        {
+          sessionId,
+          ...(resolved.sourceId ? { sourceId: resolved.sourceId } : {}),
+          format,
+          profile,
+          includeSubagents,
+          ...(removeAfterExport && sessionId ? { deleteFromLibrary: true } : {}),
+        },
+        { total: 1, message: `Queued chat export (${format})` },
+      );
+      return json({ ok: true, job }, 202);
+    }
     const meta = await handleMetadata(req, url, pathname, ctx);
     if (meta) return meta;
     const archives = await handleArchiveRoutes(req, url, pathname, ctx);
@@ -2438,7 +3265,7 @@ export async function handleExtendedRequest(
     if (tags) return tags;
     const libraryRoutes = await handleLibraryRoutes(req, url, pathname, ctx);
     if (libraryRoutes) return libraryRoutes;
-    const lists = await handleListRoutes(req, pathname, ctx);
+    const lists = await handleListRoutes(req, url, pathname, ctx);
     if (lists) return lists;
     if (pathname === "/api/sources" && req.method === "OPTIONS") {
       return new Response(null, { status: 204 });

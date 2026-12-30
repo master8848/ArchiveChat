@@ -22,6 +22,7 @@ import { EmptyState, SegmentedControl } from '../ui/Primitives';
 import { Button } from '../ui/button';
 import { Field, FieldError } from '../ui/field';
 import { Input } from '../ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import { validateListName } from '../../../shared/validation';
 import { errorMessage, Notice } from '../library/shared';
 
@@ -50,7 +51,7 @@ export function ListsScreen({
   smartLists: SmartList[];
   onCreateList: (name: string) => void;
   onTogglePinList: (listId: string) => void;
-  onDeleteList: (listId: string) => void;
+  onDeleteList: (listId: string, deleteChats?: boolean) => void;
   onOpenItem: (chatId: string, messageId?: string) => void;
   onRemoveItem: (listId: string, itemId: string) => void;
   onDeleteThinkingInList: (list: SavedList) => void;
@@ -297,17 +298,42 @@ export function ListsScreen({
                     >
                       <Pin className="h-3.5 w-3.5" />
                     </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      onClick={() => onDeleteList(list.list_id)}
-                      title="Delete list"
-                      aria-label={`Delete ${list.name}`}
-                      className="p-1.5 text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)]"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          title="Delete list"
+                          aria-label={`Delete ${list.name}`}
+                          className="p-1.5 text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent align="end" className="w-44 p-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          role="menuitem"
+                          onClick={() => onDeleteList(list.list_id, false)}
+                          className="h-auto w-full justify-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-normal"
+                        >
+                          <span>Delete list only</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          role="menuitem"
+                          onClick={() => onDeleteList(list.list_id, true)}
+                          className="h-auto w-full justify-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-normal text-[var(--cv-danger)] hover:text-[var(--cv-danger)]"
+                        >
+                          <span>Delete list and chats</span>
+                        </Button>
+                      </PopoverContent>
+                    </Popover>
                   </div>
                 </div>
 

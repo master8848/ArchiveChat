@@ -214,7 +214,8 @@ A clear/evict example for an older-session sweep:
 ### Library, jobs, presets and retention APIs
 
 - `GET /api/sources`, `POST /api/sources/open` - source selection / open archive or vendor source
-- `GET /api/archives`, `POST /api/archives/preview`, `POST /api/archives/import`, `GET/DELETE /api/archives/:id`
+- `GET /api/archives`, `POST /api/archives/preview`, `POST /api/archives/import` (`async=1` queues an import job), `GET/DELETE /api/archives/:id` (`?async=1` queues batch deletion)
+- `POST /api/library/delete` (`{ scope: { provider|providers|vendors|sessionIds|listId }, deleteChats? }` queues provider/chat/list deletion), `DELETE /api/lists/:id` (list only) or `DELETE /api/lists/:id?deleteChats=1` (list and its chats)
 - `POST /api/import/vendor/preview` - non-mutating vendor import preview (`{ ok, mode, preflight, resolved }`)
 - `POST /api/import/vendor` - vendor import (defaults to sessions older than 7 days by last activity; `mode: "copy"` default for all sources, `mode: "clear"` for safe-eviction adapters; `async: true` returns `202` with a job)
 - `GET /api/assets/:sha256` - safely served asset bytes (`nosniff`, sandbox CSP)
@@ -222,7 +223,8 @@ A clear/evict example for an older-session sweep:
 - `GET/POST /api/tags`, `DELETE /api/tags/:id`
 - `GET/POST /api/cleanup/presets`, `GET/PATCH/DELETE /api/cleanup/presets/:id`, `GET /api/cleanup/transforms`, `POST /api/cleanup/preview|apply`
 - `POST /api/move/preflight`, `POST /api/move|/api/move/execute|/api/evict` (`async: true` creates a job)
-- `GET/POST /api/jobs`, `GET/DELETE /api/jobs/:id`, `POST /api/jobs/:id/retry` (recreates/starts a new job for failed/canceled `move-evict`, `collection-policy`, or `import-vendor` jobs; `202 { ok, job }`, `400` for active/unsupported jobs), SSE `GET /api/jobs/events` and `GET /api/jobs/:id/events`
+- `GET/POST /api/jobs`, `GET/DELETE /api/jobs/:id`, `POST /api/jobs/:id/retry`, `GET /api/jobs/:id/download` (downloads a completed `export-library`/`export-session` artifact), SSE `GET /api/jobs/events` and `GET /api/jobs/:id/events`
+- Background jobs are persisted in the SQLite `jobs` table and executed one at a time from a FIFO queue with cooperative event-loop yielding. Supported job types: `prune-parts`, `cleanup-apply`, `delete-session`, `delete-sessions`, `delete-message`, `delete-provider`, `delete-list`, `delete-pack`, `delete-import`, `import-archive`, `export-library`, `export-session`, `import-vendor`, `move-evict`, `collection-policy`. Mutating apply routes return `202 { ok, job }` by default (`POST /api/library/prune`, `POST /api/library/prune` message scope, `DELETE /api/library/sessions/:id`, message delete, `DELETE /api/lists/:id?deleteChats=1`, `POST /api/library/providers/:provider`, `POST /api/library/delete`, `POST /api/archives/import?async=1`, `POST /api/export { async: true }`, `GET /api/sessions/:id/export?async=1`)
 - `GET/POST /api/collection-policies`, `GET/PATCH/PUT/DELETE /api/collection-policies/:id`, `POST /api/collection-policies/:id/preview`, `POST /api/collection-policies/:id/run`
 - `GET /api/audits` (alias `/api/eviction-audits`)
 - `GET/POST /api/retention`, `POST /api/retention/cleanup`

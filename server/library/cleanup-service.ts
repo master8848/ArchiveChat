@@ -12,8 +12,9 @@ import type {
   LibraryCleanupRequest,
   LibraryCleanupResult,
   LibraryCleanupStats,
+  LibraryTaskHooks,
 } from "../core/types";
-import { stringifyValue } from "../core/util";
+import { stringifyValue, yieldToEventLoop } from "../core/util";
 
 type SessionRow = {
   id: string;
@@ -289,15 +290,17 @@ function computeStats(sqlite: Database): LibraryCleanupStats {
   };
 }
 
-function loadRowsForSessions<T>(
+async function loadRowsForSessions<T>(
   sqlite: Database,
   table: "messages" | "parts" | "events",
   columns: string,
   sessionIds: string[],
-): T[] {
+  hooks?: LibraryTaskHooks,
+): Promise<T[]> {
   const out: T[] = [];
-  const CHUNK = 400;
+  const CHUNK = 200;
   for (let i = 0; i < sessionIds.length; i += CHUNK) {
+    hooks?.throwIfCanceled?.();
     const chunk = sessionIds.slice(i, i + CHUNK);
     const placeholders = chunk.map(() => "?").join(",");
     out.push(
@@ -307,6 +310,10 @@ function loadRowsForSessions<T>(
         ...chunk,
       ),
     );
+    await hooks?.onProgress?.({
+      message: `Loading ${table} (${Math.min(i + CHUNK, sessionIds.length)}/${sessionIds.length} sessions)`,
+    });
+    await yieldToEventLoop();
   }
   return out;
 }
@@ -341,13 +348,23 @@ function sessionTagKeys(session: SessionRow): string[] {
   return Array.from(keys);
 }
 
-export function runLibraryCleanup(
+export async function runLibraryCleanup(
   sqlite: Database,
   options: { assetsDir: string },
   request: LibraryCleanupRequest,
   apply: boolean,
-): LibraryCleanupExecution {
+  hooks?: LibraryTaskHooks,
+): Promise<LibraryCleanupExecution> {
   const rules: CleanupRules = request.rules ?? {};
+  let cooperativeCounter = 0;
+  const cooperate = async () => {
+    hooks?.throwIfCanceled?.();
+    cooperativeCounter += 1;
+    if (cooperativeCounter >= 250) {
+      cooperativeCounter = 0;
+      await yieldToEventLoop();
+    }
+  };
   const now = typeof request.now === "number" && Number.isFinite(request.now) ? request.now : Date.now();
   const before = computeStats(sqlite);
   const ops = new Set<string>();
@@ -451,27 +468,30 @@ export function runLibraryCleanup(
 
   const selectedIds = Array.from(selected);
   const messages = selectedIds.length
-    ? loadRowsForSessions<MessageRow>(
+    ? await loadRowsForSessions<MessageRow>(
         sqlite,
         "messages",
         "id, pack_id, session_id, ordinal, role, vendor_meta_json",
         selectedIds,
+        hooks,
       )
     : [];
   const parts = selectedIds.length
-    ? loadRowsForSessions<PartRow>(
+    ? await loadRowsForSessions<PartRow>(
         sqlite,
         "parts",
         "id, pack_id, message_id, session_id, ordinal, type, text_content, tool_call_id, tool_name, asset_sha256, data_json",
         selectedIds,
+        hooks,
       )
     : [];
   const events = selectedIds.length
-    ? loadRowsForSessions<EventRow>(
+    ? await loadRowsForSessions<EventRow>(
         sqlite,
         "events",
         "id, pack_id, session_id, data_json, vendor_meta_json",
         selectedIds,
+        hooks,
       )
     : [];
 
@@ -728,6 +748,7 @@ export function runLibraryCleanup(
   const deletedSessionIds = new Set<string>();
   if (collapseSubagents && !keepNested) {
     for (const id of selected) {
+      await cooperate();
       const session = sessionById.get(id);
       if (!session || depthOf(session) < 2) continue;
       deletedSessionIds.add(id);
@@ -750,6 +771,7 @@ export function runLibraryCleanup(
   }
 
   for (const id of selected) {
+    await cooperate();
     if (deletedSessionIds.has(id)) continue;
     const session = sessionById.get(id);
     if (!session) continue;
@@ -884,7 +906,9 @@ export function runLibraryCleanup(
     const toolMode: CleanupToolMode | undefined = isSubagent ? subagentTools : rules.toolCalls;
     const reasoningMode = isSubagent ? subagentReasoning : rules.reasoning ?? "keep";
     for (const msg of sessionMessages) {
+      await cooperate();
       for (const part of partsByMessage.get(msg.id) ?? []) {
+        await cooperate();
         if (String(part.type) === "tool") {
           const transformed = transformToolPart(part, toolMode);
           if (!transformed) continue;
@@ -996,6 +1020,7 @@ export function runLibraryCleanup(
       return false;
     };
     for (const sha of candidateRefs) {
+      await cooperate();
       const asset = assetBySha.get(sha);
       if (!asset) continue;
       if (isStillReferenced(sha)) continue;
@@ -1064,83 +1089,103 @@ export function runLibraryCleanup(
       const resolved = resolve(asset.storage_path);
       if (resolved.startsWith(`${base}${sep}`)) assetPathsToUnlink.push(resolved);
     }
-    sqlite.transaction(() => {
-      for (const row of partDeletes.values()) {
-        run(sqlite, "DELETE FROM parts WHERE id = ?", row.id);
+    const runBatched = async <T>(items: T[], applyItem: (item: T) => void) => {
+      const BATCH = 200;
+      for (let i = 0; i < items.length; i += BATCH) {
+        hooks?.throwIfCanceled?.();
+        const chunk = items.slice(i, i + BATCH);
+        sqlite.transaction(() => {
+          for (const item of chunk) applyItem(item);
+        })();
+        await hooks?.onProgress?.({
+          progress: Math.min(i + BATCH, items.length),
+          total: items.length,
+          message: "Applying cleanup changes",
+        });
+        await yieldToEventLoop();
       }
-      for (const [id, next] of partUpdates.entries()) {
-        run(
-          sqlite,
-          "UPDATE parts SET type = ?, text_content = ?, tool_call_id = ?, tool_name = ?, asset_sha256 = ?, data_json = ? WHERE id = ?",
-          next.type,
-          next.textContent,
-          next.toolCallId,
-          next.toolName,
-          next.assetSha256,
-          next.dataJson,
-          id,
-        );
-      }
-      for (const row of messageDeletes.values()) {
-        run(sqlite, "DELETE FROM messages WHERE id = ?", row.id);
-      }
-      for (const [id, next] of messageUpdates.entries()) {
-        run(sqlite, "UPDATE messages SET role = ?, vendor_meta_json = ? WHERE id = ?", next.role, next.vendorMetaJson, id);
-      }
-      for (const row of eventDeletes.values()) {
-        run(sqlite, "DELETE FROM events WHERE id = ?", row.id);
-      }
-      for (const row of sessionDeletes.values()) {
-        run(sqlite, "DELETE FROM sessions WHERE id = ?", row.id);
-      }
-      for (const row of messageInserts) {
-        run(
-          sqlite,
-          `INSERT INTO messages
-             (id, pack_id, session_id, parent_id, ordinal, role, kind, model_id, provider_id, agent, usage_json, created_at, updated_at, vendor_meta_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          row.id,
-          row.packId,
-          row.sessionId,
-          row.parentId,
-          row.ordinal,
-          row.role,
-          row.kind,
-          row.modelId,
-          row.providerId,
-          row.agent,
-          row.usageJson,
-          row.createdAt,
-          row.updatedAt,
-          row.vendorMetaJson,
-        );
-      }
-      for (const row of partInserts) {
-        run(
-          sqlite,
-          `INSERT INTO parts
-             (id, pack_id, message_id, session_id, ordinal, type, text_content, tool_call_id, tool_name, asset_sha256, data_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          row.id,
-          row.packId,
-          row.messageId,
-          row.sessionId,
-          row.ordinal,
-          row.type,
-          row.textContent,
-          row.toolCallId,
-          row.toolName,
-          row.assetSha256,
-          row.dataJson,
-        );
-      }
-      for (const [id, vendorMetaJson] of sessionUpdates.entries()) {
-        run(sqlite, "UPDATE sessions SET vendor_meta_json = ? WHERE id = ?", vendorMetaJson, id);
-      }
-      for (const asset of assetsToDelete) {
-        run(sqlite, "DELETE FROM assets WHERE sha256 = ?", asset.sha256);
-      }
-    })();
+    };
+    await runBatched(Array.from(partDeletes.values()), (row) => {
+      run(sqlite, "DELETE FROM parts WHERE id = ?", row.id);
+    });
+    await runBatched(Array.from(partUpdates.entries()), ([id, next]) => {
+      run(
+        sqlite,
+        "UPDATE parts SET type = ?, text_content = ?, tool_call_id = ?, tool_name = ?, asset_sha256 = ?, data_json = ? WHERE id = ?",
+        next.type,
+        next.textContent,
+        next.toolCallId,
+        next.toolName,
+        next.assetSha256,
+        next.dataJson,
+        id,
+      );
+    });
+    await runBatched(Array.from(messageDeletes.values()), (row) => {
+      run(sqlite, "DELETE FROM messages WHERE id = ?", row.id);
+    });
+    await runBatched(Array.from(messageUpdates.entries()), ([id, next]) => {
+      run(
+        sqlite,
+        "UPDATE messages SET role = ?, vendor_meta_json = ? WHERE id = ?",
+        next.role,
+        next.vendorMetaJson,
+        id,
+      );
+    });
+    await runBatched(Array.from(eventDeletes.values()), (row) => {
+      run(sqlite, "DELETE FROM events WHERE id = ?", row.id);
+    });
+    await runBatched(Array.from(sessionDeletes.values()), (row) => {
+      run(sqlite, "DELETE FROM sessions WHERE id = ?", row.id);
+    });
+    await runBatched(messageInserts, (row) => {
+      run(
+        sqlite,
+        `INSERT INTO messages
+           (id, pack_id, session_id, parent_id, ordinal, role, kind, model_id, provider_id, agent, usage_json, created_at, updated_at, vendor_meta_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        row.id,
+        row.packId,
+        row.sessionId,
+        row.parentId,
+        row.ordinal,
+        row.role,
+        row.kind,
+        row.modelId,
+        row.providerId,
+        row.agent,
+        row.usageJson,
+        row.createdAt,
+        row.updatedAt,
+        row.vendorMetaJson,
+      );
+    });
+    await runBatched(partInserts, (row) => {
+      run(
+        sqlite,
+        `INSERT INTO parts
+           (id, pack_id, message_id, session_id, ordinal, type, text_content, tool_call_id, tool_name, asset_sha256, data_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        row.id,
+        row.packId,
+        row.messageId,
+        row.sessionId,
+        row.ordinal,
+        row.type,
+        row.textContent,
+        row.toolCallId,
+        row.toolName,
+        row.assetSha256,
+        row.dataJson,
+      );
+    });
+    await runBatched(Array.from(sessionUpdates.entries()), ([id, vendorMetaJson]) => {
+      run(sqlite, "UPDATE sessions SET vendor_meta_json = ? WHERE id = ?", vendorMetaJson, id);
+    });
+    await runBatched(assetsToDelete, (asset) => {
+      run(sqlite, "DELETE FROM assets WHERE sha256 = ?", asset.sha256);
+    });
     for (const path of assetPathsToUnlink) {
       if (!existsSync(path)) continue;
       try {

@@ -425,3 +425,13 @@ export function isSafeRelativePath(entryPath: string): boolean {
   const parts = entryPath.split(/[\\/]/);
   return parts.every((part) => part !== ".." && part !== ".");
 }
+
+/**
+ * Yield control back to the event loop so long-running background jobs do not
+ * starve HTTP requests, SSE streams, or the UI. Bun's SQLite driver is
+ * synchronous, so jobs processing large databases must periodically await
+ * this helper between bounded batches.
+ */
+export function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}

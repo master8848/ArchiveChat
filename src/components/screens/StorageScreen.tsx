@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Database, Scissors } from 'lucide-react';
-import { getLibraryStats, pruneLibraryParts } from '../../api/library';
+import { getLibraryStats, pruneLibraryParts, waitForJobResult } from '../../api/library';
 import type { LibraryPruneClass, LibraryPruneResult } from '../../types/library';
 import { formatBytes } from '../../utils/format';
 import { errorMessage, Notice } from '../library/shared';
@@ -37,8 +37,31 @@ export function StorageScreen(_props: StorageScreenProps = {}) {
   });
 
   const pruneMutation = useMutation({
-    mutationFn: (classes: LibraryPruneClass[]) =>
-      pruneLibraryParts({ classes, scope: {}, preview: false }),
+    mutationFn: async (classes: LibraryPruneClass[]): Promise<LibraryPruneResult> => {
+      const response = await pruneLibraryParts({ classes, scope: {}, preview: false });
+      if (response.job) {
+        const result = await waitForJobResult<LibraryPruneResult>(response.job.id);
+        return {
+          classes,
+          preview: false,
+          matchedParts: Number(result.matchedParts ?? 0),
+          prunedParts: Number(result.prunedParts ?? 0),
+          affectedMessages: Number(result.affectedMessages ?? 0),
+          affectedSessions: Number(result.affectedSessions ?? 0),
+        };
+      }
+      const result = response.result;
+      return (
+        result ?? {
+          classes,
+          preview: false,
+          matchedParts: 0,
+          prunedParts: 0,
+          affectedMessages: 0,
+          affectedSessions: 0,
+        }
+      );
+    },
     onMutate: () => {
       setNotice(null);
     },

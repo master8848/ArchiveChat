@@ -40,6 +40,7 @@ import type {
   LibrarySearchResult,
   LibrarySearchScope,
   LibraryStore,
+  LibraryTaskHooks,
   MbsksaccContainer,
   MbsksaccProfile,
   Message,
@@ -82,6 +83,7 @@ import {
   parseJSON,
   parseTimestamp,
   stringifyValue,
+  yieldToEventLoop,
 } from "../core/util";
 import { runLibraryCleanup } from "./cleanup-service";
 import { deletePackFtsEntries, ensureFtsTables, escapeFtsQuery } from "./fts";
@@ -342,37 +344,6 @@ function isThinkingPartType(type: string): boolean {
 
 function isToolPartType(type: string): boolean {
   return type === "tool" || type.startsWith("tool_") || type === "tool-result" || type === "tool_output";
-}
-
-function toolPartHasOutput(dataJson: string): boolean {
-  try {
-    const parsed = JSON.parse(dataJson) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
-    const hasValue = (value: unknown): boolean =>
-      value !== undefined && value !== null && !(typeof value === "string" && value.length === 0);
-    const record = parsed as Record<string, unknown>;
-    if (
-      hasValue(record.output) ||
-      hasValue(record.content) ||
-      hasValue(record.error) ||
-      hasValue(record.result)
-    ) {
-      return true;
-    }
-    const state = record.state;
-    if (state && typeof state === "object" && !Array.isArray(state)) {
-      const stateRecord = state as Record<string, unknown>;
-      return (
-        hasValue(stateRecord.output) ||
-        hasValue(stateRecord.content) ||
-        hasValue(stateRecord.error) ||
-        hasValue(stateRecord.result)
-      );
-    }
-    return false;
-  } catch {
-    return false;
-  }
 }
 
 function isTerminalImportStatus(status: ImportStatus): boolean {
@@ -1171,34 +1142,47 @@ export class DrizzleLibraryStore implements LibraryStore {
     }
   }
 
-  async deletePack(packId: string): Promise<{ deleted: boolean; removedSessions: number }> {
+  async deletePack(
+    packId: string,
+    hooks?: LibraryTaskHooks,
+  ): Promise<{ deleted: boolean; removedSessions: number }> {
     const existing = this.db.select().from(schema.packs).where(eq(schema.packs.id, packId)).get();
     if (!existing) {
       return { deleted: false, removedSessions: 0 };
     }
-
-    const sessionCountRow = this.db
-      .select({ count: sql<number>`count(*)` })
+    const sessionRows = this.db
+      .select({ id: schema.sessions.id })
       .from(schema.sessions)
       .where(eq(schema.sessions.packId, packId))
+      .all();
+    const sessionIds = sessionRows.map((row) => row.id);
+    let removedSessions = sessionIds.length;
+    if (sessionIds.length) {
+      const removed = await this.deleteSessions(sessionIds, hooks);
+      removedSessions = removed.removedSessions;
+    }
+    // The pack may already be removed by deleteSessions when its last session
+    // went away. Clean up empty packs explicitly as well.
+    const stillThere = this.db
+      .select({ id: schema.packs.id })
+      .from(schema.packs)
+      .where(eq(schema.packs.id, packId))
       .get();
-    const removedSessions = Number(sessionCountRow?.count ?? 0);
-
-    const candidateAssets = this.db
-      .selectDistinct({ sha256: schema.parts.assetSha256 })
-      .from(schema.parts)
-      .where(eq(schema.parts.packId, packId))
-      .all()
-      .map((row) => row.sha256)
-      .filter((sha): sha is string => typeof sha === "string" && SHA256_RE.test(sha));
-
-    this.sqlite.transaction(() => {
-      deletePackFtsEntries(this.sqlite, packId);
-      this.db.delete(schema.packRetention).where(eq(schema.packRetention.packId, packId)).run();
-      this.db.delete(schema.packs).where(eq(schema.packs.id, packId)).run();
-    })();
-
-    this.pruneOrphanedAssets(candidateAssets);
+    if (stillThere) {
+      const candidateAssets = this.db
+        .selectDistinct({ sha256: schema.parts.assetSha256 })
+        .from(schema.parts)
+        .where(eq(schema.parts.packId, packId))
+        .all()
+        .map((row) => row.sha256)
+        .filter((sha): sha is string => typeof sha === "string" && SHA256_RE.test(sha));
+      this.sqlite.transaction(() => {
+        deletePackFtsEntries(this.sqlite, packId);
+        this.db.delete(schema.packRetention).where(eq(schema.packRetention.packId, packId)).run();
+        this.db.delete(schema.packs).where(eq(schema.packs.id, packId)).run();
+      })();
+      await this.pruneOrphanedAssets(candidateAssets, hooks);
+    }
     return { deleted: true, removedSessions };
   }
 
@@ -1220,7 +1204,10 @@ export class DrizzleLibraryStore implements LibraryStore {
     return true;
   }
 
-  async deleteSessions(sessionIds: string[]): Promise<{ removedSessions: number }> {
+  async deleteSessions(
+    sessionIds: string[],
+    hooks?: LibraryTaskHooks,
+  ): Promise<{ removedSessions: number; assets?: number }> {
     const requested = Array.from(
       new Set(sessionIds.filter((id): id is string => typeof id === "string" && id.length > 0)),
     );
@@ -1231,6 +1218,8 @@ export class DrizzleLibraryStore implements LibraryStore {
         id: schema.sessions.id,
         parentId: schema.sessions.parentId,
         packId: schema.sessions.packId,
+        logicalId: schema.sessions.logicalId,
+        originVendorSessionId: schema.sessions.originVendorSessionId,
       })
       .from(schema.sessions)
       .all();
@@ -1245,12 +1234,17 @@ export class DrizzleLibraryStore implements LibraryStore {
       }
     }
 
+    const requestedSet = new Set(requested);
     const toDelete = new Set<string>();
     const queue: string[] = [];
-    for (const id of requested) {
-      if (byId.has(id) && !toDelete.has(id)) {
-        toDelete.add(id);
-        queue.push(id);
+    for (const row of allSessions) {
+      const matches =
+        requestedSet.has(row.id) ||
+        (row.logicalId !== null && requestedSet.has(row.logicalId)) ||
+        (row.originVendorSessionId !== null && requestedSet.has(row.originVendorSessionId));
+      if (matches && !toDelete.has(row.id)) {
+        toDelete.add(row.id);
+        queue.push(row.id);
       }
     }
     while (queue.length) {
@@ -1269,73 +1263,145 @@ export class DrizzleLibraryStore implements LibraryStore {
       const row = byId.get(id);
       if (row?.packId) affectedPacks.add(row.packId);
     }
-    const candidateAssets = this.db
-      .selectDistinct({ sha256: schema.parts.assetSha256 })
-      .from(schema.parts)
-      .where(inArray(schema.parts.sessionId, deleteIds))
-      .all()
-      .map((row) => row.sha256)
-      .filter((sha): sha is string => typeof sha === "string" && SHA256_RE.test(sha));
 
-    this.sqlite.transaction(() => {
-      for (const id of deleteIds) {
-        this.sqlite.query("DELETE FROM messages_fts WHERE session_id = ?").run(id);
-        this.sqlite.query("DELETE FROM sessions_fts WHERE session_id = ?").run(id);
-      }
-      this.db.delete(schema.sessions).where(inArray(schema.sessions.id, deleteIds)).run();
-
-      for (const packId of affectedPacks) {
-        const sessionCount = Number(
-          (
-            this.sqlite
-              .query("SELECT count(*) AS count FROM sessions WHERE pack_id = ?")
-              .get(packId) as { count: number }
-          ).count,
-        );
-        if (sessionCount === 0) {
-          deletePackFtsEntries(this.sqlite, packId);
-          this.db.delete(schema.packRetention).where(eq(schema.packRetention.packId, packId)).run();
-          this.db.delete(schema.packs).where(eq(schema.packs.id, packId)).run();
-          continue;
+    // Collect candidate asset hashes in bounded chunks so this never
+    // materialises a huge IN (...) query in one go.
+    const candidateAssets: string[] = [];
+    for (let i = 0; i < deleteIds.length; i += 200) {
+      hooks?.throwIfCanceled?.();
+      const chunk = deleteIds.slice(i, i + 200);
+      const rows = this.db
+        .selectDistinct({ sha256: schema.parts.assetSha256 })
+        .from(schema.parts)
+        .where(inArray(schema.parts.sessionId, chunk))
+        .all();
+      for (const row of rows) {
+        if (typeof row.sha256 === "string" && SHA256_RE.test(row.sha256)) {
+          candidateAssets.push(row.sha256);
         }
-        const messageCount = Number(
-          (
-            this.sqlite
-              .query("SELECT count(*) AS count FROM messages WHERE pack_id = ?")
-              .get(packId) as { count: number }
-          ).count,
-        );
-        const eventCount = Number(
-          (
-            this.sqlite
-              .query("SELECT count(*) AS count FROM events WHERE pack_id = ?")
-              .get(packId) as { count: number }
-          ).count,
-        );
-        const assetCount = Number(
-          (
-            this.sqlite
-              .query(
-                "SELECT count(DISTINCT asset_sha256) AS count FROM parts WHERE pack_id = ? AND asset_sha256 IS NOT NULL",
-              )
-              .get(packId) as { count: number }
-          ).count,
-        );
-        this.db
-          .update(schema.packs)
-          .set({ sessionCount, messageCount, eventCount, assetCount })
-          .where(eq(schema.packs.id, packId))
-          .run();
       }
-    })();
+      await yieldToEventLoop();
+    }
 
-    this.pruneOrphanedAssets(candidateAssets);
-    return { removedSessions: deleteIds.length };
+    const deleteBatchSize = 500;
+    let deletedSessions = 0;
+    for (const sessionId of deleteIds) {
+      hooks?.throwIfCanceled?.();
+      // Delete parts first in bounded batches; FTS triggers use rowid lookups.
+      while (true) {
+        hooks?.throwIfCanceled?.();
+        const result = this.sqlite
+          .query(
+            "DELETE FROM parts WHERE id IN (SELECT id FROM parts WHERE session_id = ? LIMIT ?)",
+          )
+          .run(sessionId, deleteBatchSize);
+        if (Number(result.changes ?? 0) === 0) break;
+        await this.reportDeleteProgress(hooks, deletedSessions, deleteIds.length, "Deleting parts");
+        await yieldToEventLoop();
+      }
+      while (true) {
+        hooks?.throwIfCanceled?.();
+        const result = this.sqlite
+          .query(
+            "DELETE FROM messages WHERE id IN (SELECT id FROM messages WHERE session_id = ? LIMIT ?)",
+          )
+          .run(sessionId, deleteBatchSize);
+        if (Number(result.changes ?? 0) === 0) break;
+        await yieldToEventLoop();
+      }
+      while (true) {
+        hooks?.throwIfCanceled?.();
+        const result = this.sqlite
+          .query(
+            "DELETE FROM events WHERE id IN (SELECT id FROM events WHERE session_id = ? LIMIT ?)",
+          )
+          .run(sessionId, deleteBatchSize);
+        if (Number(result.changes ?? 0) === 0) break;
+        await yieldToEventLoop();
+      }
+      this.sqlite.query("DELETE FROM sessions WHERE id = ?").run(sessionId);
+      deletedSessions += 1;
+      await this.reportDeleteProgress(
+        hooks,
+        deletedSessions,
+        deleteIds.length,
+        "Deleting sessions",
+      );
+      await yieldToEventLoop();
+    }
+
+    for (const packId of affectedPacks) {
+      hooks?.throwIfCanceled?.();
+      const sessionCount = Number(
+        (
+          this.sqlite
+            .query("SELECT count(*) AS count FROM sessions WHERE pack_id = ?")
+            .get(packId) as { count: number }
+        ).count,
+      );
+      if (sessionCount === 0) {
+        deletePackFtsEntries(this.sqlite, packId);
+        this.db.delete(schema.packRetention).where(eq(schema.packRetention.packId, packId)).run();
+        this.db.delete(schema.packs).where(eq(schema.packs.id, packId)).run();
+        await yieldToEventLoop();
+        continue;
+      }
+      const messageCount = Number(
+        (
+          this.sqlite
+            .query("SELECT count(*) AS count FROM messages WHERE pack_id = ?")
+            .get(packId) as { count: number }
+        ).count,
+      );
+      const eventCount = Number(
+        (
+          this.sqlite
+            .query("SELECT count(*) AS count FROM events WHERE pack_id = ?")
+            .get(packId) as { count: number }
+        ).count,
+      );
+      const assetCount = Number(
+        (
+          this.sqlite
+            .query(
+              "SELECT count(DISTINCT asset_sha256) AS count FROM parts WHERE pack_id = ? AND asset_sha256 IS NOT NULL",
+            )
+            .get(packId) as { count: number }
+        ).count,
+      );
+      this.db
+        .update(schema.packs)
+        .set({ sessionCount, messageCount, eventCount, assetCount })
+        .where(eq(schema.packs.id, packId))
+        .run();
+      await yieldToEventLoop();
+    }
+
+    const assets = await this.pruneOrphanedAssets(candidateAssets, hooks);
+    return { removedSessions: deleteIds.length, assets };
   }
 
-  private pruneOrphanedAssets(candidateShas: string[]): number {
+  private async reportDeleteProgress(
+    hooks: LibraryTaskHooks | undefined,
+    progress: number,
+    total: number,
+    message: string,
+  ): Promise<void> {
+    await hooks?.onProgress?.({ progress, total, message });
+  }
+
+  private async pruneOrphanedAssets(
+    candidateShas: string[],
+    hooks?: LibraryTaskHooks,
+  ): Promise<number> {
     let removed = 0;
+    let processed = 0;
     for (const sha of candidateShas) {
+      processed += 1;
+      if (processed % 20 === 0) {
+        hooks?.throwIfCanceled?.();
+        await yieldToEventLoop();
+      }
       const stillUsed = this.db
         .select({ id: schema.parts.id })
         .from(schema.parts)
@@ -1582,6 +1648,24 @@ export class DrizzleLibraryStore implements LibraryStore {
       .get(sessionId) as RawSessionJoinRow | null;
     if (!row) return null;
     return this.decorateSessions([rawJoinRowToSession(row)])[0] ?? null;
+  }
+
+  async hasSessionKey(sessionKey: string): Promise<boolean> {
+    const key = sessionKey.trim();
+    if (!key) return false;
+    const row = this.db
+      .select({ id: schema.sessions.id })
+      .from(schema.sessions)
+      .where(
+        or(
+          eq(schema.sessions.id, key),
+          eq(schema.sessions.logicalId, key),
+          eq(schema.sessions.originVendorSessionId, key),
+        )!,
+      )
+      .limit(1)
+      .get();
+    return Boolean(row);
   }
 
   async getTranscript(sessionId: string): Promise<Message[]> {
@@ -3072,7 +3156,10 @@ export class DrizzleLibraryStore implements LibraryStore {
     return updated;
   }
 
-  async deleteImportData(id: string): Promise<LibraryImportDeleteResult> {
+  async deleteImportData(
+    id: string,
+    hooks?: LibraryTaskHooks,
+  ): Promise<LibraryImportDeleteResult> {
     const importRow = this.db.select().from(schema.imports).where(eq(schema.imports.id, id)).get();
     const packIds = new Set<string>();
     if (importRow?.packId) packIds.add(importRow.packId);
@@ -3093,6 +3180,14 @@ export class DrizzleLibraryStore implements LibraryStore {
       .all();
     for (const row of sessionsByImport) packIds.add(row.packId);
     const packIdList = Array.from(packIds);
+    const existingPackRows = packIdList.length
+      ? this.db
+          .select({ id: schema.packs.id })
+          .from(schema.packs)
+          .where(inArray(schema.packs.id, packIdList))
+          .all()
+      : [];
+    const deletedPacks = existingPackRows.length;
 
     const sessionRows = packIdList.length
       ? this.db
@@ -3125,33 +3220,24 @@ export class DrizzleLibraryStore implements LibraryStore {
       };
     }
 
-    const messageCount = sessionIds.length
-      ? Number(
-          this.db
-            .select({ count: sql<number>`count(*)` })
-            .from(schema.messages)
-            .where(inArray(schema.messages.sessionId, sessionIds))
-            .get()?.count ?? 0,
-        )
-      : 0;
-    const partCount = sessionIds.length
-      ? Number(
-          this.db
-            .select({ count: sql<number>`count(*)` })
-            .from(schema.parts)
-            .where(inArray(schema.parts.sessionId, sessionIds))
-            .get()?.count ?? 0,
-        )
-      : 0;
-    const eventCount = sessionIds.length
-      ? Number(
-          this.db
-            .select({ count: sql<number>`count(*)` })
-            .from(schema.events)
-            .where(inArray(schema.events.sessionId, sessionIds))
-            .get()?.count ?? 0,
-        )
-      : 0;
+    const countForSessions = async (table: "messages" | "parts" | "events"): Promise<number> => {
+      let total = 0;
+      for (let i = 0; i < sessionIds.length; i += 400) {
+        hooks?.throwIfCanceled?.();
+        const chunk = sessionIds.slice(i, i + 400);
+        const placeholders = chunk.map(() => "?").join(",");
+        const row = this.sqlite
+          .query(`SELECT count(*) AS count FROM ${table} WHERE session_id IN (${placeholders})`)
+          .get(...chunk) as { count?: number } | null;
+        total += Number(row?.count ?? 0);
+        await yieldToEventLoop();
+      }
+      return total;
+    };
+
+    const messageCount = sessionIds.length ? await countForSessions("messages") : 0;
+    const partCount = sessionIds.length ? await countForSessions("parts") : 0;
+    const eventCount = sessionIds.length ? await countForSessions("events") : 0;
 
     const projectIds = new Set<string>();
     for (const row of sessionRows) {
@@ -3166,57 +3252,44 @@ export class DrizzleLibraryStore implements LibraryStore {
       for (const row of projectRows) projectIds.add(row.id);
     }
 
-    const candidateAssets = sessionIds.length
-      ? this.db
-          .selectDistinct({ sha256: schema.parts.assetSha256 })
-          .from(schema.parts)
-          .where(inArray(schema.parts.sessionId, sessionIds))
-          .all()
-          .map((row) => row.sha256)
-          .filter((sha): sha is string => typeof sha === "string" && SHA256_RE.test(sha))
-      : [];
-
-    let deletedPacks = 0;
+    let assets = 0;
+    if (sessionIds.length) {
+      const removed = await this.deleteSessions(sessionIds, hooks);
+      assets = Number((removed as { assets?: number }).assets ?? 0);
+    }
+    // Delete packs that remained (for example packs with no sessions) and
+    // clear their FTS entries before removing the pack row.
+    for (const packId of packIdList) {
+      hooks?.throwIfCanceled?.();
+      const stillThere = this.db
+        .select({ id: schema.packs.id })
+        .from(schema.packs)
+        .where(eq(schema.packs.id, packId))
+        .get();
+      if (!stillThere) continue;
+      deletePackFtsEntries(this.sqlite, packId);
+      this.db.delete(schema.packRetention).where(eq(schema.packRetention.packId, packId)).run();
+      this.db.delete(schema.packs).where(eq(schema.packs.id, packId)).run();
+      await yieldToEventLoop();
+    }
     let deletedProjects = 0;
-    this.sqlite.transaction(() => {
-      for (const packId of packIdList) {
-        deletePackFtsEntries(this.sqlite, packId);
-      }
-      if (packIdList.length) {
-        this.db
-          .delete(schema.packRetention)
-          .where(inArray(schema.packRetention.packId, packIdList))
-          .run();
-        this.db
-          .delete(schema.packs)
-          .where(inArray(schema.packs.id, packIdList))
-          .run();
-        deletedPacks = this.lastChanges();
-      }
-      if (sessionIds.length) {
-        for (const sessionId of sessionIds) {
-          this.sqlite.query("DELETE FROM messages_fts WHERE session_id = ?").run(sessionId);
-          this.sqlite.query("DELETE FROM sessions_fts WHERE session_id = ?").run(sessionId);
-        }
-        this.db.delete(schema.sessions).where(inArray(schema.sessions.id, sessionIds)).run();
-      }
-      for (const projectId of projectIds) {
-        const remaining = this.db
-          .select({ id: schema.sessions.id })
-          .from(schema.sessions)
-          .where(eq(schema.sessions.projectId, projectId))
-          .limit(1)
-          .get();
-        if (remaining) continue;
-        this.db.delete(schema.projects).where(eq(schema.projects.id, projectId)).run();
-        deletedProjects += this.lastChanges();
-      }
-      if (importRow) {
-        this.db.delete(schema.imports).where(eq(schema.imports.id, id)).run();
-      }
-    })();
+    for (const projectId of projectIds) {
+      hooks?.throwIfCanceled?.();
+      const remaining = this.db
+        .select({ id: schema.sessions.id })
+        .from(schema.sessions)
+        .where(eq(schema.sessions.projectId, projectId))
+        .limit(1)
+        .get();
+      if (remaining) continue;
+      this.db.delete(schema.projects).where(eq(schema.projects.id, projectId)).run();
+      deletedProjects += this.lastChanges();
+      await yieldToEventLoop();
+    }
+    if (importRow) {
+      this.db.delete(schema.imports).where(eq(schema.imports.id, id)).run();
+    }
 
-    const assets = this.pruneOrphanedAssets(candidateAssets);
     return {
       deleted: true,
       importId: id,
@@ -3392,7 +3465,11 @@ export class DrizzleLibraryStore implements LibraryStore {
     return { updated, sessionId: sessionMatches[0].id, projectId: projectRow.id };
   }
 
-  async deleteLibraryMessage(sessionId: string, messageId: string): Promise<SessionMutationResult> {
+  async deleteLibraryMessage(
+    sessionId: string,
+    messageId: string,
+    hooks?: LibraryTaskHooks,
+  ): Promise<SessionMutationResult> {
     const sessionKey = sessionId.trim();
     const messageKey = messageId.trim();
     if (!sessionKey || !messageKey) {
@@ -3425,17 +3502,31 @@ export class DrizzleLibraryStore implements LibraryStore {
     const candidateAssets = partRows
       .map((row) => row.assetSha256)
       .filter((sha): sha is string => typeof sha === "string" && SHA256_RE.test(sha));
-    this.sqlite.transaction(() => {
-      this.sqlite.query("DELETE FROM messages_fts WHERE message_id = ?").run(messageKey);
-      this.db
-        .update(schema.messages)
-        .set({ parentId: null })
-        .where(eq(schema.messages.parentId, messageKey))
-        .run();
-      this.db.delete(schema.parts).where(eq(schema.parts.messageId, messageKey)).run();
-      this.db.delete(schema.messages).where(eq(schema.messages.id, messageKey)).run();
-    })();
-    const assets = this.pruneOrphanedAssets(candidateAssets);
+    this.db
+      .update(schema.messages)
+      .set({ parentId: null })
+      .where(eq(schema.messages.parentId, messageKey))
+      .run();
+    const batchSize = 200;
+    let deletedParts = 0;
+    while (true) {
+      hooks?.throwIfCanceled?.();
+      const result = this.sqlite
+        .query(
+          "DELETE FROM parts WHERE id IN (SELECT id FROM parts WHERE message_id = ? LIMIT ?)",
+        )
+        .run(messageKey, batchSize);
+      const changes = Number(result.changes ?? 0);
+      if (changes === 0) break;
+      deletedParts += changes;
+      await hooks?.onProgress?.({
+        progress: deletedParts,
+        message: `Deleting message parts (${deletedParts})`,
+      });
+      await yieldToEventLoop();
+    }
+    this.db.delete(schema.messages).where(eq(schema.messages.id, messageKey)).run();
+    const assets = await this.pruneOrphanedAssets(candidateAssets, hooks);
     return {
       deleted: 1,
       sessionId: resolvedSessionId,
@@ -3445,7 +3536,10 @@ export class DrizzleLibraryStore implements LibraryStore {
     };
   }
 
-  async deleteLibrarySession(sessionId: string): Promise<SessionMutationResult> {
+  async deleteLibrarySession(
+    sessionId: string,
+    hooks?: LibraryTaskHooks,
+  ): Promise<SessionMutationResult> {
     const key = sessionId.trim();
     if (!key) return { deleted: 0, sessionId: null };
     const allSessions = this.db
@@ -3525,7 +3619,7 @@ export class DrizzleLibraryStore implements LibraryStore {
         .run();
       tagsDeleted = this.lastChanges();
     }
-    const removed = await this.deleteSessions(deleteIds);
+    const removed = await this.deleteSessions(deleteIds, hooks);
     return {
       deleted: removed.removedSessions,
       sessionId: roots[0].id,
@@ -3538,13 +3632,86 @@ export class DrizzleLibraryStore implements LibraryStore {
     };
   }
 
-  async previewLibraryCleanup(request: LibraryCleanupRequest): Promise<LibraryCleanupResult> {
-    const exec = runLibraryCleanup(this.sqlite, { assetsDir: this.assetsDir }, request, false);
+  async listSessionIdsByProvider(provider: string): Promise<string[]> {
+    const target = String(provider ?? "").trim().toLowerCase();
+    if (!target) return [];
+    const rows = this.db
+      .select({
+        id: schema.sessions.id,
+        vendor: schema.sessions.vendor,
+        logicalId: schema.sessions.logicalId,
+      })
+      .from(schema.sessions)
+      .all();
+    const matches = (vendor: string, logicalId: string | null): boolean => {
+      const values = [vendor.toLowerCase()];
+      if (logicalId) values.push(logicalId.toLowerCase().split(":")[0] ?? "");
+      const matchesOne = (raw: string): boolean => {
+        const value = raw.toLowerCase();
+        if (!value) return false;
+        if (value === target) return true;
+        if (target.includes("opencode")) return value.includes("opencode");
+        if (target === "pi" || target.includes("pi-coding")) {
+          return /^pi($|[-_: ])/.test(value) || value.includes("pi-coding");
+        }
+        if (target.includes("jcode") || target.includes("j-code")) {
+          return value.includes("jcode") || value.includes("j-code");
+        }
+        if (target.includes("antigravity") || target === "agy") {
+          return value.includes("antigravity") || value === "agy";
+        }
+        if (
+          target.includes("claude-code") ||
+          target.includes("claude_code") ||
+          target.includes("claudecode")
+        ) {
+          return (
+            value.includes("claude-code") ||
+            value.includes("claude_code") ||
+            value.includes("claudecode")
+          );
+        }
+        if (target === "claude") {
+          return value.includes("claude") && !value.includes("claude-code");
+        }
+        if (target.includes("codex")) return value.includes("codex");
+        if (target.includes("chatgpt") || target.includes("openai")) {
+          return value.includes("chatgpt") || value.includes("openai");
+        }
+        if (target.includes("gemini")) return value.includes("gemini");
+        return value.includes(target);
+      };
+      return values.some(matchesOne);
+    };
+    return rows.filter((row) => matches(row.vendor, row.logicalId)).map((row) => row.id);
+  }
+
+  async previewLibraryCleanup(
+    request: LibraryCleanupRequest,
+    hooks?: LibraryTaskHooks,
+  ): Promise<LibraryCleanupResult> {
+    const exec = await runLibraryCleanup(
+      this.sqlite,
+      { assetsDir: this.assetsDir },
+      request,
+      false,
+      hooks,
+    );
     return { ...exec.result, previewOnly: true };
   }
 
-  async applyLibraryCleanup(request: LibraryCleanupRequest): Promise<LibraryCleanupResult> {
-    const exec = runLibraryCleanup(this.sqlite, { assetsDir: this.assetsDir }, request, true);
+  async applyLibraryCleanup(
+    request: LibraryCleanupRequest,
+    hooks?: LibraryTaskHooks,
+  ): Promise<LibraryCleanupResult> {
+    hooks?.throwIfCanceled?.();
+    const exec = await runLibraryCleanup(
+      this.sqlite,
+      { assetsDir: this.assetsDir },
+      request,
+      true,
+      hooks,
+    );
     if (exec.changed) {
       for (const packId of exec.affectedPackIds) this.refreshPackCounts(packId);
       if (request.recordTransform !== false) {
@@ -3562,7 +3729,10 @@ export class DrizzleLibraryStore implements LibraryStore {
     return { ...exec.result, previewOnly: false };
   }
 
-  async pruneLibraryParts(request: LibraryPruneRequest): Promise<LibraryPruneResult> {
+  async pruneLibraryParts(
+    request: LibraryPruneRequest,
+    hooks?: LibraryTaskHooks,
+  ): Promise<LibraryPruneResult> {
     const requested =
       request.classes && request.classes.length
         ? request.classes
@@ -3583,20 +3753,13 @@ export class DrizzleLibraryStore implements LibraryStore {
     };
     if (!classes.size) return emptyResult;
 
-    const classConditions: SQL[] = [];
-    if (classes.has("thinking")) {
-      classConditions.push(sql`${schema.parts.type} IN ('reasoning','thinking')`);
-    }
     const toolTypeSql = sql`(${schema.parts.type} = 'tool' OR ${schema.parts.type} LIKE 'tool%')`;
-    if (classes.has("tool_call")) classConditions.push(toolTypeSql);
-    if (classes.has("tool_output")) {
-      classConditions.push(
-        sql`${toolTypeSql} AND (${schema.parts.dataJson} LIKE ${'%"output"%'} OR ${schema.parts.dataJson} LIKE ${'%"content"%'} OR ${schema.parts.dataJson} LIKE ${'%"error"%'} OR ${schema.parts.dataJson} LIKE ${'%"result"%'})`,
-      );
-    }
-    const conditions: SQL[] = [
-      classConditions.length === 1 ? classConditions[0] : or(...classConditions)!,
-    ];
+    const outputSql = sql`(${schema.parts.dataJson} LIKE ${'%"output"%'} OR ${schema.parts.dataJson} LIKE ${'%"content"%'} OR ${schema.parts.dataJson} LIKE ${'%"error"%'} OR ${schema.parts.dataJson} LIKE ${'%"result"%'})`;
+    // Do not filter by part class/type in SQL. A rare class filtered in SQL
+    // would scan the whole table inside a single synchronous query. Instead we
+    // stream every part row in scope in bounded keyset pages and classify it
+    // here, yielding between pages so the event loop never stalls.
+    const conditions: SQL[] = [];
     const scope = request.scope ?? {};
     const combinedSessionKeys = Array.from(
       new Set([
@@ -3647,73 +3810,121 @@ export class DrizzleLibraryStore implements LibraryStore {
         sql`EXISTS (SELECT 1 FROM session_tags st INNER JOIN tags t ON t.id = st.tag_id WHERE st.logical_session_id = COALESCE(${schema.sessions.logicalId}, ${schema.sessions.vendor} || ':' || ${schema.sessions.id}) AND t.name IN (${sql.join(tagNames.map((name) => sql`${name}`), sql`, `)}))`,
       );
     }
-    const whereCond = conditions.length === 1 ? conditions[0] : and(...conditions)!;
-    const candidates = this.db
-      .select({
-        id: schema.parts.id,
-        type: schema.parts.type,
-        dataJson: schema.parts.dataJson,
-        messageId: schema.parts.messageId,
-        sessionId: schema.parts.sessionId,
-      })
-      .from(schema.parts)
-      .innerJoin(schema.sessions, eq(schema.parts.sessionId, schema.sessions.id))
-      .where(whereCond)
-      .all();
 
+    if (!conditions.length) conditions.push(sql`1 = 1`);
+
+    const preview = Boolean(request.preview);
+    const hasToolClass = classes.has("tool_call") || classes.has("tool_output");
+    const hasOutputExpr: SQL<number> = hasToolClass
+      ? sql<number>`CASE WHEN ${toolTypeSql} AND ${outputSql} THEN 1 ELSE 0 END`
+      : sql<number>`0`;
     const byClass: Record<LibraryPruneClass, number> = {
       thinking: 0,
       tool_call: 0,
       tool_output: 0,
     };
-    const idsByClass: Record<LibraryPruneClass, string[]> = {
-      thinking: [],
-      tool_call: [],
-      tool_output: [],
-    };
     const messageIds = new Set<string>();
     const sessionIds = new Set<string>();
     let matchedParts = 0;
-    for (const row of candidates) {
-      let cls: LibraryPruneClass | null = null;
-      if (isThinkingPartType(row.type)) {
-        if (classes.has("thinking")) cls = "thinking";
-      } else if (isToolPartType(row.type)) {
-        const hasOutput = toolPartHasOutput(row.dataJson);
-        if (classes.has("tool_call") && classes.has("tool_output")) {
-          cls = hasOutput ? "tool_output" : "tool_call";
-        } else if (classes.has("tool_output")) {
-          cls = hasOutput ? "tool_output" : null;
-        } else if (classes.has("tool_call")) {
-          cls = "tool_call";
-        }
-      }
-      if (!cls) continue;
-      byClass[cls] += 1;
-      idsByClass[cls].push(row.id);
-      matchedParts += 1;
-      messageIds.add(row.messageId);
-      sessionIds.add(row.sessionId);
-    }
-    const preview = Boolean(request.preview);
     let prunedParts = 0;
-    if (!preview && matchedParts > 0) {
-      this.sqlite.transaction(() => {
+    let lastId: string | null = null;
+    const pageSize = 200;
+    const updateBatchSize = 50;
+
+    const checkCanceled = () => {
+      hooks?.throwIfCanceled?.();
+    };
+    const report = async (message: string, totalKnown = false) => {
+      await hooks?.onProgress?.({
+        progress: matchedParts,
+        ...(totalKnown ? { total: matchedParts } : {}),
+        message,
+      });
+    };
+
+    while (true) {
+      checkCanceled();
+      const pageConditions: SQL[] =
+        lastId === null
+          ? conditions
+          : [...conditions, sql`${schema.parts.id} > ${lastId}`];
+      const pageWhere: SQL =
+        pageConditions.length === 1 ? pageConditions[0] : and(...pageConditions)!;
+      const rows = this.db
+        .select({
+          id: schema.parts.id,
+          type: schema.parts.type,
+          messageId: schema.parts.messageId,
+          sessionId: schema.parts.sessionId,
+          hasOutput: hasOutputExpr,
+        })
+        .from(schema.parts)
+        .innerJoin(schema.sessions, eq(schema.parts.sessionId, schema.sessions.id))
+        .where(pageWhere)
+        .orderBy(asc(schema.parts.id))
+        .limit(pageSize)
+        .all();
+      if (!rows.length) break;
+      lastId = rows[rows.length - 1].id;
+
+      const idsByClass: Record<LibraryPruneClass, string[]> = {
+        thinking: [],
+        tool_call: [],
+        tool_output: [],
+      };
+      for (const row of rows) {
+        checkCanceled();
+        let cls: LibraryPruneClass | null = null;
+        if (isThinkingPartType(row.type)) {
+          if (classes.has("thinking")) cls = "thinking";
+        } else if (isToolPartType(row.type)) {
+          const hasOutput = Number(row.hasOutput) === 1;
+          if (classes.has("tool_call") && classes.has("tool_output")) {
+            cls = hasOutput ? "tool_output" : "tool_call";
+          } else if (classes.has("tool_output")) {
+            cls = hasOutput ? "tool_output" : null;
+          } else if (classes.has("tool_call")) {
+            cls = "tool_call";
+          }
+        }
+        if (!cls) continue;
+        byClass[cls] += 1;
+        idsByClass[cls].push(row.id);
+        matchedParts += 1;
+        messageIds.add(row.messageId);
+        sessionIds.add(row.sessionId);
+        if (preview) prunedParts += 0;
+      }
+
+      if (!preview) {
         for (const cls of ["thinking", "tool_call", "tool_output"] as LibraryPruneClass[]) {
           const ids = idsByClass[cls];
           if (!ids.length) continue;
           const stub = PRUNE_STUBS[cls];
-          for (let i = 0; i < ids.length; i += INSERT_BATCH_SIZE) {
-            const chunk = ids.slice(i, i + INSERT_BATCH_SIZE);
+          for (let i = 0; i < ids.length; i += updateBatchSize) {
+            checkCanceled();
+            const chunk = ids.slice(i, i + updateBatchSize);
             this.db
               .update(schema.parts)
               .set({ textContent: stub, dataJson: "{}" })
               .where(inArray(schema.parts.id, chunk))
               .run();
             prunedParts += this.lastChanges();
+            // Give the event loop a chance to serve requests between batches.
+            await yieldToEventLoop();
           }
         }
-      })();
+      }
+      await report(
+        preview
+          ? `Scanning ${matchedParts} matching parts`
+          : `Cleared ${prunedParts} / ${matchedParts} matching parts`,
+      );
+      await yieldToEventLoop();
+    }
+
+    if (!preview) {
+      await report(`Cleared ${prunedParts} matching parts`, true);
     }
     return {
       matchedParts,

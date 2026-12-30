@@ -41,7 +41,23 @@ function JobRow({
   const canRetry =
     !active &&
     (job.status === 'failed' || job.status === 'canceled' || job.status === 'stalled') &&
-    ['move-evict', 'collection-policy', 'import-vendor'].includes(job.type);
+    [
+      'move-evict',
+      'collection-policy',
+      'import-vendor',
+      'prune-parts',
+      'cleanup-apply',
+      'delete-session',
+      'delete-sessions',
+      'delete-message',
+      'delete-provider',
+      'delete-list',
+      'delete-pack',
+      'delete-import',
+      'import-archive',
+      'export-library',
+      'export-session',
+    ].includes(job.type);
   return (
     <div className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/30 p-4 space-y-2.5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -179,7 +195,7 @@ export function JobsTab() {
     <div className="space-y-4">
       <SectionCard
         title="Jobs"
-        description="Import, move/evict, and collection-policy jobs run in the background with live progress."
+        description="Imports, exports, cleanup/pruning, deletes and move/evict run one at a time from the SQLite background queue with live progress."
         actions={
           <Button variant="outline" size="sm" onClick={() => jobsQuery.refetch()}>
             Refresh

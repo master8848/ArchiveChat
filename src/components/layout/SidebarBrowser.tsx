@@ -87,6 +87,7 @@ export function SidebarBrowser({
   onMoveChatToProject,
   onMoveChatToTag,
   onPruneFolderByClass,
+  onDeleteProviderChats,
   onExportFolderMarkdown,
   projects,
   onDeleteChat,
@@ -128,6 +129,7 @@ export function SidebarBrowser({
     scope: FolderCleanupScope,
     targetClass: 'thinking' | 'all_tools'
   ) => void;
+  onDeleteProviderChats?: (scope: FolderCleanupScope) => void;
   onExportFolderMarkdown: (scope: FolderCleanupScope) => void;
   onDeleteChat?: (chatId: string) => void;
 }) {
@@ -359,6 +361,22 @@ export function SidebarBrowser({
               <Scissors className="h-3.5 w-3.5 text-muted-foreground" />
               <span>Delete tools in folder</span>
             </Button>
+            {onDeleteProviderChats && scope.source && !scope.project && !scope.tag && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                role="menuitem"
+                onClick={() => {
+                  setOpenFolderMenu(null);
+                  onDeleteProviderChats(scope);
+                }}
+                className="h-auto w-full justify-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-normal text-[var(--cv-danger)] hover:bg-sidebar-accent hover:text-[var(--cv-danger)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Delete provider chats</span>
+              </Button>
+            )}
           </div>
         )}
       </div>

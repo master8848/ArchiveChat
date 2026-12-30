@@ -14,9 +14,11 @@ import {
   downloadBlob,
   exportLibraryArchive,
   exportSessionFile,
+  jobsEventsUrl,
 } from '../api/client';
 import {
   deleteLibraryMessage,
+  deleteLibraryProvider,
   deleteLibrarySession,
   pruneLibraryMessageParts,
   pruneLibraryParts,
@@ -298,6 +300,46 @@ function useAppControllerState() {
     },
     [queryClient]
   );
+
+  const invalidateAfterBackgroundJob = useCallback(() => {
+    invalidateLibraryData();
+    for (const key of ['jobs', 'imports', 'archives', 'config', 'cleanup-transforms']) {
+      void queryClient.invalidateQueries({ queryKey: [key] });
+    }
+    void queryClient.invalidateQueries({ queryKey: ['vault', 'saved-lists'] });
+    void queryClient.invalidateQueries({ queryKey: ['vault', 'smart-lists'] });
+  }, [invalidateLibraryData, queryClient]);
+
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return;
+    let source: EventSource | null = null;
+    try {
+      source = new EventSource(jobsEventsUrl());
+      const handleJob = (event: Event) => {
+        try {
+          const data = JSON.parse((event as MessageEvent).data) as { job?: { status?: string } };
+          const status = data?.job?.status;
+          if (!status) return;
+          if (['completed', 'failed', 'canceled', 'stalled'].includes(status)) {
+            invalidateAfterBackgroundJob();
+          } else {
+            void queryClient.invalidateQueries({ queryKey: ['jobs'] });
+          }
+        } catch {
+          /* ignore malformed events */
+        }
+      };
+      source.addEventListener('job', handleJob);
+      source.onerror = () => {
+        /* polling in Jobs tab remains available */
+      };
+    } catch {
+      source = null;
+    }
+    return () => {
+      source?.close();
+    };
+  }, [invalidateAfterBackgroundJob, queryClient]);
 
   const resolveProjectByName = useCallback(
     (name: string) => vault.projects.find((project) => project.name === name) ?? null,
@@ -657,13 +699,63 @@ function useAppControllerState() {
     }
   };
 
-  const handleDeleteList = async (listId: string) => {
+  const handleDeleteList = async (listId: string, deleteChats = false) => {
     const target = savedLists.find((l) => l.list_id === listId);
+    const ok = await confirm({
+      title: deleteChats
+        ? `Delete list "${target?.name ?? listId}" and its chats?`
+        : `Delete list "${target?.name ?? listId}"?`,
+      description: deleteChats
+        ? 'This removes the saved list and permanently deletes every chat referenced in it from the Library. This cannot be undone.'
+        : 'This removes the saved list folder. The chats themselves are kept in the Library.',
+      detailNote: target
+        ? `${target.items.length} ${target.items.length === 1 ? 'item' : 'items'} in list`
+        : undefined,
+      confirmLabel: deleteChats ? 'Delete list and chats' : 'Delete list',
+      destructive: true,
+    });
+    if (!ok) return;
     try {
-      await lists.deleteList(listId);
-      if (target) showSnackbar(`Deleted list "${target.name}"`);
+      const result = await lists.deleteList(listId, deleteChats);
+      if (result?.job?.id) {
+        showSnackbar(
+          deleteChats
+            ? `Deleting list "${target?.name ?? ''}" and its chats in background`
+            : `Deleting list "${target?.name ?? ''}" in background`,
+        );
+        void queryClient.invalidateQueries({ queryKey: ['jobs'] });
+      } else if (target) {
+        showSnackbar(`Deleted list "${target.name}"`);
+      }
     } catch (error) {
       showSnackbar(`Could not delete list: ${(error as Error).message}`);
+    }
+  };
+
+  const handleDeleteProviderChats = async (scope: FolderCleanupScope) => {
+    if (!scope.source) return;
+    const count = getFolderChatIds(scope).length;
+    const label = scope.label;
+    const ok = await confirm({
+      title: `Delete all ${label} chats from the Library?`,
+      description:
+        'Permanently deletes every chat imported from this provider from the Library database. Vendor source files are not modified. This cannot be undone.',
+      detailNote: `${count} ${count === 1 ? 'chat' : 'chats'} currently visible`,
+      confirmLabel: 'Delete provider chats',
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      const result = await deleteLibraryProvider(scope.source);
+      if (result?.job?.id) {
+        showSnackbar(`Deleting ${label} chats in background`);
+        void queryClient.invalidateQueries({ queryKey: ['jobs'] });
+      } else {
+        showSnackbar(`Deleted ${label} chats`);
+        invalidateAfterBackgroundJob();
+      }
+    } catch (error) {
+      showSnackbar(`Could not delete ${label} chats: ${(error as Error).message}`);
     }
   };
 
@@ -731,15 +823,25 @@ function useAppControllerState() {
     scopeLabel?: string
   ) => {
     try {
-      const result = await pruneLibraryParts({ classes, scope, preview: false });
-      invalidateLibraryData();
+      const response = await pruneLibraryParts({ classes, scope, preview: false });
       const label = pruneClassLabel(classes);
-      showSnackbar(
-        `Deleted ${result.prunedParts} ${label}${
-          scopeLabel ? ` from ${scopeLabel}` : ''
-        }`
-      );
-      return result;
+      if (response.job) {
+        showSnackbar(
+          `Queued clearing ${label}${scopeLabel ? ` in ${scopeLabel}` : ''} in background`
+        );
+        void queryClient.invalidateQueries({ queryKey: ['jobs'] });
+        return null;
+      }
+      const result = response.result;
+      invalidateLibraryData();
+      if (result) {
+        showSnackbar(
+          `Deleted ${result.prunedParts} ${label}${
+            scopeLabel ? ` from ${scopeLabel}` : ''
+          }`
+        );
+      }
+      return result ?? null;
     } catch (error) {
       showSnackbar(`Could not delete blocks: ${(error as Error).message}`);
       return null;
@@ -753,13 +855,19 @@ function useAppControllerState() {
   ) => {
     const { sourceId, sessionId } = decodeChatId(chatId);
     try {
-      const result = await pruneLibraryMessageParts(sessionId, messageId, {
+      const response = await pruneLibraryMessageParts(sessionId, messageId, {
         classes,
         preview: false,
       });
-      invalidateLibraryData({ sourceId, sessionId });
       const label = pruneClassLabel(classes);
-      showSnackbar(`Deleted ${result.prunedParts} ${label} from this message`);
+      if (response.job) {
+        showSnackbar(`Queued clearing ${label} from this message in background`);
+        void queryClient.invalidateQueries({ queryKey: ['jobs'] });
+        return;
+      }
+      const result = response.result;
+      invalidateLibraryData({ sourceId, sessionId });
+      if (result) showSnackbar(`Deleted ${result.prunedParts} ${label} from this message`);
     } catch (error) {
       showSnackbar(`Could not delete blocks: ${(error as Error).message}`);
     }
@@ -769,8 +877,10 @@ function useAppControllerState() {
     const { sourceId, sessionId } = decodeChatId(chatId);
     const ids = Array.isArray(messageIds) ? messageIds : [messageIds];
     try {
+      let queued = false;
       for (const messageId of ids) {
-        await deleteLibraryMessage(sessionId, messageId);
+        const response = await deleteLibraryMessage(sessionId, messageId);
+        if (response?.job?.id) queued = true;
       }
       setDetailCache((prev) => {
         const entry = prev[chatId];
@@ -787,8 +897,13 @@ function useAppControllerState() {
           },
         };
       });
-      invalidateLibraryData({ sourceId, sessionId });
-      showSnackbar('Deleted message permanently');
+      if (queued) {
+        showSnackbar('Queued deleting message in background');
+        void queryClient.invalidateQueries({ queryKey: ['jobs'] });
+      } else {
+        invalidateLibraryData({ sourceId, sessionId });
+        showSnackbar('Deleted message permanently');
+      }
     } catch (error) {
       showSnackbar(`Could not delete message: ${(error as Error).message}`);
     }
@@ -813,7 +928,7 @@ function useAppControllerState() {
   const performDeleteChat = async (chatId: string) => {
     const { sourceId, sessionId } = decodeChatId(chatId);
     try {
-      await deleteLibrarySession(sessionId);
+      const response = await deleteLibrarySession(sessionId);
       queryClient.removeQueries({
         queryKey: vaultKeys.detail(sourceId, sessionId),
       });
@@ -829,8 +944,16 @@ function useAppControllerState() {
       if (selectedChatId === chatId) {
         void navigate({ to: '/chats', search: {} });
       }
-      invalidateLibraryData();
-      showSnackbar('Deleted chat permanently');
+      if (response?.job?.id) {
+        showSnackbar('Queued deleting chat in background');
+        void queryClient.invalidateQueries({ queryKey: ['jobs'] });
+      } else if (response?.alreadyDeleted) {
+        showSnackbar('Chat was already deleted');
+        invalidateLibraryData();
+      } else {
+        showSnackbar('Deleted chat permanently');
+        invalidateLibraryData();
+      }
     } catch (error) {
       showSnackbar(`Could not delete chat: ${(error as Error).message}`);
     }
@@ -1150,6 +1273,7 @@ function useAppControllerState() {
     handleDeleteChat,
     handlePruneChatsByClass,
     handlePruneFolderByClass,
+    handleDeleteProviderChats,
     handleExportFolderMarkdown,
     handleExportListMarkdown,
     handleExportChat,

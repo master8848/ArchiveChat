@@ -1334,7 +1334,8 @@ export function useLists() {
       run(async () => recordToSavedList(await createSavedList({ name }))),
     updateList: (id: string, patch: { name?: string; pinned?: boolean }) =>
       run(async () => recordToSavedList(await updateSavedList(id, patch))),
-    deleteList: (id: string) => run(() => deleteSavedList(id)),
+    deleteList: (id: string, deleteChats = false) =>
+      run(() => deleteSavedList(id, deleteChats)),
     addItem: (
       listId: string,
       item: { kind: 'chat' | 'message'; chatId: string; messageId?: string; label: string },

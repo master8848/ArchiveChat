@@ -52,6 +52,7 @@ export function AppShell() {
         }
         onMoveChatToTag={c.handleMoveChatToTag}
         onPruneFolderByClass={c.handlePruneFolderByClass}
+        onDeleteProviderChats={c.handleDeleteProviderChats}
         onExportFolderMarkdown={c.handleExportFolderMarkdown}
         onDeleteChat={c.handleDeleteChat}
       />

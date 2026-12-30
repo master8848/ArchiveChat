@@ -18,6 +18,7 @@ import type {
   LibraryPackRecord,
   LibraryPruneRequest,
   LibraryPruneResult,
+  LibraryTaskHooks,
   LibrarySearchRequest,
   LibrarySearchResult,
   MbsksaccContainer,
@@ -59,6 +60,7 @@ export type {
   LibraryPruneRequest,
   LibraryPruneResult,
   LibraryPruneScope,
+  LibraryTaskHooks,
   LibrarySearchHit,
   LibrarySearchRequest,
   LibrarySearchResult,
@@ -151,12 +153,18 @@ export interface LibraryStore extends SessionStore {
     filename: string,
     sourceMeta?: JsonObject,
   ): Promise<{ pack: LibraryPackRecord; deduplicated: boolean }>;
-  deletePack(packId: string): Promise<{ deleted: boolean; removedSessions: number }>;
+  deletePack(
+    packId: string,
+    hooks?: LibraryTaskHooks,
+  ): Promise<{ deleted: boolean; removedSessions: number }>;
   setPackCleanup?(
     packId: string,
     cleanup: import("./types").CleanupTransformSummary,
   ): Promise<boolean>;
-  deleteSessions?(sessionIds: string[]): Promise<{ removedSessions: number }>;
+  deleteSessions?(
+    sessionIds: string[],
+    hooks?: LibraryTaskHooks,
+  ): Promise<{ removedSessions: number; assets?: number }>;
   putAsset(asset: {
     sha256: string;
     mime: string;
@@ -315,7 +323,7 @@ export interface LibraryStore extends SessionStore {
   getImportPackId?(importId: string): Promise<string | null>;
   createImport?(input: LibraryImportCreateInput): Promise<LibraryImportRecord>;
   updateImport?(id: string, patch: LibraryImportPatch): Promise<LibraryImportRecord | null>;
-  deleteImportData?(id: string): Promise<LibraryImportDeleteResult>;
+  deleteImportData?(id: string, hooks?: LibraryTaskHooks): Promise<LibraryImportDeleteResult>;
   beginImport?(input: {
     sourceId?: string;
     vendor: string;
@@ -370,11 +378,29 @@ export interface LibraryStore extends SessionStore {
     sessionId: string,
     target: string | { projectId?: string; projectName?: string; worktree?: string; name?: string },
   ): Promise<SessionMutationResult>;
-  deleteLibraryMessage?(sessionId: string, messageId: string): Promise<SessionMutationResult>;
-  deleteLibrarySession?(sessionId: string): Promise<SessionMutationResult>;
-  pruneLibraryParts?(request: LibraryPruneRequest): Promise<LibraryPruneResult>;
-  previewLibraryCleanup?(request: LibraryCleanupRequest): Promise<LibraryCleanupResult>;
-  applyLibraryCleanup?(request: LibraryCleanupRequest): Promise<LibraryCleanupResult>;
+  deleteLibraryMessage?(
+    sessionId: string,
+    messageId: string,
+    hooks?: LibraryTaskHooks,
+  ): Promise<SessionMutationResult>;
+  deleteLibrarySession?(
+    sessionId: string,
+    hooks?: LibraryTaskHooks,
+  ): Promise<SessionMutationResult>;
+  hasSessionKey?(sessionKey: string): Promise<boolean>;
+  listSessionIdsByProvider?(provider: string): Promise<string[]>;
+  pruneLibraryParts?(
+    request: LibraryPruneRequest,
+    hooks?: LibraryTaskHooks,
+  ): Promise<LibraryPruneResult>;
+  previewLibraryCleanup?(
+    request: LibraryCleanupRequest,
+    hooks?: LibraryTaskHooks,
+  ): Promise<LibraryCleanupResult>;
+  applyLibraryCleanup?(
+    request: LibraryCleanupRequest,
+    hooks?: LibraryTaskHooks,
+  ): Promise<LibraryCleanupResult>;
   searchLibrary?(request: LibrarySearchRequest): Promise<LibrarySearchResult>;
 }
 

@@ -1,0 +1,27 @@
+{
+  "name": "@archive-chat/server",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "OCV_PORT=3456 OCV_DEV_PORT_FILE=../../node_modules/.ocv-dev-port bun run --watch src/launch.ts",
+    "start": "bun run src/launch.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "bun lint",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@archive-chat/shared": "workspace:*",
+    "@elysia/openapi": "^2.0.0-rc.2",
+    "@zip.js/zip.js": "2.31.0",
+    "drizzle-orm": "0.45.4",
+    "elysia": "2.0.0-rc.13",
+    "protobufjs": "^8.8.1",
+    "tar-stream": "^3.3.0",
+    "xz-decompress": "0.2.3"
+  },
+  "devDependencies": {
+    "@types/tar-stream": "^3.1.5",
+    "drizzle-kit": "0.31.11"
+  }
+}

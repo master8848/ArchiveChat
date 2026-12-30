@@ -1,0 +1,5 @@
+[lint.rules]
+"max-lines-per-function" = ["error", { max = 120 }]
+
+[fmt]
+printWidth = 100

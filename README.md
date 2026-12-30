@@ -85,7 +85,7 @@ You can also configure via environment variables instead of CLI flags:
 
 | Variable           | Purpose                                                                                | Default                                          |
 | ------------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| `OCV_PORT`         | Server port                                                                            | `3456` (CLI), random (direct `server/launch.ts`) |
+| `OCV_PORT`         | Server port                                                                            | `3456` (CLI), random (direct `apps/server/src/launch.ts`) |
 | `OCV_VENDOR`       | Adapter/vendor (`opencode`, `opencode-v1`, `opencode-v2`, `pi`, `antigravity`, `jcode`, `claude-code`, `codex`, custom) | auto-detect                                      |
 | `OCV_SOURCE`       | Explicit source path or `kind:path`                                                     | none (discover defaults)                         |
 | `OCV_DB_PATH`      | Path to OpenCode SQLite DB                                                             | `~/.local/share/opencode/opencode.db`            |
@@ -149,7 +149,7 @@ Subagent trees are copied atomically; if any session in a tree is active/in-prog
 
 ### Standalone offline viewer
 
-`GET /standalone.html` serves a single self-contained HTML page assembled from the Vite-built React standalone viewer (`src/standalone/`), `public/styles.css`, and its bundled runtime (ZIP/tar.xz with no CDN). Drop a `.mbsksacc` file to view it completely offline. Run `bun run build` after standalone source changes so the route has fresh assets to inline.
+`GET /standalone.html` serves a single self-contained HTML page assembled from the Vite-built React standalone viewer (`apps/web/src/standalone/`), `apps/web/public/styles.css`, and its bundled runtime (ZIP/tar.xz with no CDN). Drop a `.mbsksacc` file to view it completely offline. Run `bun run build` after standalone source changes so the route has fresh assets to inline.
 
 ### Library, jobs and storage APIs
 
@@ -229,41 +229,44 @@ Each selected session is exported using the canonical document as `.json` and se
 ## How It Works
 
 ```text
-bin/cli.ts              → Composition root: flags/env, startup sources, library, server
-server/launch.ts        → Direct server entry (resolves env and starts app; opens Library)
-server/startup.ts       → Discovers default sources, opens Library, builds SourceHub
-server/app.ts           → Manual Bun.serve router/static serving with injected store + exporter
-server/routes-extensions.ts → Archive/library/jobs/lists/tags/vendor-import routes
-server/core/types.ts    → Canonical vendor-neutral model + port/domain types
-server/core/ports.ts    → SessionStore, LibraryStore, Importer, ArchiveStore ports
-server/core/registry.ts → Adapter registry, auto-detection, external adapter loading
-server/core/export.ts   → Canonical JSON/Markdown/HTML exporter
-server/core/serialize.ts→ API compatibility serializers
-server/adapters/opencode-v1.ts → OpenCode v1 SQLite read adapter
-server/adapters/opencode-v2.ts → OpenCode v2 SQLite read adapter
-server/adapters/antigravity.ts → Antigravity summaries DB + conversation DBs
-server/adapters/codecs/antigravity.ts → Versioned protobuf PayloadCodec
-server/adapters/pi.ts   → Pi JSONL session-tree adapter
-server/adapters/jcode.ts → Jcode session adapter
-server/adapters/claude-code.ts → Claude Code project JSONL adapter (sidechains, subagents, branches)
-server/adapters/codex.ts → OpenAI Codex rollout JSONL adapter
-server/adapters/archive.ts → Read-only archive/`.mbsksacc` adapter
-server/export/          → Canonical `.mbsksacc` manifest (Elysia t schema), codecs, importer, validation
-server/library/         → Drizzle schema/migrations, LibraryStore, archive/source/copy services
-server/jobs/            → Persistent job manager + SSE progress
-server/standalone/      → Inlines Vite-built standalone JS/CSS into self-contained /standalone.html
-src/                    → React 19 + TanStack Query UI source (Vite + Tailwind CSS v4)
-src/index.html          → UI source shell (Vite entry)
-src/main.tsx            → React bootstrap with QueryClientProvider
-src/standalone/         → React offline archive viewer entry, parser and styles (Vite standalone build)
-src/api/                → Fetch client + response normalizers
-src/state/vault.ts      → TanStack Query hooks, real-data mapping and mutations
-src/components/         → Archive Chat shell, reader, library/settings screens, UI primitives
-src/transcript/renderer.ts → Shared transcript rendering (main app + standalone viewer)
-public/index.html       → Built UI shell (output of Vite build)
-public/assets/          → Built UI assets (output of Vite build)
-public/standalone/index.html → Built standalone shell (inlined by the server route)
-public/styles.css       → Styles (light + dark semantic tokens)
+package.json            → Bun workspace root: Turbo scripts (dev/build/typecheck/lint/test/start)
+turbo.json              → Turbo task pipeline and cache outputs
+packages/shared/src/    → Shared appearance tokens and validation schemas (@archive-chat/shared)
+apps/server/bin/cli.ts  → Composition root: flags/env, startup sources, library, server
+apps/server/src/launch.ts → Direct server entry (resolves env and starts app; opens Library)
+apps/server/src/startup.ts → Discovers default sources, opens Library, builds SourceHub
+apps/server/src/app.ts  → Manual Bun.serve router/static serving with injected store + exporter
+apps/server/src/routes-extensions.ts → Archive/library/jobs/lists/tags/vendor-import routes
+apps/server/src/core/types.ts → Canonical vendor-neutral model + port/domain types
+apps/server/src/core/ports.ts → SessionStore, LibraryStore, Importer, ArchiveStore ports
+apps/server/src/core/registry.ts → Adapter registry, auto-detection, external adapter loading
+apps/server/src/core/export.ts → Canonical JSON/Markdown/HTML exporter
+apps/server/src/core/serialize.ts → API compatibility serializers
+apps/server/src/adapters/opencode-v1.ts → OpenCode v1 SQLite read adapter
+apps/server/src/adapters/opencode-v2.ts → OpenCode v2 SQLite read adapter
+apps/server/src/adapters/antigravity.ts → Antigravity summaries DB + conversation DBs
+apps/server/src/adapters/codecs/antigravity.ts → Versioned protobuf PayloadCodec
+apps/server/src/adapters/pi.ts → Pi JSONL session-tree adapter
+apps/server/src/adapters/jcode.ts → Jcode session adapter
+apps/server/src/adapters/claude-code.ts → Claude Code project JSONL adapter (sidechains, subagents, branches)
+apps/server/src/adapters/codex.ts → OpenAI Codex rollout JSONL adapter
+apps/server/src/adapters/archive.ts → Read-only archive/`.mbsksacc` adapter
+apps/server/src/export/ → Canonical `.mbsksacc` manifest (Elysia t schema), codecs, importer, validation
+apps/server/src/library/ → Drizzle schema/migrations, LibraryStore, archive/source/import services
+apps/server/src/jobs/   → Persistent job manager + SSE progress
+apps/server/src/standalone/ → Inlines Vite-built standalone JS/CSS into self-contained /standalone.html
+apps/web/src/           → React 19 + TanStack Query UI source (Vite + Tailwind CSS v4)
+apps/web/src/index.html → UI source shell (Vite entry)
+apps/web/src/main.tsx   → React bootstrap with QueryClientProvider
+apps/web/src/standalone/ → React offline archive viewer entry, parser and styles (Vite standalone build)
+apps/web/src/api/       → Fetch client + response normalizers
+apps/web/src/state/vault.ts → TanStack Query hooks, real-data mapping and mutations
+apps/web/src/components/ → Archive Chat shell, reader, library/settings screens, UI primitives
+apps/web/src/transcript/renderer.ts → Shared transcript rendering (main app + standalone viewer)
+apps/web/public/index.html → Built UI shell (output of Vite build, gitignored)
+apps/web/public/assets/ → Built UI assets (output of Vite build, gitignored)
+apps/web/public/standalone/index.html → Built standalone shell (inlined by the server route, gitignored)
+apps/web/public/styles.css → Styles (light + dark semantic tokens)
 ```
 
 1. `createStartupSources` discovers OpenCode, Pi, Antigravity, Jcode, Claude Code, and Codex defaults, opens each available source read-only, opens the App Library, and builds a SourceHub. An explicit `--source`/`--vendor` selects the active source.
@@ -272,7 +275,7 @@ public/styles.css       → Styles (light + dark semantic tokens)
 4. Serves the built static UI and a JSON REST API; live vendor writes and maintenance routes return `403`.
 5. All data stays local - nothing leaves your machine.
 
-Elysia v2 is intentionally contained to `server/export/manifest.ts` and `server/docs/openapi.ts`. The manifest schema uses Elysia's `t` helpers, and the OpenAPI handler serves the API documentation. The HTTP layer stays on the manual `Bun.serve`/`createHandler` router so streaming, SSE, raw asset bytes, and custom route handlers keep their tested contract without introducing a second router.
+Elysia v2 is intentionally contained to `apps/server/src/export/manifest.ts` and `apps/server/src/docs/openapi.ts`. The manifest schema uses Elysia's `t` helpers, and the OpenAPI handler serves the API documentation. The HTTP layer stays on the manual `Bun.serve`/`createHandler` router so streaming, SSE, raw asset bytes, and custom route handlers keep their tested contract without introducing a second router.
 
 ## REST API
 
@@ -301,44 +304,47 @@ Mutable operations live under the archive/library APIs: imports, tags/metadata, 
 
 ## Frontend
 
-The production UI is a React 19 + TypeScript single-page app under `src/`, styled with Tailwind CSS v4 and server state managed with TanStack Query. Vite (`vite.config.ts`, root `src`) outputs the main shell and assets into `public/` (`public/index.html` plus `public/assets/`). A second Vite config (`vite.standalone.config.ts`) builds the React offline standalone viewer (`src/standalone/`) into `public/standalone/index.html` and `public/assets/standalone-*`; the server inlines those assets for `/standalone.html`. Shared static assets stay in `public/`: `styles.css` and `vendor-icons/`.
+The production UI is a React 19 + TypeScript single-page app under `apps/web/src/`, styled with Tailwind CSS v4 and server state managed with TanStack Query. Vite (`apps/web/vite.config.ts`, root `src`) outputs the main shell and assets into `apps/web/public/` (`index.html` plus `assets/`). A second Vite config (`apps/web/vite.standalone.config.ts`) builds the React offline standalone viewer (`apps/web/src/standalone/`) into `apps/web/public/standalone/index.html` and `apps/web/public/assets/standalone-*`; the server inlines those assets for `/standalone.html`. Shared static assets stay in `apps/web/public/`: `styles.css` and `vendor-icons/`.
 
 ```bash
-bun run dev:web    # Vite dev server (port 5174; proxies /api and /openapi to the Bun server)
-bun run build      # Build main React UI and standalone viewer into public/
+# Turbo runs the Bun API server watch mode and Vite dev server together
+bun run dev
+
+bun run build      # Build main React UI and standalone viewer into apps/web/public/
 ```
 
-`bun run dev` starts both processes: the Bun API server on `localhost:3456` (or the next free port, written to `node_modules/.ocv-dev-port`) and the Vite dev server on `localhost:5174`. Open `http://localhost:5174` for the UI; the Vite proxy reads the backend port from `node_modules/.ocv-dev-port` and forwards `/api` and `/openapi` requests. The OpenAPI UI is at `http://localhost:5174/openapi` (or `http://localhost:3456/openapi`), with the spec JSON at `/openapi/json`. Aliases `/docs`, `/swagger`, `/api-docs`, and `/openapi.json` redirect there.
+`bun run dev` starts both processes: the Bun API server on `localhost:3456` (or the next free port, written to `node_modules/.ocv-dev-port`) and the Vite dev server on `localhost:5174`. Open `http://localhost:5174` for the UI; the Vite proxy reads the backend port from `node_modules/.ocv-dev-port` and forwards `/api` and `/openapi` requests. To run only one side, use `cd apps/server && bun run dev` or `cd apps/web && bun run dev`. The OpenAPI UI is at `http://localhost:5174/openapi` (or `http://localhost:3456/openapi`), with the spec JSON at `/openapi/json`. Aliases `/docs`, `/swagger`, `/api-docs`, and `/openapi.json` redirect there.
 
-The UI is client-side rendered with React and TanStack Query; fetch calls and normalization live in `src/api/`, query hooks and real-data mapping in `src/state/vault.ts`, screens in `src/components/`, and transcript rendering in `src/transcript/renderer.ts`. `bun run typecheck` type-checks both the server and the frontend (`tsconfig.frontend.json`).
+The UI is client-side rendered with React and TanStack Query; fetch calls and normalization live in `apps/web/src/api/`, query hooks and real-data mapping in `apps/web/src/state/vault.ts`, screens in `apps/web/src/components/`, and transcript rendering in `apps/web/src/transcript/renderer.ts`. `bun run typecheck` runs `tsc --noEmit` in each workspace package.
 
 ## Development
 
 ```bash
-# Server watch mode (auto-reloads on changes)
+# Turbo runs API server watch mode and Vite dev server together
 bun run dev
-
-# Vite frontend dev server (proxies API to :3456)
-bun run dev:web
 
 # Production server
 bun run start
 
-# Build the React frontend and standalone viewer into public/
+# Run only one side when needed
+cd apps/server && bun run dev
+cd apps/web && bun run dev
+
+# Build the React frontend and standalone viewer into apps/web/public/
 bun run build
 
-# Type check server + frontend
+# Type check shared, server, and web packages
 bun run typecheck
 
-# Lint and format (not yet at a clean baseline)
+# Lint (shared/server 120-line function limit, web 250) and format
 bun run lint
 bun run format:check
 
-# Run tests
-bun test
+# Run server + web test suites through Turbo
+bun run test
 ```
 
-CI (`.github/workflows/ci.yml`) runs `bun run typecheck`, `bun test`, and `bun run build` on pushes to `main` and on pull requests.
+The repository is a Bun workspace root with `apps/server`, `apps/web`, and `packages/shared`, orchestrated by Turborepo (`turbo.json`). Each package has its own `tsconfig.json` and `bunfig.toml` (including lint thresholds and test preload).
 
 ## Releasing
 
@@ -349,7 +355,7 @@ This repo uses **npm Trusted Publishing (OIDC)** and is fully automated with [re
 1. **Commit with Conventional Commits** - Use `feat:`, `fix:`, `chore:`, `refactor:`, `docs:`, `perf:`, or `BREAKING CHANGE:` in your commit messages.
 2. **Merge to `main`** - release-please automatically opens (or updates) a **Release PR** that bumps `package.json`, updates `CHANGELOG.md`, and prepares the next semantic version.
 3. **Merge the Release PR** - release-please creates a GitHub Release and pushes the version tag (`vX.Y.Z`).
-4. **Auto-publish to npm** - `.github/workflows/publish.yml` triggers on `release: published` and runs `bun run typecheck`, `bun run build`, `bun test`, and `npm publish --provenance --access public`.
+4. **Auto-publish to npm** - `.github/workflows/publish.yml` triggers on `release: published` and runs `bun run typecheck`, `bun run build`, `bun run test`, and `npm publish --provenance --access public`.
 
 No manual tag pushing is required for normal releases.
 
@@ -368,11 +374,11 @@ git push origin v1.4.0
 
 ## Adapters
 
-Adapters implement the `SessionStore` port from `server/core/types.ts` and register an `AdapterDefinition` (vendor id, label, optional aliases, optional `detect(source)`, and `open(context)`). Built-in adapters live in `server/adapters/` and are registered in `server/adapters/index.ts`.
+Adapters implement the `SessionStore` port from `apps/server/src/core/types.ts` and register an `AdapterDefinition` (vendor id, label, optional aliases, optional `detect(source)`, and `open(context)`). Built-in adapters live in `apps/server/src/adapters/` and are registered in `apps/server/src/adapters/index.ts`.
 
 To add a vendor without touching routes, frontend, or core:
 
-1. Create `server/adapters/my-vendor.ts` exporting an `AdapterDefinition`.
+1. Create `apps/server/src/adapters/my-vendor.ts` exporting an `AdapterDefinition`.
 2. Implement a `SessionStore` with canonical `Project`/`Session`/`Message`/`Part` data and a `capabilities` object.
 3. Register it in `createDefaultRegistry()` (built-in), or drop a `.js`/`.mjs` module default-exporting an `AdapterDefinition` into a directory passed via `--adapters-dir` / `OCV_ADAPTERS_DIR`.
 4. Optionally isolate binary/encoded payloads behind a versioned `PayloadCodec`.
@@ -385,7 +391,7 @@ External adapters are loaded dynamically at startup. Capability flags automatica
 
 1. Fork the repo and create a feature branch.
 2. Run `bun run dev` while developing.
-3. Run `bun run typecheck` and `bun test` before opening your PR.
+3. Run `bun run typecheck`, `bun run test`, and `bun run lint` before opening your PR.
 4. Keep PRs focused and clearly describe what changed and why.
 
 Questions, ideas, or bug reports are welcome - open an issue at [github.com/master8848/ArchiveChat/issues](https://github.com/master8848/ArchiveChat/issues).

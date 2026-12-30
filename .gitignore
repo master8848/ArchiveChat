@@ -1,5 +1,6 @@
 node_modules/
 .opencode/
+.turbo/
 *.log
 .DS_Store
 
@@ -7,6 +8,6 @@ media/
 
 reference/
 
-public/assets/
-public/standalone/
-public/index.html
+apps/web/public/assets/
+apps/web/public/standalone/
+apps/web/public/index.html

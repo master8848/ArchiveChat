@@ -33,5 +33,5 @@ jobs:
           package-manager-cache: false # never use caching in release builds
 
       - run: bun run build
-      - run: bun test
+      - run: bun run test
       - run: npm publish --provenance --access public

@@ -1,90 +1,35 @@
 {
-  "name": "archive-chat",
+  "name": "archive-chat-monorepo",
   "version": "0.0.1",
+  "private": true,
   "type": "module",
+  "packageManager": "bun@1.5.0",
   "description": "Local-first archive and cleaner for AI agent chats: browse, export, and compress session logs into a portable format by stripping tool calls, reasoning traces, and other bulky payloads.",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
-    "dev": "bun run --parallel --no-orphans dev:server dev:web",
-    "dev:server": "OCV_PORT=3456 OCV_DEV_PORT_FILE=node_modules/.ocv-dev-port bun run --watch server/launch.ts",
-    "start": "bun run server/launch.ts",
-    "serve": "bun run server/launch.ts",
-    "typecheck": "bun check && tsc -p tsconfig.frontend.json --noEmit",
-    "lint": "bun lint --ignore-pattern 'public/**'",
-    "lint:fix": "bun lint --fix --ignore-pattern 'public/**'",
-    "lint:shadcn": "bun lint --no-script src",
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "start": "bun apps/server/bin/cli.ts",
     "format": "bun fmt",
-    "format:check": "bun fmt --check",
-    "prepublishOnly": "bun run typecheck && bun test && bun run build",
-    "test": "bun test",
-    "clean:web": "bun -e \"import { rmSync } from 'node:fs'; rmSync('public/assets', { recursive: true, force: true }); rmSync('public/standalone', { recursive: true, force: true });\"",
-    "build": "bun run clean:web && vite build && vite build --config vite.standalone.config.ts",
-    "dev:web": "vite"
+    "format:check": "bun fmt --check"
   },
   "devDependencies": {
-    "@happy-dom/global-registrator": "^21.0.4",
     "@shadcn/lint": "^0.2.5",
-    "@tailwindcss/vite": "^4.3.5",
-    "@testing-library/dom": "^10.4.2",
-    "@testing-library/react": "^16.3.3",
-    "@testing-library/user-event": "^14.6.15",
     "@types/bun": "^1.4.3",
     "@types/node": "^26.6.5",
-    "@types/react": "^19.3.4",
-    "@types/react-dom": "^19.3.0",
-    "@types/tar-stream": "^3.1.5",
-    "@vitejs/plugin-react": "^6.4.0",
     "bun-types": "1.4.3",
-    "drizzle-kit": "0.31.11",
-    "happy-dom": "^21.0.4",
-    "shadcn": "^4.24.1",
-    "tailwindcss": "^4.3.5",
-    "tw-animate-css": "^1.5.0",
-    "typescript": "^7.1.2",
-    "vite": "^8.4.6"
-  },
-  "dependencies": {
-    "@base-ui/react": "^1.10.0",
-    "@elysia/openapi": "^2.0.0-rc.2",
-    "@shadcn/react": "^0.3.1",
-    "@streamdown/code": "^2.0.2",
-    "@streamdown/math": "^1.1.0",
-    "@tanstack/react-form": "^1.33.6",
-    "@tanstack/react-query": "^5.109.0",
-    "@tanstack/react-router": "^1.172.1",
-    "@tanstack/react-virtual": "^3.15.5",
-    "@zip.js/zip.js": "2.31.0",
-    "class-variance-authority": "^0.7.1",
-    "cmdk": "^1.1.1",
-    "cn": "^0.5.2",
-    "date-fns": "^4.4.0",
-    "downshift": "^9.7.7",
-    "drizzle-orm": "0.45.4",
-    "elysia": "2.0.0-rc.13",
-    "katex": "^0.19.5",
-    "lucide-react": "^1.96.0",
-    "protobufjs": "^8.8.1",
-    "react": "^19.3.1",
-    "react-day-picker": "^10.0.3",
-    "react-dom": "^19.3.1",
-    "react-dropzone": "^20.2.3",
-    "sonner": "^2.0.8",
-    "streamdown": "^2.8.4",
-    "tar-stream": "^3.3.0",
-    "typebox": "^1.4.13",
-    "xz-decompress": "0.2.3"
+    "turbo": "^2.11.18",
+    "typescript": "^7.1.2"
   },
   "patchedDependencies": {
     "@elysia/openapi@2.0.0-rc.2": "patches/@elysia%2Fopenapi@2.0.0-rc.2.patch"
   },
-  "bin": {
-    "archive-chat": "bin/cli.js"
-  },
-  "files": [
-    "bin/",
-    "public/",
-    "server/",
-    "shared/"
-  ],
   "keywords": [
     "ai-chat-archive",
     "chat-transcript-archiver",
@@ -111,8 +56,5 @@
   },
   "engines": {
     "bun": ">=1.5.0"
-  },
-  "publishConfig": {
-    "access": "public"
   }
 }

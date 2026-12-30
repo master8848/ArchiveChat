@@ -1,17 +1,14 @@
 # Archive Chat
 
-[![npm](https://img.shields.io/npm/v/archive-chat.svg)](https://www.npmjs.com/package/archive-chat)
-[![license](https://img.shields.io/npm/l/archive-chat.svg)](LICENSE)
+[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A local web GUI to **browse, search, archive, and export** AI coding sessions from multiple vendors and sources. It supports [OpenCode](https://opencode.ai) SQLite databases (v1 and v2 schemas), Antigravity CLI storage, and Pi coding-agent JSONL session trees, with an extensible adapter system for future vendors. Live vendor sources are always opened read-only; an app-owned Library stores imported archives, cleanup presets, collection policies, and verified Move/Evict packs. Everything stays entirely on your machine.
+A local-first web GUI to **archive, browse, search, export, and clean** AI agent chats. It ships with adapters for [OpenCode](https://opencode.ai) SQLite databases (v1 and v2 schemas), Antigravity CLI storage, and Pi coding-agent JSONL session trees, and the adapter system is designed to grow to more sources, including web chat exports. Cleanup presets strip tool calls, reasoning traces, and other bulky payloads so transcripts stay small and portable. Live sources are always opened read-only; an app-owned Library stores imported archives, cleanup presets, collection policies, and verified Move/Evict packs. Everything stays entirely on your machine.
 
-Runs with a single command:
+Runs with one command after cloning:
 
 ```bash
-bunx archive-chat
+bun install && bun run start
 ```
-
-> Available on npm: [`archive-chat`](https://www.npmjs.com/package/archive-chat).
 
 ## Features
 
@@ -31,7 +28,7 @@ bunx archive-chat
 - **Reusable cleanup presets** - Versioned filters for tool-call summaries/drops, reasoning removal, subagent transcript collapse and asset GC, with before/after size and count previews. Transforms are recorded in `manifest.json`.
 - **Collection policies** - Save reusable rules (cleanup rules plus scope, profile, retention, and backup options) and run them on demand with preflight preview, dry run, or async jobs.
 - **Safe Move / Evict** - Move selected session trees from a supporting vendor into the Library: preflight (activity + age-by-last-activity policies), raw backup pack, cleaned import, verification, commit, vendor eviction, audit log and retention. Projects are never deleted; partial failures are recorded per session. Adapters without safe eviction expose Import/Copy only.
-- **Dark mode** - System/light/dark theme toggle persisted locally, with matching dark tokens for transcript, diffs and modals.
+- **Theme and accent** - Independent neutral surface themes (light/dark) and six poppy, low-glare accent colors, persisted locally and in App Library preferences.
 
 ## Requirements
 
@@ -42,7 +39,7 @@ bunx archive-chat
 
 ```bash
 # Run and auto-open in your browser
-bunx archive-chat
+bun run start
 ```
 
 The app will open at `http://localhost:3456` by default. With no flags it discovers the default OpenCode (`~/.local/share/opencode/opencode.db`), Pi (`~/.pi/agent/sessions`), and Antigravity (`~/.gemini/antigravity-cli`) sources when present and opens them read-only alongside the App Library. The first available default source becomes active (the Library when none exist); pick another source in the header.
@@ -51,26 +48,26 @@ The app will open at `http://localhost:3456` by default. With no flags it discov
 
 ```bash
 # Custom port
-bunx archive-chat -p 8080
+bun run start -- -p 8080
 
 # Custom OpenCode database path
-bunx archive-chat --db /path/to/opencode.db
+bun run start -- --db /path/to/opencode.db
 
 # Explicit OpenCode schema selection
-bunx archive-chat --vendor opencode-v1 --db /path/to/opencode.db
-bunx archive-chat --schema v2 --db /path/to/opencode.db
+bun run start -- --vendor opencode-v1 --db /path/to/opencode.db
+bun run start -- --schema v2 --db /path/to/opencode.db
 
 # Pi coding agent sessions
-bunx archive-chat --vendor pi --source ~/.pi/agent/sessions
+bun run start -- --vendor pi --source ~/.pi/agent/sessions
 
 # Antigravity CLI conversations
-bunx archive-chat --vendor antigravity --source ~/.gemini/antigravity-cli
+bun run start -- --vendor antigravity --source ~/.gemini/antigravity-cli
 
 # Use a custom Library directory
-bunx archive-chat --library-dir ~/.local/share/legacy-chats
+bun run start -- --library-dir ~/.local/share/legacy-chats
 
 # Don't auto-open the browser
-bunx archive-chat --no-open
+bun run start -- --no-open
 ```
 
 `--source` accepts a plain path or `kind:path` where kind is `sqlite`, `directory`, `jsonl-dir`, or `custom`. Without `--vendor`, the source shape is auto-detected. An explicit `--source`/`--vendor` selects the active source while discovered defaults remain available in the source switcher.
@@ -438,11 +435,13 @@ Mutable operations live under the archive/library APIs: imports, tags/metadata, 
 The production UI is a React 19 + TypeScript single-page app under `src/`, styled with Tailwind CSS v4 and server state managed with TanStack Query. Vite (`vite.config.ts`, root `src`) outputs the main shell and assets into `public/` (`public/index.html` plus `public/assets/`). A second Vite config (`vite.standalone.config.ts`) builds the React offline standalone viewer (`src/standalone/`) into `public/standalone/index.html` and `public/assets/standalone-*`; the server inlines those assets for `/standalone.html`. Shared static assets stay in `public/`: `plugin-api.js`, `styles.css`, and `plugins/`.
 
 ```bash
-bun run dev:web    # Vite dev server (port 5174; proxies /api and /plugins to :3456)
+bun run dev:web    # Vite dev server (port 5174; proxies /api, /plugins, /openapi to the Bun server)
 bun run build      # Build main React UI and standalone viewer into public/
 ```
 
-The Vite dev server expects the Bun API server (`bun run dev` or `bun run start`) on `localhost:3456`. The UI is client-side rendered with React and TanStack Query; fetch calls and normalization live in `src/api/`, query hooks and real-data mapping in `src/state/vault.ts`, screens in `src/components/`, and transcript rendering in `src/transcript/renderer.ts`. `bun run typecheck` type-checks both the server and the frontend (`tsconfig.frontend.json`).
+`bun run dev` starts both processes: the Bun API server on `localhost:3456` (or the next free port, written to `node_modules/.ocv-dev-port`) and the Vite dev server on `localhost:5174`. Open `http://localhost:5174` for the UI; the Vite proxy reads the backend port from `node_modules/.ocv-dev-port` and forwards `/api`, `/plugins`, and `/openapi` requests. The OpenAPI UI is at `http://localhost:5174/openapi` (or `http://localhost:3456/openapi`), with the spec JSON at `/openapi/json`. Aliases `/docs`, `/swagger`, `/api-docs`, and `/openapi.json` redirect there.
+
+The UI is client-side rendered with React and TanStack Query; fetch calls and normalization live in `src/api/`, query hooks and real-data mapping in `src/state/vault.ts`, screens in `src/components/`, and transcript rendering in `src/transcript/renderer.ts`. `bun run typecheck` type-checks both the server and the frontend (`tsconfig.frontend.json`).
 
 ## Development
 
@@ -518,7 +517,7 @@ Questions, ideas, or bug reports are welcome - open an issue at [github.com/mast
 
 ## Credits
 
-Maintained by [master8848](https://github.com/master8848). Based on [opencode-viewer-extender](https://github.com/homescriptone/opencode-viewer-extended) by homescriptone Solutions Ltd, built on [opencode-viewer](https://github.com/leeweisern/opencode-viewer) by [leeweisern](https://github.com/leeweisern) - thank you.
+Maintained by [master8848](https://github.com/master8848). Based on [opencode-viewer-extended](https://github.com/homescriptone/opencode-viewer-extended) by homescriptone Solutions Ltd, built on [opencode-viewer](https://github.com/leeweisern/opencode-viewer) by [leeweisern](https://github.com/leeweisern) - thank you.
 
 ## License
 

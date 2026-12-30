@@ -9,7 +9,7 @@ Multi-vendor Session Viewer - a local web GUI for browsing, searching, archiving
 - **Runtime**: [Bun](https://bun.sh) (required - uses `bun:sqlite`)
 - **Server**: `server/` - `app.ts` (manual `Bun.serve` router + REST API), `routes-extensions.ts` (archive/library/cleanup/move/jobs/SSE/retention/collection-policy routes), `startup.ts` (default source discovery + Library + SourceHub), `core/` (canonical types, ports, registry, export, serializers), `adapters/` (vendor adapters), `export/` (`.mbsksacc` manifest/codecs/importer/validation), `cleanup/`, `library/` (Drizzle schema/migrations + services), `jobs/`, `standalone/`
 - **Library storage**: SQLite via Drizzle ORM + checked-in migrations under `server/library/migrations/`; default path `~/.local/share/legacy-chats/library.sqlite` (`XDG_DATA_HOME` respected, `OCV_LIBRARY_PATH` / `--library-dir` override)
-- **Frontend**: `src/` - SolidJS + TypeScript SPA built with Vite into `public/` (`public/index.html`, `public/assets/`); Solid standalone archive viewer in `src/standalone/` built by `vite.standalone.config.ts` and inlined server-side for `/standalone.html`; shared static assets in `public/` (`plugin-api.js`, `styles.css`, `plugins/`)
+- **Frontend**: `src/` - React 19 + TypeScript SPA styled with Tailwind CSS v4 and server state via TanStack Query, built with Vite into `public/` (`public/index.html`, `public/assets/`); React standalone archive viewer in `src/standalone/` built by `vite.standalone.config.ts` and inlined server-side for `/standalone.html`; shared static assets in `public/` (`plugin-api.js`, `styles.css`, `plugins/`)
 - **Validation schema**: `elysia` v2 (`2.0.0-rc.13`) is contained to `server/export/manifest.ts` for `t` schema definitions and JSON Schema export; `validateManifest` performs explicit fail-soft runtime checks and throws `StoreError(400)`. The HTTP router remains manual.
 - **CLI**: `bin/cli.ts` - composition root / entry point for `bunx opencode-viewer-extender`
 
@@ -49,12 +49,11 @@ Multi-vendor Session Viewer - a local web GUI for browsing, searching, archiving
 | `server/jobs/service.ts`                     | Persistent job manager + SSE progress                                                             |
 | `server/standalone/`                         | Inlines Vite-built standalone JS/CSS into self-contained `/standalone.html`                       |
 | `server/database.ts`                         | Compatibility re-export shim for shared utilities (no DB side effects)                            |
-| `src/`                                       | SolidJS + TypeScript frontend source (`main.tsx`, `api/`, `state/`, `components/`, `transcript/`, `standalone/`) |
+| `src/`                                       | React + TypeScript frontend source (`main.tsx`, `api/`, `state/vault.ts`, `components/`, `types/vault.ts`, `transcript/`, `standalone/`) |
 | `vite.config.ts`, `vite.standalone.config.ts`, `tsconfig.frontend.json` | Main and standalone Vite builds (root `src`, output `public/`) and frontend TS config |
 | `drizzle.config.ts`                          | Drizzle Kit config for Library migrations                                                         |
 | `public/index.html`, `public/assets/`        | Built frontend output (from Vite)                                                                 |
 | `public/plugin-api.js`                       | Plugin registry (`window.OCV`) + ZIP helper                                                       |
-| `public/transcript-renderer.js`              | Legacy UMD transcript renderer mirror (Solid app and standalone use `src/transcript/renderer.ts`)  |
 | `public/standalone/index.html`               | Built standalone viewer shell (Vite output, inlined by `/standalone.html`)                        |
 | `public/styles.css`                          | Design system styles (light + dark tokens)                                                        |
 | `public/plugins/*.js`                        | Drop-in plugins (discovered at startup)                                                           |
@@ -75,8 +74,8 @@ server/cleanup/               → Cleanup rules engine
 server/library/               → Drizzle schema/migrations, LibraryStore, archive/source/move/collection services
 server/jobs/                  → Persistent job manager + SSE
 server/standalone/            → Inlines Vite-built standalone assets into `/standalone.html`
-src/                          → SolidJS + TypeScript UI source (Vite)
-src/standalone/               → Solid offline archive viewer (separate Vite build)
+src/                          → React + TypeScript ChatVault UI source (Vite, Tailwind, TanStack Query)
+src/standalone/               → React offline archive viewer (separate Vite build)
 public/                       → Built UI output + shared static assets/plugins
 ```
 
@@ -142,27 +141,26 @@ Mutable routes are the archive/library/Move/Evict endpoints listed above. They r
 
 ## Frontend
 
-- **Source**: `src/` - SolidJS + TypeScript SPA (`main.tsx`, `api/`, `state/`, `components/`, `transcript/`) plus the Solid offline viewer in `src/standalone/`. Vite (`vite.config.ts`, root `src`) builds production output into `public/` (`public/index.html`, `public/assets/`). `vite.standalone.config.ts` builds the standalone viewer into `public/standalone/index.html` and `public/assets/standalone-*`, which `server/standalone/` inlines for `/standalone.html`. Shared static assets stay in `public/`: `plugin-api.js`, `styles.css`, `plugins/`.
+- **Source**: `src/` - React 19 + TypeScript ChatVault-style SPA (`main.tsx`, `api/`, `state/vault.ts`, `components/{layout,screens,ui,library}/`, `types/vault.ts`, `transcript/`) plus the React offline viewer in `src/standalone/`. Tailwind CSS v4 provides styling from `src/index.css` design tokens. Vite (`vite.config.ts`, root `src`) builds production output into `public/` (`public/index.html`, `public/assets/`). `vite.standalone.config.ts` builds the standalone viewer into `public/standalone/index.html` and `public/assets/standalone-*`, which `server/standalone/` inlines for `/standalone.html`. Shared static assets stay in `public/`: `plugin-api.js`, `styles.css`, `plugins/`.
 - **Scripts**: `bun run build` (main + standalone Vite builds), `bun run dev:web` (Vite dev server on port 5174, proxying `/api` and `/plugins` to `localhost:3456`).
-- **Three-panel layout**: projects (left), sessions (middle), messages+tool calls (right).
-- **Client-side state** via Solid signals for sources, projects, sessions, selection, search, jobs, metadata, plugins, and theme.
+- **ChatVault workspace**: collapsible source/project sidebar, chat list with filter toolbar, message reader with inspector, lists, import/library, storage, settings, trash, export, and command palette.
+- **Server state** via TanStack Query hooks in `src/state/vault.ts` (config/sources, projects, sessions, session detail and metadata, server search, and mutation cache invalidation); UI-only state lives in React state.
 - **Plugin-aware**: loads shared `plugin-api.js`; plugins extend rendering, exports, actions, and bulk operations. Plugins cannot write to live vendor sources.
 
 ## Design System
 
-Uses the Koomi KB Redesign design language:
+Uses the ChatVault design language from the reference React design:
 
-- **Fonts**: Geist + Geist Mono (Google Fonts)
-- **Palette**: Warm cream (`#fbfaf7` bg, `#f5f4f0` surfaces, `#e8e6df` borders)
-- **Accent**: Teal via `oklch(0.62 0.11 185)`
-- **CSS variables**: `--bg`, `--surface`, `--ink`, `--hair`, `--accent`, `--font-sans`, `--font-mono`
+- **Fonts**: Plus Jakarta Sans (display), DM Sans (body), JetBrains Mono (code)
+- **Palette**: dark and light themes via `--cv-canvas`, `--cv-surface`, `--cv-surface-tonal`, `--cv-border`, `--cv-ink`, `--cv-accent`, `--cv-live`, `--cv-warn`, `--cv-danger`
+- **Styling**: Tailwind CSS v4 utilities plus semantic `--cv-*` CSS variables in `src/index.css`
 
 ## Running & Commands
 
 ```bash
 bun run dev            # Server dev mode with watch (server/launch.ts)
 bun run start          # Production server (server/launch.ts)
-bun run build          # Build SolidJS frontend and standalone viewer (src/ → public/)
+bun run build          # Build React frontend and standalone viewer (src/ → public/)
 bun run dev:web        # Vite frontend dev server (port 5174, proxies API)
 bun run typecheck      # bun check + tsc -p tsconfig.frontend.json --noEmit
 bun test               # bun:test suite
@@ -177,7 +175,7 @@ bunx @homescriptone/opencode-viewer-extender   # CLI (port 3456, auto-opens brow
 
 ## Conventions
 
-- **Dependencies**: avoid adding new dependencies; existing ones are Bun built-ins plus Drizzle ORM, Elysia schemas (manifest only), SolidJS/Vite (frontend), and small codec/rendering libraries already in `package.json`. Do not introduce a second HTTP framework or new vendor branches in routes/core.
+- **Dependencies**: avoid adding new dependencies; existing ones are Bun built-ins plus Drizzle ORM, Elysia schemas (manifest only), React 19 / TanStack Query / Tailwind CSS v4 / Vite (frontend), lucide-react icons, and small codec/rendering libraries already in `package.json`. Do not introduce a second HTTP framework or new vendor branches in routes/core.
 - **Keep minimal** - avoid splitting files unless necessary or clearly beneficial.
 - **Use prepared statements** for all SQL queries (never string-concatenate user input into SQL).
 - **Separation of concerns**: adapters own storage access/codecs; `server/core/` owns canonical types/ports/export; `server/library/` owns Library schema/services; `server/app.ts` + `routes-extensions.ts` own HTTP routing/static serving with injected dependencies; `src/` owns the UI.

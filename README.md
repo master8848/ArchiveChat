@@ -209,7 +209,7 @@ A clear/evict example for an older-session sweep:
 
 ### Standalone offline viewer
 
-`GET /standalone.html` serves a single self-contained HTML page assembled from the Vite-built Solid standalone viewer (`src/standalone/`), `public/styles.css`, and its bundled runtime (ZIP/tar.xz with no CDN). Drop a `.mbsksacc` file to view it completely offline. Run `bun run build` after standalone source changes so the route has fresh assets to inline.
+`GET /standalone.html` serves a single self-contained HTML page assembled from the Vite-built React standalone viewer (`src/standalone/`), `public/styles.css`, and its bundled runtime (ZIP/tar.xz with no CDN). Drop a `.mbsksacc` file to view it completely offline. Run `bun run build` after standalone source changes so the route has fresh assets to inline.
 
 ### Library, jobs, presets and retention APIs
 
@@ -379,18 +379,17 @@ server/library/         → Drizzle schema/migrations, LibraryStore, archive/sou
 server/library/collection-service.ts → Copy-mode collection preflight/import
 server/jobs/            → Persistent job manager + SSE progress
 server/standalone/      → Inlines Vite-built standalone JS/CSS into self-contained /standalone.html
-src/                    → SolidJS + TypeScript UI source (Vite)
+src/                    → React 19 + TanStack Query UI source (Vite + Tailwind CSS v4)
 src/index.html          → UI source shell (Vite entry)
-src/main.tsx            → SolidJS bootstrap
-src/standalone/         → Solid offline archive viewer entry, parser and styles (Vite standalone build)
+src/main.tsx            → React bootstrap with QueryClientProvider
+src/standalone/         → React offline archive viewer entry, parser and styles (Vite standalone build)
 src/api/                → Fetch client + response normalizers
-src/state/store.ts      → Solid signals for sources, projects, sessions, jobs, metadata
-src/components/         → Projects, sessions, messages, virtual list
-src/transcript/renderer.ts → Shared transcript rendering (Solid app + standalone viewer)
+src/state/vault.ts      → TanStack Query hooks, real-data mapping and mutations
+src/components/         → ChatVault shell, reader, library/settings screens, UI primitives
+src/transcript/renderer.ts → Shared transcript rendering (main app + standalone viewer)
 public/index.html       → Built UI shell (output of Vite build)
 public/assets/          → Built UI assets (output of Vite build)
 public/standalone/index.html → Built standalone shell (inlined by the server route)
-public/transcript-renderer.js → Legacy UMD transcript renderer mirror
 public/plugin-api.js    → window.OCV plugin registry (+ ZIP helper)
 public/plugins/*.js     → Drop-in plugins
 public/styles.css       → Styles (light + dark semantic tokens)
@@ -434,14 +433,14 @@ Mutable operations live under the archive/library APIs: imports, tags/metadata, 
 
 ## Frontend
 
-The production UI is a SolidJS + TypeScript single-page app under `src/`. Vite (`vite.config.ts`, root `src`) outputs the main shell and assets into `public/` (`public/index.html` plus `public/assets/`). A second Vite config (`vite.standalone.config.ts`) builds the Solid offline standalone viewer (`src/standalone/`) into `public/standalone/index.html` and `public/assets/standalone-*`; the server inlines those assets for `/standalone.html`. Shared static assets stay in `public/`: `plugin-api.js`, `styles.css`, and `plugins/`.
+The production UI is a React 19 + TypeScript single-page app under `src/`, styled with Tailwind CSS v4 and server state managed with TanStack Query. Vite (`vite.config.ts`, root `src`) outputs the main shell and assets into `public/` (`public/index.html` plus `public/assets/`). A second Vite config (`vite.standalone.config.ts`) builds the React offline standalone viewer (`src/standalone/`) into `public/standalone/index.html` and `public/assets/standalone-*`; the server inlines those assets for `/standalone.html`. Shared static assets stay in `public/`: `plugin-api.js`, `styles.css`, and `plugins/`.
 
 ```bash
 bun run dev:web    # Vite dev server (port 5174; proxies /api and /plugins to :3456)
-bun run build      # Build main Solid UI and standalone viewer into public/
+bun run build      # Build main React UI and standalone viewer into public/
 ```
 
-The Vite dev server expects the Bun API server (`bun run dev` or `bun run start`) on `localhost:3456`. The UI is client-side rendered with Solid signals; fetch calls and normalization live in `src/api/`, shared state in `src/state/store.ts`, panels in `src/components/`, and transcript rendering in `src/transcript/renderer.ts`. `bun run typecheck` type-checks both the server and the frontend (`tsconfig.frontend.json`).
+The Vite dev server expects the Bun API server (`bun run dev` or `bun run start`) on `localhost:3456`. The UI is client-side rendered with React and TanStack Query; fetch calls and normalization live in `src/api/`, query hooks and real-data mapping in `src/state/vault.ts`, screens in `src/components/`, and transcript rendering in `src/transcript/renderer.ts`. `bun run typecheck` type-checks both the server and the frontend (`tsconfig.frontend.json`).
 
 ## Development
 
@@ -455,7 +454,7 @@ bun run dev:web
 # Production server
 bun run start
 
-# Build the SolidJS frontend and standalone viewer into public/
+# Build the React frontend and standalone viewer into public/
 bun run build
 
 # Type check server + frontend

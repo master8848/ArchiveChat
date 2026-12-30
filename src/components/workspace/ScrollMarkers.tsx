@@ -37,7 +37,9 @@ export function ScrollMarkers({
   const { scrollToMessage } = useMessageScroller();
   const [measured, setMeasured] = useState<Marker[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const markers = entries ?? measured;
+  const markers = (entries ?? measured).filter(
+    (marker) => marker.role === 'user'
+  );
   const markersRef = useRef<Marker[]>(markers);
   markersRef.current = markers;
 

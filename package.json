@@ -92,7 +92,8 @@
     "chat-archive",
     "local-first",
     "session-cleanup",
-    "data-cleanup"
+    "data-cleanup",
+    "claude-code"
   ],
   "author": "master8848",
   "license": "MIT",

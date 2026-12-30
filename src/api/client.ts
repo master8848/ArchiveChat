@@ -701,6 +701,10 @@ export async function retryJob(id: string): Promise<any> {
   return fetchJson(`/api/jobs/${encodeURIComponent(id)}/retry`, jsonBody("POST", {}));
 }
 
+export async function settleJob(id: string): Promise<any> {
+  return fetchJson(`/api/jobs/${encodeURIComponent(id)}/settle`, jsonBody("POST", {}));
+}
+
 export function jobsEventsUrl(): string {
   return "/api/jobs/events";
 }

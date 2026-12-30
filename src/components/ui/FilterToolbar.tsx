@@ -22,13 +22,21 @@ import type {
   SourcePlatform,
   TagMatchMode,
 } from '../../types/vault';
-import { formatFilterQuerySummary, SOURCE_LABELS, SOURCE_SLUG } from '../../utils/format';
+import {
+  formatFilterQuerySummary,
+  isFilterDraftText,
+  SOURCE_LABELS,
+  SOURCE_SLUG,
+} from '../../utils/format';
+import { TooltipHint } from './tooltip';
+import { useDebouncedValue } from '../../utils/debounce';
 import { Button } from './button';
 import { Calendar } from './calendar';
 import { FilterSearchInput } from './FilterSearchInput';
 import { Input } from './input';
 import { Popover, PopoverContent, PopoverTrigger } from './popover';
 import { SavedSearchesMenu } from './SavedSearchesMenu';
+import { SourceIcon } from './source-icon';
 
 type FilterTab = 'tags' | 'date' | 'source' | 'search';
 type DatePreset = 'all' | '7d' | '30d' | 'old30' | 'old90';
@@ -193,7 +201,7 @@ function FilterTagsTab({
                 <span
                   className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
                     isInc
-                      ? 'border-[var(--cv-accent)] bg-[var(--cv-accent)] text-white'
+                      ? 'border-[var(--cv-accent)] bg-[var(--cv-accent)] text-[var(--cv-on-accent)]'
                       : 'border-[var(--cv-border-strong)] bg-[var(--cv-surface)]'
                   }`}
                 >
@@ -211,9 +219,9 @@ function FilterTagsTab({
                 <span className="font-mono text-[10px] tabular-nums text-[var(--cv-ink-subtle)]">
                   {count}
                 </span>
+                <TooltipHint content={isExc ? `Stop excluding #${tag}` : `Exclude #${tag}`}>
                 <Button variant="ghost" size="xs"
                   type="button"
-                  title={isExc ? `Stop excluding #${tag}` : `Exclude #${tag}`}
                   onClick={() => {
                     if (isExc) {
                       onRemoveTokenByMatch('excludeTag', tag);
@@ -230,6 +238,7 @@ function FilterTagsTab({
                 >
                   <Minus className="h-3 w-3" />
                 </Button>
+                </TooltipHint>
               </div>
             </div>
           );
@@ -441,12 +450,13 @@ function FilterSourcesTab({
               <span
                 className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
                   checked
-                    ? 'border-[var(--cv-accent)] bg-[var(--cv-accent)] text-white'
+                    ? 'border-[var(--cv-accent)] bg-[var(--cv-accent)] text-[var(--cv-on-accent)]'
                     : 'border-[var(--cv-border-strong)] bg-[var(--cv-surface)]'
                 }`}
               >
                 {checked && <Check className="h-2.5 w-2.5" />}
               </span>
+              <SourceIcon source={src} className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate text-[var(--cv-ink)]">{SOURCE_LABELS[src]}</span>
             </span>
             <span className="font-mono text-[10px] tabular-nums text-[var(--cv-ink-subtle)]">
@@ -686,12 +696,12 @@ function ActiveFilterStrip({
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
       {tokens.map((tok, idx) => (
+        <TooltipHint key={`${tok.key}-${tok.value}-${idx}`} content="Click to remove filter">
         <Button variant="outline" size="xs"
           key={`${tok.key}-${tok.value}-${idx}`}
           type="button"
           onClick={() => onRemoveToken(idx)}
           data-testid={`filter-token-${tok.key}-${tok.value}`}
-          title="Click to remove filter"
           className={`inline-flex h-auto items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium shadow-none cursor-pointer ${
             tok.key === 'excludeTag'
               ? 'border-[var(--cv-danger)]/30 bg-[var(--cv-danger-bg)] text-[var(--cv-danger)] hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)] dark:bg-[var(--cv-danger-bg)]'
@@ -701,6 +711,7 @@ function ActiveFilterStrip({
           <span>{filterTokenLabel(tok)}</span>
           <X className="h-3 w-3 opacity-70" />
         </Button>
+        </TooltipHint>
       ))}
 
       {selectedTags.length > 1 && (
@@ -724,7 +735,7 @@ function ActiveFilterStrip({
           <Button variant="default" size="xs"
             type="button"
             onClick={onCommitSmartList}
-            className="h-auto rounded bg-[var(--cv-accent)] px-2 py-0.5 text-[11px] font-medium text-white shadow-none hover:bg-[var(--cv-accent-hover)] cursor-pointer"
+            className="h-auto rounded bg-[var(--cv-accent)] px-2 py-0.5 text-[11px] font-medium text-[var(--cv-on-accent)] shadow-none hover:bg-[var(--cv-accent-hover)] cursor-pointer"
           >
             Save
           </Button>
@@ -786,7 +797,7 @@ function FilterSearchBox({
   | 'onChangeFreeText'
 >) {
   return (
-    <div className="relative flex h-10 min-w-[200px] flex-1 items-center gap-2 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface)] px-3 focus-within:border-[var(--cv-accent)] focus-within:ring-2 focus-within:ring-[var(--cv-accent)]/15 transition-colors">
+    <div className="relative flex h-10 min-w-0 flex-1 items-center gap-2 rounded-lg bg-[var(--cv-surface)] px-3 transition-colors sm:min-w-[200px]">
       <Search className="h-3.5 w-3.5 shrink-0 text-[var(--cv-ink-subtle)]" />
       <FilterSearchInput
         chats={chats}
@@ -841,8 +852,9 @@ function FiltersPopover({
             variant="ghost"
             size="sm"
             type="button"
+            aria-label="Filters"
             data-testid="filter-menu-btn"
-            className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer sm:px-3 ${
               activeFilterCount > 0 || open
                 ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-container)]/70 text-[var(--cv-accent-ink)] hover:bg-[var(--cv-accent-container)]/70 hover:text-[var(--cv-accent-ink)]'
                 : 'border-[var(--cv-border)] bg-[var(--cv-surface)] text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
@@ -851,19 +863,19 @@ function FiltersPopover({
         }
       >
         <SlidersHorizontal className="h-3.5 w-3.5 opacity-80" />
-        <span>Filters</span>
+        <span className="hidden sm:inline">Filters</span>
         {activeFilterCount > 0 && (
           <span className="font-mono text-[10px] tabular-nums opacity-85">
             ({activeFilterCount})
           </span>
         )}
-        <ChevronDown className="h-3 w-3 opacity-70" />
+        <ChevronDown className="hidden h-3 w-3 opacity-70 sm:inline" />
       </PopoverTrigger>
       <PopoverContent
         align="end"
         sideOffset={6}
         data-testid="filter-popover"
-        className="w-80 overflow-hidden rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-0 shadow-xl"
+        className="w-[min(20rem,calc(100vw-1.5rem))] overflow-hidden rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-0 shadow-xl"
       >
         <FilterPopoverTabs filterTab={filterTab} onSelect={onSelectTab} />
         {body}
@@ -953,6 +965,7 @@ export function FilterToolbar({
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
+  const debouncedTagSearch = useDebouncedValue(tagSearch, 150);
   const {
     sourceCounts,
     selectedTags,
@@ -961,10 +974,11 @@ export function FilterToolbar({
     afterDate,
     beforeDate,
     filteredTagList,
-  } = useFilterToolbarData(chats, tokens, tagSearch);
+  } = useFilterToolbarData(chats, tokens, debouncedTagSearch);
 
   const activeFilterCount = tokens.length;
-  const hasAnyFilter = tokens.length > 0 || freeText.trim().length > 0;
+  const hasAnyFilter =
+    tokens.length > 0 || (!isFilterDraftText(freeText) && freeText.trim().length > 0);
 
   const applyDatePreset = (preset: DatePreset) => {
     if (preset === 'all') onSetDateTokens(undefined, undefined);
@@ -1046,19 +1060,23 @@ export function FilterToolbar({
           {smartLists
             .filter((list) => list.pinned)
             .map((list) => (
+              <TooltipHint
+                key={list.smart_id}
+                content={formatFilterQuerySummary(list.tokens, list.freeText, list.tagMatchMode)}
+              >
               <Button
                 key={list.smart_id}
                 type="button"
                 variant="outline"
                 size="xs"
                 data-testid={`pinned-saved-search-${list.smart_id}`}
-                title={formatFilterQuerySummary(list.tokens, list.freeText, list.tagMatchMode)}
                 onClick={() => onApplySmartList?.(list)}
                 className="h-auto gap-1.5 rounded-full border-[var(--cv-border)] bg-[var(--cv-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--cv-ink)] shadow-none hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
               >
                 <Pin className="h-3 w-3 text-[var(--cv-accent)]" />
                 <span>{list.name}</span>
               </Button>
+              </TooltipHint>
             ))}
         </div>
       )}

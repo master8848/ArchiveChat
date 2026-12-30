@@ -47,6 +47,10 @@ import {
 import { buildStandaloneHtml } from "./standalone";
 import { exportStoreStreaming, streamExportedFile } from "./export/streaming-export";
 import { validateListName, validateRetentionDays } from "../shared/validation";
+import {
+  ACCENT_COLOR_VALUES,
+  THEME_PRESET_VALUES,
+} from "../shared/appearance";
 
 export type ExtensionContext = {
   library?: LibraryStore;
@@ -1681,6 +1685,13 @@ async function handleJobAndRetentionRoutes(
     }
     return badRequest(`Job type "${existing.type}" cannot be retried`);
   }
+  const jobSettleMatch = pathname.match(/^\/api\/jobs\/([^/]+)\/settle$/);
+  if (jobSettleMatch && req.method === "POST") {
+    const id = decodeURIComponent(jobSettleMatch[1]);
+    const job = await ctx.jobs.settle(id);
+    if (!job) return notFound("Job not found");
+    return json({ ok: true, job });
+  }
   const jobMatch = pathname.match(/^\/api\/jobs\/([^/]+)$/);
   if (jobMatch) {
     const id = decodeURIComponent(jobMatch[1]);
@@ -2294,9 +2305,15 @@ async function handleTagRoutes(
       }
       if (
         typeof body.themePreset === "string" &&
-        ["luma", "github", "chatgpt", "claude", "classic"].includes(body.themePreset)
+        (THEME_PRESET_VALUES as readonly string[]).includes(body.themePreset)
       ) {
         preferences.themePreset = body.themePreset;
+      }
+      if (
+        typeof body.accent === "string" &&
+        (ACCENT_COLOR_VALUES as readonly string[]).includes(body.accent)
+      ) {
+        preferences.accent = body.accent;
       }
       if (
         typeof body.themeRadius === "string" &&
@@ -2363,7 +2380,13 @@ function normalizeTokens(raw: unknown): JsonBody[] {
   );
 }
 
-const PRUNE_CLASSES: LibraryPruneClass[] = ["thinking", "tool_call", "tool_output"];
+const PRUNE_CLASSES: LibraryPruneClass[] = [
+  "thinking",
+  "tool_call",
+  "tool_output",
+  "subagent_detail",
+  "subagent_clear",
+];
 
 function parsePruneClasses(
   raw: unknown,
@@ -2695,6 +2718,7 @@ async function handleLibraryRoutes(
         ...(body.after !== undefined ? { after: body.after as string | number } : {}),
         ...(typeof body.pinned === "boolean" ? { pinned: body.pinned } : {}),
         ...(typeof body.hasAssets === "boolean" ? { hasAssets: body.hasAssets } : {}),
+        ...(typeof body.hasSubagent === "boolean" ? { hasSubagent: body.hasSubagent } : {}),
         ...(typeof body.includeHidden === "boolean" ? { includeHidden: body.includeHidden } : {}),
         ...(Array.isArray(body.tokens)
           ? {
@@ -3303,6 +3327,15 @@ export async function handleExtendedRequest(
   try {
     if ((pathname === "/openapi" || pathname.startsWith("/openapi/")) && req.method === "GET") {
       return await openApiHandler(req);
+    }
+    if (
+      req.method === "GET" &&
+      (pathname === "/docs" || pathname === "/swagger" || pathname === "/api-docs")
+    ) {
+      return new Response(null, { status: 302, headers: { Location: "/openapi" } });
+    }
+    if (req.method === "GET" && pathname === "/openapi.json") {
+      return new Response(null, { status: 302, headers: { Location: "/openapi/json" } });
     }
     if (pathname === "/standalone.html" && req.method === "GET") {
       const html = await buildStandaloneHtml();

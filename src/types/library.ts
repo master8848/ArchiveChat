@@ -65,7 +65,12 @@ export type ImportSelectionBody = {
   async?: boolean;
 };
 
-export type LibraryPruneClass = 'thinking' | 'tool_call' | 'tool_output';
+export type LibraryPruneClass =
+  | 'thinking'
+  | 'tool_call'
+  | 'tool_output'
+  | 'subagent_detail'
+  | 'subagent_clear';
 
 export type LibraryPruneScope = {
   sessionIds?: string[];
@@ -113,6 +118,7 @@ export type LibrarySearchRequest = {
   after?: string | number;
   pinned?: boolean;
   hasAssets?: boolean;
+  hasSubagent?: boolean;
   ascii?: boolean;
   hidden?: boolean;
   includeHidden?: boolean;

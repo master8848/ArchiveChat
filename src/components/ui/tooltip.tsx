@@ -1,5 +1,6 @@
 "use client"
 
+import type { ReactElement, ReactNode } from "react"
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 import { cn } from "cn"
 
@@ -62,4 +63,24 @@ function TooltipContent({
   )
 }
 
-export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider }
+function TooltipHint({
+  content,
+  children,
+  side = "top",
+}: {
+  content?: ReactNode
+  children: ReactElement
+  side?: "top" | "bottom" | "left" | "right" | "inline-end" | "inline-start"
+}) {
+  if (!content) return children
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger render={children} />
+        <TooltipContent side={side}>{content}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
+export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider, TooltipHint }

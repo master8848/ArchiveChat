@@ -4,6 +4,7 @@ import { cn } from 'cn';
 import type { Message, MessageRole } from '../../types/vault';
 import { useMessageScroller } from '../ui/message-scroller';
 import { getFirstTextSnippet, isSubstantiveMarkerMessage } from './helpers';
+import { TooltipHint } from '../ui/tooltip';
 
 export interface ScrollMarkerEntry {
   id: string;
@@ -174,10 +175,10 @@ export function ScrollMarkers({
         const active = marker.id === activeId;
         const roleLabel = marker.role === 'user' ? 'You' : 'Assistant';
         return (
+          <TooltipHint key={marker.id} content={`${roleLabel}: ${marker.label}`}>
           <button
             key={marker.id}
             type="button"
-            title={`${roleLabel}: ${marker.label}`}
             aria-label={`Scroll to ${roleLabel.toLowerCase()} message: ${marker.label}`}
             onClick={() => {
               if (onNavigate) {
@@ -204,6 +205,7 @@ export function ScrollMarkers({
               )}
             />
           </button>
+          </TooltipHint>
         );
       })}
     </div>

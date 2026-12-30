@@ -57,7 +57,7 @@ export function SegmentedControl<T extends string>({
             aria-selected={active}
             className={`inline-flex h-auto min-w-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer shadow-none ${
               active
-                ? 'bg-[var(--cv-accent)] font-semibold text-[var(--primary-foreground)] shadow-[0_3px_8px_-2px_color-mix(in_srgb,var(--cv-accent)_55%,transparent)] hover:bg-[var(--cv-accent)] hover:text-[var(--primary-foreground)]'
+                ? 'bg-[var(--cv-accent)] font-semibold text-[var(--cv-on-accent)] shadow-[0_3px_8px_-2px_color-mix(in_srgb,var(--cv-accent)_55%,transparent)] hover:bg-[var(--cv-accent-hover)] hover:text-[var(--cv-on-accent)]'
                 : 'font-medium text-[var(--cv-ink-muted)] hover:bg-transparent hover:text-[var(--cv-ink)]'
             }`}
           >
@@ -65,7 +65,7 @@ export function SegmentedControl<T extends string>({
             {typeof opt.count === 'number' && (
               <span
                 className={`font-mono text-[11px] tabular-nums ${
-                  active ? 'text-[var(--primary-foreground)]/80' : 'text-[var(--cv-ink-subtle)]'
+                  active ? 'text-[var(--cv-on-accent)]/80' : 'text-[var(--cv-ink-subtle)]'
                 }`}
               >
                 {opt.count}
@@ -276,7 +276,7 @@ export function ConfirmDialog({
         </Button>
 
         {config.detailNote && (
-          <div className="mt-3 break-words rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] px-3 py-2 text-xs text-[var(--cv-ink-muted)]">
+          <div className="mt-3 min-w-0 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] px-3 py-2 text-xs text-[var(--cv-ink-muted)] [overflow-wrap:anywhere]">
             {config.detailNote}
           </div>
         )}

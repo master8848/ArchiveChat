@@ -22,6 +22,7 @@ const VENDOR = "opencode-v1";
 const S1_LOGICAL = `${VENDOR}:s1`;
 const S2_LOGICAL = `${VENDOR}:s2`;
 const SUB_LOGICAL = `${VENDOR}:s-sub`;
+const SUB2_LOGICAL = `${VENDOR}:s-sub2`;
 
 function makeProject(id: string, name: string, worktree: string, logicalId: string): CanonicalProject {
   return {
@@ -84,10 +85,16 @@ function makeMessage(
 }
 
 function makePack(
-  options: { rawHashSeed?: number; withSubagent?: boolean; withAsset?: boolean } = {},
+  options: {
+    rawHashSeed?: number;
+    withSubagent?: boolean;
+    withAsset?: boolean;
+    richSubagent?: boolean;
+  } = {},
 ): DecodedPack {
   const withAsset = options.withAsset !== false;
   const withSubagent = options.withSubagent === true;
+  const richSubagent = options.richSubagent === true;
   const projects = [
     makeProject("p1", "Alpha Project", "/tmp/alpha", "logical-proj-1"),
     makeProject("p2", "Beta Project", "/tmp/beta", "logical-proj-2"),
@@ -96,6 +103,9 @@ function makePack(
   const s2 = makeSession("s2", "p2", "Beta Session", S2_LOGICAL);
   const sSub = makeSession("s-sub", "p1", "Sub Session", SUB_LOGICAL, {
     parentId: "s1",
+  });
+  const sSub2 = makeSession("s-sub2", "p1", "Nested Sub Session", SUB2_LOGICAL, {
+    parentId: "s-sub",
   });
   const m1Parts: CanonicalMessage["parts"] = [
     { type: "text", id: "t1", text: "Hello needle alpha" },
@@ -142,13 +152,63 @@ function makePack(
     ], { providerId: "prov-b" }),
   ]);
   if (withSubagent) {
-    messagesBySession.set("s-sub", [
+    const subMessages: CanonicalMessage[] = [
       makeMessage("s-sub", "m4", 0, "user", "2026-01-01T12:00:00.000Z", [
         { type: "text", id: "t4", text: "Subagent needle work" },
       ]),
-    ]);
+    ];
+    if (richSubagent) {
+      subMessages.push(
+        makeMessage("s-sub", "m5", 1, "assistant", "2026-01-01T12:00:01.000Z", [
+          { type: "reasoning", id: "sr1", text: "subagent thinking secret" },
+          {
+            type: "tool",
+            id: "stl1",
+            callId: "subcall1",
+            name: "grep",
+            input: { pattern: "needle" },
+            output: "subagent tool output secret",
+            status: "completed",
+          },
+          { type: "text", id: "st1", text: "Subagent final answer" },
+        ]),
+        makeMessage("s-sub", "m6", 2, "assistant", "2026-01-01T12:00:02.000Z", [
+          {
+            type: "tool",
+            id: "stl2",
+            callId: "subcall2",
+            name: "read",
+            input: { path: "a.ts" },
+            status: "completed",
+          },
+        ]),
+      );
+      messagesBySession.set("s-sub2", [
+        makeMessage("s-sub2", "m7", 0, "user", "2026-01-01T12:01:00.000Z", [
+          { type: "text", id: "nt1", text: "Nested needle prompt" },
+        ]),
+        makeMessage("s-sub2", "m8", 1, "assistant", "2026-01-01T12:01:01.000Z", [
+          { type: "reasoning", id: "nr1", text: "nested thinking secret" },
+          {
+            type: "tool",
+            id: "ntl1",
+            callId: "nestedcall1",
+            name: "shell",
+            input: { command: "ls" },
+            output: "nested tool output secret",
+            status: "completed",
+          },
+          { type: "text", id: "nt2", text: "Nested final answer" },
+        ]),
+      ]);
+    }
+    messagesBySession.set("s-sub", subMessages);
   }
-  const sessionList: CanonicalSession[] = withSubagent ? [s1, s2, sSub] : [s1, s2];
+  const sessionList: CanonicalSession[] = withSubagent
+    ? richSubagent
+      ? [s1, s2, sSub, sSub2]
+      : [s1, s2, sSub]
+    : [s1, s2];
   const events: CanonicalEvent[] = [
     {
       type: "event",
@@ -160,6 +220,28 @@ function makePack(
       data: {},
     },
   ];
+  if (richSubagent) {
+    events.push(
+      {
+        type: "event",
+        id: `evt-${sSub.id}`,
+        sessionId: sSub.id,
+        ordinal: 0,
+        kind: "created",
+        createdAt: "2026-01-01T12:00:00.000Z",
+        data: {},
+      },
+      {
+        type: "event",
+        id: `evt-${sSub2.id}`,
+        sessionId: sSub2.id,
+        ordinal: 0,
+        kind: "created",
+        createdAt: "2026-01-01T12:01:00.000Z",
+        data: {},
+      },
+    );
+  }
   const manifest = buildManifest({
     profile: "readable",
     container: "zip",
@@ -180,7 +262,7 @@ function makePack(
       vendor: session.vendor,
       path: `sessions/${session.id}.jsonl`,
       messageCount: messagesBySession.get(session.id)?.length ?? 0,
-      eventCount: session.id === "s1" ? events.length : 0,
+      eventCount: events.filter((event) => event.sessionId === session.id).length,
       createdAt: session.createdAt,
       updatedAt: session.updatedAt,
     })),
@@ -203,7 +285,7 @@ function makePack(
   for (const session of sessionList) {
     sessions.set(session.id, {
       session,
-      events: session.id === "s1" ? events : [],
+      events: events.filter((event) => event.sessionId === session.id),
       messages: messagesBySession.get(session.id) ?? [],
     });
   }
@@ -227,7 +309,12 @@ function setup(): { library: DrizzleLibraryStore; dir: string } {
 
 async function importPack(
   library: DrizzleLibraryStore,
-  options: { rawHashSeed?: number; withSubagent?: boolean; withAsset?: boolean } = {},
+  options: {
+    rawHashSeed?: number;
+    withSubagent?: boolean;
+    withAsset?: boolean;
+    richSubagent?: boolean;
+  } = {},
 ) {
   return library.importDecodedPack(makePack(options), "ops.mbsksacc");
 }
@@ -707,6 +794,177 @@ describe("library prune", () => {
       library.close();
     }
   });
+
+  test("clearing tools on a parent also clears subagent tools recursively", async () => {
+    const { library } = setup();
+    try {
+      await importPack(library, {
+        withSubagent: true,
+        withAsset: false,
+        richSubagent: true,
+      });
+      const sessions = await library.listSessions();
+      const root = sessions.find((session) => session.logicalId === S1_LOGICAL)!;
+      const sub = sessions.find((session) => session.logicalId === SUB_LOGICAL)!;
+      const nested = sessions.find((session) => session.logicalId === SUB2_LOGICAL)!;
+
+      const applied = await library.pruneLibraryParts({
+        classes: ["tool_call", "tool_output"],
+        scope: { sessionIds: [root.id] },
+      });
+      expect(applied.prunedParts).toBe(4);
+      expect(applied.affectedSessions).toBe(3);
+
+      for (const sessionId of [root.id, sub.id, nested.id]) {
+        const transcript = await library.getTranscript(sessionId);
+        const serialized = JSON.stringify(transcript);
+        expect(serialized).not.toContain("tool output needle");
+        expect(serialized).not.toContain("subagent tool output secret");
+        expect(serialized).not.toContain("nested tool output secret");
+      }
+      // Non-tool content is preserved in subagents.
+      const subTranscript = await library.getTranscript(sub.id);
+      const subSerialized = JSON.stringify(subTranscript);
+      expect(subSerialized).toContain("subagent thinking secret");
+      expect(subSerialized).toContain("Subagent final answer");
+      expect(subSerialized).toContain("Subagent needle work");
+
+      // Unrelated sessions are untouched.
+      const s2 = sessions.find((session) => session.logicalId === S2_LOGICAL)!;
+      const s2Transcript = await library.getTranscript(s2.id);
+      expect(JSON.stringify(s2Transcript)).toContain("Second needle beta");
+    } finally {
+      library.close();
+    }
+  });
+
+  test("subagent_detail clears thinking and tools inside subagents only", async () => {
+    const { library } = setup();
+    try {
+      await importPack(library, {
+        withSubagent: true,
+        withAsset: false,
+        richSubagent: true,
+      });
+      const sessions = await library.listSessions();
+      const root = sessions.find((session) => session.logicalId === S1_LOGICAL)!;
+      const sub = sessions.find((session) => session.logicalId === SUB_LOGICAL)!;
+      const nested = sessions.find((session) => session.logicalId === SUB2_LOGICAL)!;
+
+      const preview = await library.pruneLibraryParts({
+        classes: ["subagent_detail"],
+        scope: { sessionIds: [root.id] },
+        preview: true,
+      });
+      expect(preview.preview).toBe(true);
+      expect(preview.prunedParts).toBe(0);
+      expect(preview.matchedParts).toBe(5);
+      expect(preview.affectedSessions).toBe(2);
+      expect(preview.byClass).toEqual({ thinking: 2, tool_call: 1, tool_output: 2 });
+
+      const applied = await library.pruneLibraryParts({
+        classes: ["subagent_detail"],
+        scope: { sessionIds: [root.id] },
+      });
+      expect(applied.prunedParts).toBe(5);
+      expect(applied.affectedSessions).toBe(2);
+
+      const rootTranscript = await library.getTranscript(root.id);
+      const rootSerialized = JSON.stringify(rootTranscript);
+      expect(rootSerialized).toContain("thinking needle secret");
+      expect(rootSerialized).toContain("tool output needle");
+
+      const subSerialized = JSON.stringify(await library.getTranscript(sub.id));
+      expect(subSerialized).toContain("Subagent needle work");
+      expect(subSerialized).toContain("Subagent final answer");
+      expect(subSerialized).toContain("[pruned thinking]");
+      expect(subSerialized).not.toContain("subagent thinking secret");
+      expect(subSerialized).not.toContain("subagent tool output secret");
+
+      const nestedSerialized = JSON.stringify(await library.getTranscript(nested.id));
+      expect(nestedSerialized).toContain("Nested needle prompt");
+      expect(nestedSerialized).toContain("Nested final answer");
+      expect(nestedSerialized).toContain("[pruned thinking]");
+      expect(nestedSerialized).not.toContain("nested thinking secret");
+      expect(nestedSerialized).not.toContain("nested tool output secret");
+    } finally {
+      library.close();
+    }
+  });
+
+  test("subagent_clear keeps only prompts and responses and removes events", async () => {
+    const { library } = setup();
+    try {
+      await importPack(library, {
+        withSubagent: true,
+        withAsset: false,
+        richSubagent: true,
+      });
+      const sessions = await library.listSessions();
+      const root = sessions.find((session) => session.logicalId === S1_LOGICAL)!;
+      const sub = sessions.find((session) => session.logicalId === SUB_LOGICAL)!;
+      const nested = sessions.find((session) => session.logicalId === SUB2_LOGICAL)!;
+
+      const preview = await library.pruneLibraryParts({
+        classes: ["subagent_clear"],
+        scope: { sessionIds: [root.id] },
+        preview: true,
+      });
+      expect(preview.matchedParts).toBe(5);
+      expect(preview.prunedParts).toBe(0);
+      expect(preview.affectedMessages).toBe(3);
+      expect(preview.affectedSessions).toBe(2);
+      expect(JSON.stringify(await library.getTranscript(sub.id))).toContain(
+        "subagent thinking secret",
+      );
+
+      const applied = await library.pruneLibraryParts({
+        classes: ["subagent_clear"],
+        scope: { sessionIds: [root.id] },
+      });
+      expect(applied.prunedParts).toBe(5);
+      expect(applied.affectedMessages).toBe(3);
+      expect(applied.affectedSessions).toBe(2);
+
+      // Parent keeps its own thinking and tools.
+      const rootSerialized = JSON.stringify(await library.getTranscript(root.id));
+      expect(rootSerialized).toContain("thinking needle secret");
+      expect(rootSerialized).toContain("tool output needle");
+      expect(await library.listEvents(root.id)).toHaveLength(1);
+
+      const subTranscript = await library.getTranscript(sub.id);
+      expect(subTranscript).toHaveLength(2);
+      expect(subTranscript[0]?.role).toBe("user");
+      expect(subTranscript[0]?.parts.every((part) => part.type === "text")).toBe(true);
+      expect(subTranscript[1]?.role).toBe("assistant");
+      expect(subTranscript[1]?.parts).toHaveLength(1);
+      expect(subTranscript[1]?.parts[0]?.type).toBe("text");
+      const subSerialized = JSON.stringify(subTranscript);
+      expect(subSerialized).toContain("Subagent needle work");
+      expect(subSerialized).toContain("Subagent final answer");
+      expect(subSerialized).not.toContain("subagent thinking secret");
+      expect(subSerialized).not.toContain("subagent tool output secret");
+      expect(await library.listEvents(sub.id)).toHaveLength(0);
+
+      const nestedTranscript = await library.getTranscript(nested.id);
+      expect(nestedTranscript).toHaveLength(2);
+      const nestedSerialized = JSON.stringify(nestedTranscript);
+      expect(nestedSerialized).toContain("Nested needle prompt");
+      expect(nestedSerialized).toContain("Nested final answer");
+      expect(nestedSerialized).not.toContain("nested thinking secret");
+      expect(nestedSerialized).not.toContain("nested tool output secret");
+      expect(await library.listEvents(nested.id)).toHaveLength(0);
+
+      const secondRun = await library.pruneLibraryParts({
+        classes: ["subagent_clear"],
+        scope: { sessionIds: [root.id] },
+      });
+      expect(secondRun.matchedParts).toBe(0);
+      expect(secondRun.prunedParts).toBe(0);
+    } finally {
+      library.close();
+    }
+  });
 });
 
 describe("library advanced search", () => {
@@ -741,6 +999,13 @@ describe("library advanced search", () => {
       expect(alphaHit.matchRanges.length).toBeGreaterThan(0);
       expect(alphaHit.partTypes.length).toBeGreaterThan(0);
       expect(alphaHit.messageId).toBeTruthy();
+
+      const prefix = await library.searchLibrary({ q: "need" });
+      expect(prefix.total).toBe(5);
+
+      const byToolName = await library.searchLibrary({ q: "shell" });
+      expect(byToolName.total).toBe(1);
+      expect(byToolName.hits[0].kind).toBe("tool");
 
       const thinking = await library.searchLibrary({ q: "needle", scopes: ["thinking"] });
       expect(thinking.total).toBe(1);
@@ -853,6 +1118,56 @@ describe("library advanced search", () => {
       expect(stats.messages).toBe(3);
       expect(stats.events).toBe(1);
       expect(stats.assets).toBe(1);
+    } finally {
+      library.close();
+    }
+  });
+
+  test("search supports has:subagent and repeated has tokens", async () => {
+    const { library } = setup();
+    try {
+      await importPack(library, {
+        withSubagent: true,
+        withAsset: false,
+        richSubagent: true,
+      });
+      const sessions = await library.listSessions();
+      const root = sessions.find((session) => session.logicalId === S1_LOGICAL)!;
+      const sub = sessions.find((session) => session.logicalId === SUB_LOGICAL)!;
+      const nested = sessions.find((session) => session.logicalId === SUB2_LOGICAL)!;
+      const s2 = sessions.find((session) => session.logicalId === S2_LOGICAL)!;
+
+      const viaFlag = await library.searchLibrary({ q: "needle", hasSubagent: true });
+      expect(viaFlag.total).toBeGreaterThan(0);
+      expect(new Set(viaFlag.hits.map((hit) => hit.sessionId))).toEqual(
+        new Set([root.id, sub.id]),
+      );
+      expect(
+        viaFlag.hits.some((hit) => hit.sessionId === nested.id || hit.sessionId === s2.id),
+      ).toBe(false);
+
+      const viaToken = await library.searchLibrary({
+        q: "needle",
+        tokens: [{ key: "has", value: "subagent" } as JsonObject],
+      });
+      expect(viaToken.total).toBe(viaFlag.total);
+
+      const viaPlural = await library.searchLibrary({
+        q: "needle",
+        tokens: [{ key: "has", value: "subagents" } as JsonObject],
+      });
+      expect(viaPlural.total).toBe(viaFlag.total);
+
+      const repeatedHas = await library.searchLibrary({
+        tokens: [
+          { key: "has", value: "thinking" } as JsonObject,
+          { key: "has", value: "tools" } as JsonObject,
+        ],
+      });
+      expect(repeatedHas.total).toBeGreaterThan(0);
+      expect(
+        repeatedHas.hits.every((hit) => root.id === hit.sessionId || sub.id === hit.sessionId || nested.id === hit.sessionId),
+      ).toBe(true);
     } finally {
       library.close();
     }

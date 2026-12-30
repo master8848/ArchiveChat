@@ -24,6 +24,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
   role UNINDEXED,
   text_content
 );
+
+CREATE TABLE IF NOT EXISTS part_tool_names (
+  part_rowid INTEGER PRIMARY KEY,
+  tool_name TEXT NOT NULL
+);
 `;
 
 const FTS_UPGRADE_MARKER = "fts_rowid_alignment_v2";
@@ -162,24 +167,55 @@ INSERT INTO messages_fts (rowid, part_id, message_id, session_id, pack_id, role,
   WHERE p.text_content IS NOT NULL AND p.text_content != '';
 `;
 
-function hasUpgradeMarker(sqlite: Database): boolean {
+const PART_TOOL_NAMES_MARKER = "part_tool_names_v1";
+
+const PART_TOOL_NAMES_TRIGGERS_SQL = `
+DROP TRIGGER IF EXISTS part_tool_names_ai;
+DROP TRIGGER IF EXISTS part_tool_names_ad;
+DROP TRIGGER IF EXISTS part_tool_names_au;
+
+CREATE TRIGGER part_tool_names_ai AFTER INSERT ON parts
+WHEN new.tool_name IS NOT NULL AND new.tool_name != '' BEGIN
+  INSERT INTO part_tool_names (part_rowid, tool_name)
+  VALUES (new.rowid, new.tool_name);
+END;
+
+CREATE TRIGGER part_tool_names_ad AFTER DELETE ON parts BEGIN
+  DELETE FROM part_tool_names WHERE part_rowid = old.rowid;
+END;
+
+CREATE TRIGGER part_tool_names_au AFTER UPDATE ON parts BEGIN
+  DELETE FROM part_tool_names WHERE part_rowid = old.rowid;
+  INSERT INTO part_tool_names (part_rowid, tool_name)
+  SELECT new.rowid, new.tool_name
+  WHERE new.tool_name IS NOT NULL AND new.tool_name != '';
+END;
+`;
+
+const PART_TOOL_NAMES_REBUILD_SQL = `
+DELETE FROM part_tool_names;
+INSERT INTO part_tool_names (part_rowid, tool_name)
+  SELECT rowid, tool_name FROM parts WHERE tool_name IS NOT NULL AND tool_name != '';
+`;
+
+function hasUpgradeMarker(sqlite: Database, marker = FTS_UPGRADE_MARKER): boolean {
   try {
     const row = sqlite
       .query("SELECT value FROM settings WHERE key = ?")
-      .get(FTS_UPGRADE_MARKER) as { value?: string } | null;
+      .get(marker) as { value?: string } | null;
     return Boolean(row?.value);
   } catch {
     return false;
   }
 }
 
-function markUpgraded(sqlite: Database): void {
+function markUpgraded(sqlite: Database, marker = FTS_UPGRADE_MARKER): void {
   try {
     sqlite
       .query(
         "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
       )
-      .run(FTS_UPGRADE_MARKER, new Date().toISOString(), new Date().toISOString());
+      .run(marker, new Date().toISOString(), new Date().toISOString());
   } catch {
     /* settings table may not exist in isolated tests */
   }
@@ -187,18 +223,28 @@ function markUpgraded(sqlite: Database): void {
 
 export function ensureFtsTables(sqlite: Database): void {
   sqlite.exec(FTS_TABLES_SQL);
-  if (hasUpgradeMarker(sqlite)) {
+  let ftsReady = hasUpgradeMarker(sqlite);
+  if (ftsReady) {
     // Ensure the triggers exist even if the marker was set on a fresh DB.
     const trigger = sqlite
       .query("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'parts_fts_au'")
       .get() as { sql?: string } | null;
-    if (trigger?.sql?.includes("rowid = old.rowid")) return;
+    ftsReady = Boolean(trigger?.sql?.includes("rowid = old.rowid"));
   }
-  sqlite.transaction(() => {
-    sqlite.exec(FTS_TRIGGERS_SQL);
-    sqlite.exec(FTS_REBUILD_SQL);
-    markUpgraded(sqlite);
-  })();
+  if (!ftsReady) {
+    sqlite.transaction(() => {
+      sqlite.exec(FTS_TRIGGERS_SQL);
+      sqlite.exec(FTS_REBUILD_SQL);
+      markUpgraded(sqlite);
+    })();
+  }
+  if (!hasUpgradeMarker(sqlite, PART_TOOL_NAMES_MARKER)) {
+    sqlite.transaction(() => {
+      sqlite.exec(PART_TOOL_NAMES_TRIGGERS_SQL);
+      sqlite.exec(PART_TOOL_NAMES_REBUILD_SQL);
+      markUpgraded(sqlite, PART_TOOL_NAMES_MARKER);
+    })();
+  }
 }
 
 export function deletePackFtsEntries(sqlite: Database, packId: string): void {
@@ -212,14 +258,25 @@ export function deletePackFtsEntries(sqlite: Database, packId: string): void {
 }
 
 export function escapeFtsQuery(raw: string): string {
+  return ftsQueryTokens(raw)
+    .map((token) => `"${token}"`)
+    .join(" ");
+}
+
+export function escapeFtsPrefixQuery(raw: string): string {
+  return ftsQueryTokens(raw)
+    .map((token) => `"${token}"*`)
+    .join(" ");
+}
+
+function ftsQueryTokens(raw: string): string[] {
   const trimmed = raw.trim();
-  if (!trimmed) return "";
+  if (!trimmed) return [];
 
   const tokens = trimmed
     .split(/\s+/)
     .map((token) => token.replace(/[\0"]/g, "").trim())
     .filter((token) => token.length > 0 && /[\p{L}\p{N}_]/u.test(token));
 
-  if (!tokens.length) return "";
-  return tokens.map((token) => `"${token}"`).join(" ");
+  return tokens;
 }

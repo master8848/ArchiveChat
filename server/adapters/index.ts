@@ -13,6 +13,8 @@ import type {
   SourceRegistration,
 } from "../core/types";
 import { antigravityAdapter } from "./antigravity";
+import { claudeCodeAdapter } from "./claude-code";
+import { codexAdapter } from "./codex";
 import { jcodeAdapter } from "./jcode";
 import { opencodeV1Adapter, OpenCodeV1Store, openV1Database, hasTables } from "./opencode-v1";
 import { opencodeV2Adapter } from "./opencode-v2";
@@ -23,6 +25,8 @@ export type DefaultSourceOverrides = {
   piDir?: string;
   antigravityDir?: string;
   jcodeDir?: string;
+  claudeDir?: string;
+  codexDir?: string;
 };
 
 export type DiscoveredSource = {
@@ -96,6 +100,8 @@ export function createDefaultRegistry(): AdapterRegistry {
   registry.register(antigravityAdapter);
   registry.register(piAdapter);
   registry.register(jcodeAdapter);
+  registry.register(claudeCodeAdapter);
+  registry.register(codexAdapter);
   return registry;
 }
 
@@ -113,6 +119,12 @@ export function normalizeVendorName(raw: string | undefined): string | undefined
   if (value === "pi-agent" || value === "pi-coding-agent") return "pi";
   if (value === "agy" || value === "antigravity-cli") return "antigravity";
   if (value === "j-code" || value === "jcode-sessions") return "jcode";
+  if (value === "claude_code" || value === "claudecode" || value === "claude-code-sessions") {
+    return "claude-code";
+  }
+  if (value === "openai-codex" || value === "codex-cli" || value === "codex-sessions") {
+    return "codex";
+  }
   return value;
 }
 
@@ -129,6 +141,12 @@ export function parseSourceString(
     }
     if (vendor === "jcode" || vendor === "j-code" || vendor === "jcode-sessions") {
       return { kind: "directory", path: defaultJcodeDir() };
+    }
+    if (vendor === "claude-code" || vendor === "claude_code" || vendor === "claudecode") {
+      return { kind: "directory", path: defaultClaudeDir() };
+    }
+    if (vendor === "codex" || vendor === "openai-codex" || vendor === "codex-cli") {
+      return { kind: "directory", path: defaultCodexDir() };
     }
     return undefined;
   }
@@ -162,11 +180,21 @@ export function defaultJcodeDir(): string {
   return join(homedir(), ".jcode", "sessions");
 }
 
+export function defaultClaudeDir(): string {
+  return join(homedir(), ".claude", "projects");
+}
+
+export function defaultCodexDir(): string {
+  return join(homedir(), ".codex", "sessions");
+}
+
 export function discoverDefaultSources(overrides?: DefaultSourceOverrides): DiscoveredSource[] {
   const opencodePath = overrides?.opencodeDb ?? defaultOpenCodeDb();
   const piPath = overrides?.piDir ?? defaultPiDir();
   const antigravityPath = overrides?.antigravityDir ?? defaultAntigravityDir();
   const jcodePath = overrides?.jcodeDir ?? defaultJcodeDir();
+  const claudePath = overrides?.claudeDir ?? defaultClaudeDir();
+  const codexPath = overrides?.codexDir ?? defaultCodexDir();
   return [
     {
       id: "opencode",
@@ -199,6 +227,22 @@ export function discoverDefaultSources(overrides?: DefaultSourceOverrides): Disc
       kind: "directory",
       path: jcodePath,
       exists: existsSync(jcodePath),
+    },
+    {
+      id: "claude-code",
+      vendor: "claude-code",
+      label: "Claude Code",
+      kind: "directory",
+      path: claudePath,
+      exists: existsSync(claudePath),
+    },
+    {
+      id: "codex",
+      vendor: "codex",
+      label: "Codex",
+      kind: "directory",
+      path: codexPath,
+      exists: existsSync(codexPath),
     },
   ];
 }
@@ -242,7 +286,13 @@ export async function openDefaultSources(
         available: true,
         isDefault: true,
         readOnly: true,
-        capabilities: { ...store.capabilities, write: false, delete: false, vacuum: false, checkpoint: false },
+        capabilities: {
+          ...store.capabilities,
+          write: false,
+          delete: false,
+          vacuum: false,
+          checkpoint: false,
+        },
       });
     } catch (error) {
       registrations.push({

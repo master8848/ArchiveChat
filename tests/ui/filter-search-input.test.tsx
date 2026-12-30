@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { useState } from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { FilterToolbar } from '@/components/ui/FilterToolbar';
 import type { Chat, ParsedFilterToken } from '@/types/vault';
@@ -40,6 +40,7 @@ const chats = [
 function Harness() {
   const [tokens, setTokens] = useState<ParsedFilterToken[]>([]);
   const [freeText, setFreeText] = useState('');
+  const [focusSearchToken, setFocusSearchToken] = useState(0);
   const addToken = (token: ParsedFilterToken) => {
     setTokens((prev) =>
       prev.some((t) => t.key === token.key && t.value === token.value) ? prev : [...prev, token],
@@ -55,10 +56,14 @@ function Harness() {
 
   return (
     <div>
+      <button type="button" onClick={() => setFocusSearchToken((t) => t + 1)}>
+        focus search
+      </button>
       <FilterToolbar
         chats={chats}
         tokens={tokens}
         freeText={freeText}
+        focusSearchToken={focusSearchToken}
         tagMatchMode="all"
         searchScope="title"
         searchRole="all"
@@ -88,6 +93,19 @@ function Harness() {
 }
 
 describe('FilterSearchInput', () => {
+  test('focusing search via shortcut does not open the suggestion popup', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    await user.click(screen.getByRole('button', { name: 'focus search' }));
+    const input = screen.getByTestId('github-filter-input');
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect(screen.queryByTestId('filter-suggestion-popup')).toBeNull();
+
+    await user.type(input, 'pro');
+    expect(screen.getByTestId('filter-suggestion-popup')).toBeTruthy();
+  });
+
   test('opens suggestions on focus and selects a chat-derived project with a click', async () => {
     const user = userEvent.setup();
     render(<Harness />);
@@ -111,6 +129,14 @@ describe('FilterSearchInput', () => {
     await user.click(input);
     await user.type(input, 'provider:');
     expect(screen.getAllByRole('option').length).toBeGreaterThan(1);
+    const claudeOption = screen
+      .getAllByRole('option')
+      .find((option) => option.textContent?.includes('provider:claude-code'));
+    expect(claudeOption?.querySelector('[data-source-icon="claude_code"]')).toBeTruthy();
+    const piOption = screen
+      .getAllByRole('option')
+      .find((option) => option.textContent?.includes('provider:pi'));
+    expect(piOption?.querySelector('[data-source-icon="pi"]')).toBeTruthy();
 
     await user.keyboard('{ArrowDown}{Enter}');
     expect(screen.getByTestId('tokens').textContent).toBe('provider:pi');
@@ -127,6 +153,36 @@ describe('FilterSearchInput', () => {
 
     await user.type(input, 'before:2026-12-01{Enter}');
     expect(screen.getByTestId('tokens').textContent).toBe('tag:urgent,before:2026-12-01');
+    expect(screen.getByTestId('free-text').textContent).toBe('');
+  });
+
+  test('offers has:subagent and allows applying the same filter key multiple times', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    const input = screen.getByTestId('github-filter-input');
+    await user.click(input);
+    await user.type(input, 'has:sub');
+    const subagentOption = screen.getByRole('option', { name: /has:subagent/ });
+    await user.click(subagentOption);
+    expect(screen.getByTestId('tokens').textContent).toBe('has:subagent');
+
+    await user.type(input, 'has:tools{Enter}');
+    expect(screen.getByTestId('tokens').textContent).toBe('has:subagent,has:tools');
+    expect(screen.getByTestId('free-text').textContent).toBe('');
+  });
+
+  test('keeps a key-only suggestion as a draft until a concrete value is picked', async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    const input = screen.getByTestId('github-filter-input');
+    await user.click(input);
+    await user.click(screen.getByRole('option', { name: /Content: thinking/ }));
+
+    expect(screen.getByTestId('free-text').textContent).toBe('has:');
+    expect(screen.getByTestId('tokens').textContent).toBe('');
+
+    await user.click(screen.getByRole('option', { name: /has:subagent/ }));
+    expect(screen.getByTestId('tokens').textContent).toBe('has:subagent');
     expect(screen.getByTestId('free-text').textContent).toBe('');
   });
 });

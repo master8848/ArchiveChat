@@ -11,6 +11,7 @@ import { formatBytes, PART_CLASS_LABELS } from '../../utils/format';
 import { Button } from '../ui/button';
 import { Marker, MarkerContent, MarkerIcon } from '../ui/marker';
 import { Textarea } from '../ui/textarea';
+import { TooltipHint } from '../ui/tooltip';
 import {
   TraceCollapsible,
   TraceCollapsibleContent,
@@ -22,6 +23,7 @@ const MarkdownContent = lazy(() => import('./MarkdownContent'));
 export interface MessagePartProps {
   part: Part;
   showAsciiHint?: boolean;
+  readOnly?: boolean;
   expanded: boolean;
   isEditing: boolean;
   draft: string;
@@ -45,6 +47,7 @@ function TracePartIcon({ part }: { part: Part }) {
 
 export function MessagePart({
   part,
+  readOnly = false,
   expanded,
   isEditing,
   draft,
@@ -112,39 +115,41 @@ export function MessagePart({
               </Marker>
             </TraceCollapsibleTrigger>
 
-            <div className="flex shrink-0 items-center gap-0.5 opacity-70 transition-opacity group-hover/part:opacity-100 group-focus-within/part:opacity-100">
-              <Button
-                type="button"
-                onClick={onEditBlock}
-                variant="ghost"
-                size="xs"
-                className="text-[11px] font-normal text-muted-foreground hover:text-primary"
-              >
-                Edit
-              </Button>
-              <Button
-                type="button"
-                onClick={onPrune}
-                variant="ghost"
-                size="xs"
-                className="text-[11px] font-normal text-muted-foreground hover:text-[var(--cv-warn)]"
-              >
-                Drop
-              </Button>
-              <Button
-                type="button"
-                onClick={onPurge}
-                variant="ghost"
-                size="xs"
-                className="text-[11px] font-normal text-muted-foreground hover:text-destructive"
-              >
-                Purge
-              </Button>
-            </div>
+            {!readOnly && (
+              <div className="flex shrink-0 items-center gap-0.5 opacity-70 transition-opacity group-hover/part:opacity-100 group-focus-within/part:opacity-100">
+                <Button
+                  type="button"
+                  onClick={onEditBlock}
+                  variant="ghost"
+                  size="xs"
+                  className="text-[11px] font-normal text-muted-foreground hover:text-primary"
+                >
+                  Edit
+                </Button>
+                <Button
+                  type="button"
+                  onClick={onPrune}
+                  variant="ghost"
+                  size="xs"
+                  className="text-[11px] font-normal text-muted-foreground hover:text-[var(--cv-warn)]"
+                >
+                  Drop
+                </Button>
+                <Button
+                  type="button"
+                  onClick={onPurge}
+                  variant="ghost"
+                  size="xs"
+                  className="text-[11px] font-normal text-muted-foreground hover:text-destructive"
+                >
+                  Purge
+                </Button>
+              </div>
+            )}
           </div>
 
           <TraceCollapsibleContent>
-            {isEditing ? (
+            {isEditing && !readOnly ? (
               <div className="space-y-2 rounded-lg bg-muted p-2.5">
                 <Textarea
                   autoFocus
@@ -177,7 +182,7 @@ export function MessagePart({
     );
   }
 
-  if (isEditing) {
+  if (isEditing && !readOnly) {
     return (
       <div className="w-full space-y-2 rounded-xl bg-muted p-3">
         <Textarea
@@ -212,9 +217,9 @@ export function MessagePart({
   }
 
   return (
+    <TooltipHint content={readOnly ? undefined : 'Double-click to edit'}>
     <div
-      onDoubleClick={onEditText}
-      title="Double-click to edit"
+      onDoubleClick={readOnly ? undefined : onEditText}
       className={`text-[15px] leading-relaxed text-foreground ${
         part.has_ascii
           ? 'overflow-x-auto font-mono text-[12.5px] leading-snug'
@@ -229,5 +234,6 @@ export function MessagePart({
         </Suspense>
       )}
     </div>
+    </TooltipHint>
   );
 }

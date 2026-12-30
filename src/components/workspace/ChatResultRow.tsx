@@ -20,6 +20,7 @@ import { getChatSizeValue } from './helpers';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
 import { SourceIcon } from '../ui/source-icon';
+import { TooltipHint } from '../ui/tooltip';
 
 export interface ChatResultRowProps {
   chat: Chat;
@@ -93,13 +94,13 @@ export function ChatResultRow({
           : 'hover:border-[var(--cv-border-strong)] hover:bg-[var(--cv-surface-tonal)]/30'
       }`}
     >
+      <TooltipHint content={selected ? 'Deselect chat' : 'Select chat'}>
       <div
         className={`absolute right-2 top-2 z-10 flex h-5 w-5 cursor-pointer items-center justify-center transition-opacity ${
           checkboxVisible
             ? 'opacity-100'
             : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100'
         }`}
-        title={selected ? 'Deselect chat' : 'Select chat'}
         onClickCapture={(event) => {
           shiftKeyRef.current = event.shiftKey;
         }}
@@ -115,6 +116,7 @@ export function ChatResultRow({
           className="h-[18px] w-[18px] rounded-md border border-[var(--cv-border-strong)] bg-[var(--cv-surface)] shadow-sm data-checked:border-[var(--cv-accent)] data-checked:bg-[var(--cv-accent)] [&_svg]:h-3 [&_svg]:w-3"
         />
       </div>
+      </TooltipHint>
 
       <div className="flex min-w-0 items-start gap-2 pr-5">
         <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[var(--cv-surface-tonal)] text-[var(--cv-ink-muted)]">
@@ -197,6 +199,7 @@ export function ChatResultRow({
         {chat.import_tags.length > 0 && (
           <div className="cv-scroll flex min-w-0 flex-1 flex-wrap items-center gap-1 overflow-hidden">
             {chat.import_tags.slice(0, 4).map((tag) => (
+              <TooltipHint key={tag} content={`Filter by #${tag}`}>
               <Button
                 key={tag}
                 type="button"
@@ -204,10 +207,10 @@ export function ChatResultRow({
                 variant="ghost"
                 size="xs"
                 className="h-[20px] shrink-0 justify-start rounded bg-[var(--cv-surface-tonal)] px-1.5 font-mono text-[10px] text-[var(--cv-ink-subtle)] transition-colors hover:bg-[var(--cv-accent-container)] hover:text-[var(--cv-accent-ink)] cursor-pointer"
-                title={`Filter by #${tag}`}
               >
                 #{tag}
               </Button>
+              </TooltipHint>
             ))}
             {chat.import_tags.length > 4 && (
               <span className="text-[10px] text-[var(--cv-ink-subtle)]">
@@ -219,10 +222,10 @@ export function ChatResultRow({
 
         <div className={`flex shrink-0 items-center gap-0.5 ${chat.import_tags.length ? 'ml-auto' : 'ml-auto'}`}>
           <div className="relative" ref={exportMenuOpen ? exportMenuRef : undefined}>
+            <TooltipHint content="Export chat">
             <Button
               type="button"
               onClick={onToggleExportMenu}
-              title="Export chat"
               aria-label={`Export ${chat.title}`}
               data-testid={`chat-export-btn-${chat.chat_id}`}
               variant="ghost"
@@ -231,6 +234,7 @@ export function ChatResultRow({
             >
               <Download className="h-3 w-3" />
             </Button>
+            </TooltipHint>
 
             {exportMenuOpen && (
               <div

@@ -7,7 +7,7 @@ import {
   buildFolderModel,
   collectSubagentIds,
 } from '../src/components/workspace/folder-model';
-import { chatMatchesFilters } from '../src/utils/format';
+import { chatMatchesFilters, isFilterDraftText } from '../src/utils/format';
 import type { Chat, SortRule } from '../src/types/vault';
 
 function makeChat(overrides: Partial<Chat> & { chat_id: string }): Chat {
@@ -146,6 +146,94 @@ describe('folder browser model', () => {
       'all',
     );
     expect(wrongTitle.matched).toBe(false);
+  });
+
+  test('has:subagent matches parent chats and repeated filters combine sensibly', () => {
+    const parent = makeChat({
+      chat_id: 'parent',
+      project_name: 'Alpha',
+      messages: [
+        {
+          message_id: 'subagent:s1',
+          role: 'assistant',
+          subagent: true,
+          timestamp: '2026-01-01T00:00:00Z',
+          parts: [],
+        },
+      ],
+    });
+    const plain = makeChat({ chat_id: 'plain', project_name: 'Beta' });
+
+    expect(
+      chatMatchesFilters(parent, [{ key: 'has', value: 'subagent' }], '', false, 'all', 'all', 'all')
+        .matched,
+    ).toBe(true);
+    expect(
+      chatMatchesFilters(plain, [{ key: 'has', value: 'subagent' }], '', false, 'all', 'all', 'all')
+        .matched,
+    ).toBe(false);
+
+    // Repeated project tokens are ORed.
+    expect(
+      chatMatchesFilters(
+        parent,
+        [
+          { key: 'project', value: 'Beta' },
+          { key: 'project', value: 'Alpha' },
+        ],
+        '',
+        false,
+        'all',
+        'all',
+        'all',
+      ).matched,
+    ).toBe(true);
+
+    // Repeated has content tokens are ANDed.
+    const thinkingOnly = makeChat({
+      chat_id: 'thinking-only',
+      messages: [
+        {
+          message_id: 'm1',
+          role: 'assistant',
+          timestamp: '2026-01-01T00:00:00Z',
+          parts: [
+            {
+              part_id: 'p1',
+              class: 'thinking',
+              state: 'live',
+              raw_bytes: 1,
+              compressed_bytes: 1,
+            },
+          ],
+        },
+      ],
+    });
+    expect(
+      chatMatchesFilters(
+        thinkingOnly,
+        [
+          { key: 'has', value: 'thinking' },
+          { key: 'has', value: 'tools' },
+        ],
+        '',
+        false,
+        'all',
+        'all',
+        'all',
+      ).matched,
+    ).toBe(false);
+  });
+
+  test('detects in-progress filter drafts so they are not searched as free text', () => {
+    expect(isFilterDraftText('pro')).toBe(true);
+    expect(isFilterDraftText('has:sub')).toBe(true);
+    expect(isFilterDraftText('is:')).toBe(true);
+    expect(isFilterDraftText('#urgent')).toBe(true);
+    expect(isFilterDraftText('-tag:old')).toBe(true);
+    expect(isFilterDraftText('hello')).toBe(false);
+    expect(isFilterDraftText('hello world')).toBe(false);
+    expect(isFilterDraftText('https://example.com')).toBe(false);
   });
 
   test('nests project folders under their parent project', () => {

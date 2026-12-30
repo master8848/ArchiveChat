@@ -36,6 +36,7 @@ export function SourceIcon({
     return (
       <svg
         aria-hidden="true"
+        data-source-icon="opencode"
         viewBox="0 0 240 300"
         fill="none"
         className={cls}
@@ -47,7 +48,7 @@ export function SourceIcon({
   }
   if (platform === 'pi') {
     return (
-      <svg aria-hidden="true" viewBox="0 0 800 800" className={cls}>
+      <svg aria-hidden="true" data-source-icon="pi" viewBox="0 0 800 800" className={cls}>
         <path d={PI_TOP} fill="#F09082" />
         <path d={PI_STEM} fill="#4D9ABF" />
         <path d={PI_DOT} fill="#F1BE58" />
@@ -56,7 +57,7 @@ export function SourceIcon({
   }
   if (platform === 'antigravity') {
     return (
-      <svg aria-hidden="true" viewBox="0 0 207 207" className={cls}>
+      <svg aria-hidden="true" data-source-icon="antigravity" viewBox="0 0 207 207" className={cls}>
         <path d={ANTIGRAVITY} fill="currentColor" />
       </svg>
     );
@@ -67,6 +68,7 @@ export function SourceIcon({
         src="/vendor-icons/jcode.png"
         alt=""
         aria-hidden="true"
+        data-source-icon="jcode"
         draggable={false}
         className={`${cls} object-contain dark:invert`}
       />
@@ -74,35 +76,40 @@ export function SourceIcon({
   }
   if (platform === 'claude_code') {
     return (
-      <svg aria-hidden="true" viewBox="0 0 24 24" className={cls}>
-        <path d={CLAUDE_CODE} fill="#D97757" fillRule="evenodd" />
+      <svg
+        aria-hidden="true"
+        data-source-icon="claude_code"
+        viewBox="0 0 24 24"
+        className={cls}
+      >
+        <path d={CLAUDE_CODE} fill="#D97757" fillRule="evenodd" clipRule="evenodd" />
       </svg>
     );
   }
   if (platform === 'claude') {
     return (
-      <svg aria-hidden="true" viewBox="0 0 24 24" className={cls}>
+      <svg aria-hidden="true" data-source-icon="claude" viewBox="0 0 24 24" className={cls}>
         <path d={CLAUDE} fill="#D97757" />
       </svg>
     );
   }
   if (platform === 'codex') {
     return (
-      <svg aria-hidden="true" viewBox="0 0 24 24" className={cls}>
-        <path d={CODEX} fill="currentColor" />
+      <svg aria-hidden="true" data-source-icon="codex" viewBox="0 0 24 24" className={cls}>
+        <path d={CODEX} fill="currentColor" fillRule="evenodd" clipRule="evenodd" />
       </svg>
     );
   }
   if (platform === 'chatgpt') {
     return (
-      <svg aria-hidden="true" viewBox="0 0 24 24" className={cls}>
+      <svg aria-hidden="true" data-source-icon="chatgpt" viewBox="0 0 24 24" className={cls}>
         <path d={OPENAI} fill="currentColor" fillRule="evenodd" />
       </svg>
     );
   }
   if (platform === 'gemini') {
     return (
-      <svg aria-hidden="true" viewBox="0 0 24 24" className={cls}>
+      <svg aria-hidden="true" data-source-icon="gemini" viewBox="0 0 24 24" className={cls}>
         <defs>
           <linearGradient
             id={gradientId}
@@ -121,7 +128,7 @@ export function SourceIcon({
       </svg>
     );
   }
-  return <Terminal aria-hidden="true" className={cls} />;
+  return <Terminal aria-hidden="true" data-source-icon="terminal" className={cls} />;
 }
 
 export default SourceIcon;

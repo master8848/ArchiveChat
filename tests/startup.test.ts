@@ -6,6 +6,8 @@ import { createHandler } from "../server/app";
 import { createStartupSources } from "../server/startup";
 import {
   createAgyFixture,
+  createClaudeFixture,
+  createCodexFixture,
   createJcodeFixture,
   createPiFixture,
   createV1Db,
@@ -45,10 +47,14 @@ describe("startup default sources and read-only enforcement", () => {
     createAgyFixture(antigravityDir);
     const jcodeDir = join(root, "jcode-sessions");
     createJcodeFixture(jcodeDir);
+    const claudeDir = join(root, "claude-projects");
+    createClaudeFixture(claudeDir);
+    const codexDir = join(root, "codex-sessions");
+    createCodexFixture(codexDir);
     const libraryDir = join(root, "library");
 
     const startup = await createStartupSources({
-      defaultOverrides: { opencodeDb, piDir, antigravityDir, jcodeDir },
+      defaultOverrides: { opencodeDb, piDir, antigravityDir, jcodeDir, claudeDir, codexDir },
       libraryDir,
     });
 
@@ -59,6 +65,8 @@ describe("startup default sources and read-only enforcement", () => {
       expect(byPath.has(piDir)).toBe(true);
       expect(byPath.has(antigravityDir)).toBe(true);
       expect(byPath.has(jcodeDir)).toBe(true);
+      expect(byPath.has(claudeDir)).toBe(true);
+      expect(byPath.has(codexDir)).toBe(true);
       expect(sources.some((source) => source.vendor === "library")).toBe(true);
 
       for (const source of sources) {
@@ -73,6 +81,8 @@ describe("startup default sources and read-only enforcement", () => {
       const piSource = byPath.get(piDir)!;
       const agySource = byPath.get(antigravityDir)!;
       const jcodeSource = byPath.get(jcodeDir)!;
+      const claudeSource = byPath.get(claudeDir)!;
+      const codexSource = byPath.get(codexDir)!;
       expect(opencodeSource.available).toBe(true);
       expect(opencodeSource.vendor).toBe("opencode-v1");
       expect(piSource.available).toBe(true);
@@ -81,6 +91,10 @@ describe("startup default sources and read-only enforcement", () => {
       expect(agySource.vendor).toBe("antigravity");
       expect(jcodeSource.available).toBe(true);
       expect(jcodeSource.vendor).toBe("jcode");
+      expect(claudeSource.available).toBe(true);
+      expect(claudeSource.vendor).toBe("claude-code");
+      expect(codexSource.available).toBe(true);
+      expect(codexSource.vendor).toBe("codex");
 
       const handler = useStartup(startup);
       const config = (await (
@@ -89,7 +103,7 @@ describe("startup default sources and read-only enforcement", () => {
       expect(config.write).toBe(false);
       expect(config.capabilities.write).toBe(false);
       expect(config.capabilities.delete).toBe(false);
-      expect(config.sources.length).toBeGreaterThanOrEqual(4);
+      expect(config.sources.length).toBeGreaterThanOrEqual(6);
 
       const projectsResponse = await handler(
         new Request(
@@ -138,6 +152,8 @@ describe("startup default sources and read-only enforcement", () => {
     const missingPi = join(root, "no-pi");
     const missingAgy = join(root, "no-agy");
     const missingJcode = join(root, "no-jcode");
+    const missingClaude = join(root, "no-claude");
+    const missingCodex = join(root, "no-codex");
     const libraryDir = join(root, "library");
 
     const startup = await createStartupSources({
@@ -146,6 +162,8 @@ describe("startup default sources and read-only enforcement", () => {
         piDir: missingPi,
         antigravityDir: missingAgy,
         jcodeDir: missingJcode,
+        claudeDir: missingClaude,
+        codexDir: missingCodex,
       },
       libraryDir,
     });
@@ -153,7 +171,7 @@ describe("startup default sources and read-only enforcement", () => {
     try {
       const sources = startup.hub.list();
       const defaults = sources.filter((source) => source.isDefault && source.vendor !== "library");
-      expect(defaults.length).toBe(4);
+      expect(defaults.length).toBe(6);
       for (const source of defaults) {
         expect(source.available).toBe(false);
         expect(source.readOnly).toBe(true);
@@ -169,7 +187,7 @@ describe("startup default sources and read-only enforcement", () => {
       expect(config.vendor).toBe("library");
       expect(config.write).toBe(false);
       expect(config.library.available).toBe(true);
-      expect(config.sources.length).toBeGreaterThanOrEqual(4);
+      expect(config.sources.length).toBeGreaterThanOrEqual(6);
 
       const projects = await handler(new Request("http://localhost/api/projects"));
       expect(projects.status).toBe(200);
@@ -195,6 +213,10 @@ describe("startup default sources and read-only enforcement", () => {
     createAgyFixture(antigravityDir);
     const jcodeDir = join(root, "jcode-sessions");
     createJcodeFixture(jcodeDir);
+    const claudeDir = join(root, "claude-projects");
+    createClaudeFixture(claudeDir);
+    const codexDir = join(root, "codex-sessions");
+    createCodexFixture(codexDir);
     const libraryDir = join(root, "library");
 
     const startup = await createStartupSources({
@@ -204,6 +226,8 @@ describe("startup default sources and read-only enforcement", () => {
         piDir,
         antigravityDir,
         jcodeDir,
+        claudeDir,
+        codexDir,
       },
       libraryDir,
     });
@@ -216,6 +240,8 @@ describe("startup default sources and read-only enforcement", () => {
       expect(sources.some((source) => source.path === piDir)).toBe(true);
       expect(sources.some((source) => source.path === antigravityDir)).toBe(true);
       expect(sources.some((source) => source.path === jcodeDir)).toBe(true);
+      expect(sources.some((source) => source.path === claudeDir)).toBe(true);
+      expect(sources.some((source) => source.path === codexDir)).toBe(true);
 
       const handler = useStartup(startup);
       const config = (await (

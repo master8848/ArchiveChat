@@ -14,6 +14,7 @@ import {
 } from './routes/pages';
 import {
   validateChatsSearch,
+  validateImportSearch,
   validateSettingsSearch,
 } from './routes/search';
 import { AppControllerProvider } from './state/app-controller';
@@ -64,6 +65,7 @@ const listsRoute = createRoute({
 const importRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/import',
+  validateSearch: validateImportSearch,
   component: ImportPage,
 });
 

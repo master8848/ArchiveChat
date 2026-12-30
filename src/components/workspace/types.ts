@@ -15,7 +15,19 @@ export type ListPickerMode = 'message' | 'chat';
 
 export type SnippetLabel = 'You' | 'AI' | 'Tool' | 'Thinking';
 
-export type PruneClass = 'thinking' | 'tool_call' | 'tool_output' | 'all_tools';
+export type PruneClass =
+  | 'thinking'
+  | 'tool_call'
+  | 'tool_output'
+  | 'all_tools'
+  | 'subagent_detail'
+  | 'subagent_clear';
+
+export interface SubagentTarget {
+  sessionId: string;
+  title: string;
+  summary?: string | null;
+}
 
 export interface RemoteSearch {
   query: string;

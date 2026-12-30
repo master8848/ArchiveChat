@@ -1,6 +1,21 @@
 import type { ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 
+function settingSlug(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export function settingRowId(title: string) {
+  return `setting-row-${settingSlug(title)}`;
+}
+
+export function settingGroupId(title: string) {
+  return `setting-group-${settingSlug(title)}`;
+}
+
 export function SettingsPageHeader({
   title,
   description,
@@ -21,14 +36,16 @@ export function SettingsPageHeader({
 export function SettingsGroup({
   title,
   icon: Icon,
+  id,
   children,
 }: {
   title: string;
   icon?: LucideIcon;
+  id?: string;
   children: ReactNode;
 }) {
   return (
-    <section>
+    <section id={id ?? settingGroupId(title)}>
       <div className="flex items-center gap-2 border-b border-[var(--cv-border)] pb-2.5">
         {Icon && <Icon className="h-3.5 w-3.5 text-[var(--cv-accent)]" />}
         <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--cv-ink-muted)]">
@@ -43,14 +60,19 @@ export function SettingsGroup({
 export function SettingsRow({
   title,
   description,
+  id,
   children,
 }: {
   title: string;
   description?: string;
+  id?: string;
   children?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 py-4">
+    <div
+      id={id ?? settingRowId(title)}
+      className="flex flex-wrap items-center justify-between gap-4 py-4"
+    >
       <div className="min-w-0">
         <div className="text-sm font-medium text-[var(--cv-ink)]">{title}</div>
         {description && (

@@ -4,6 +4,7 @@ import type { Chat, ParsedFilterToken, SearchRole, SearchScope, SourcePlatform }
 import { SOURCE_LABELS, SOURCE_SLUG } from '../../utils/format';
 import { Button } from './button';
 import { Input } from './input';
+import { SourceIcon } from './source-icon';
 
 type FilterKey = ParsedFilterToken['key'] | 'chatTitle';
 
@@ -13,6 +14,7 @@ interface Suggestion {
   insertValue?: string;
   label: string;
   description: string;
+  platform?: SourcePlatform;
 }
 
 const KEY_DEFS: { key: FilterKey; description: string }[] = [
@@ -22,7 +24,7 @@ const KEY_DEFS: { key: FilterKey; description: string }[] = [
   { key: 'tag', description: 'Tag assigned at import' },
   { key: 'import', description: 'Import batch / iteration id' },
   { key: 'is', description: 'Flag: ascii, non-ascii, pinned, hidden, stub' },
-  { key: 'has', description: 'Content: thinking, tools, attachment' },
+  { key: 'has', description: 'Content: thinking, tools, attachment, subagent' },
 ];
 
 const IS_OPTIONS = [
@@ -37,6 +39,7 @@ const HAS_OPTIONS = [
   { value: 'thinking', desc: 'Includes thinking traces' },
   { value: 'tools', desc: 'Includes tool calls or outputs' },
   { value: 'attachment', desc: 'Includes attachments' },
+  { value: 'subagent', desc: 'Includes subagent sessions' },
 ];
 
 const QUICK_EXAMPLES: Suggestion[] = [
@@ -60,6 +63,13 @@ const QUICK_EXAMPLES: Suggestion[] = [
     insertValue: 'hidden',
     label: 'is:hidden',
     description: 'Show hidden conversations',
+  },
+  {
+    kind: 'value',
+    insertKey: 'has',
+    insertValue: 'subagent',
+    label: 'has:subagent',
+    description: 'Chats that spawned subagents',
   },
 ];
 
@@ -85,6 +95,7 @@ function buildSuggestions(
           insertValue: SOURCE_SLUG[src],
           label: `provider:${SOURCE_SLUG[src]}`,
           description: SOURCE_LABELS[src],
+          platform: src,
         }))
         .filter(
           (s) =>
@@ -241,7 +252,12 @@ function FilterSuggestionMenu({
                 }`,
               })}
             >
-              <span className="font-mono font-medium whitespace-nowrap">{item.label}</span>
+              <span className="flex min-w-0 items-center gap-2">
+                {item.platform && (
+                  <SourceIcon source={item.platform} className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span className="font-mono font-medium whitespace-nowrap">{item.label}</span>
+              </span>
               <span
                 className={`truncate text-[11px] ${
                   active ? 'text-[var(--cv-accent-ink)]/80' : 'text-[var(--cv-ink-subtle)]'
@@ -280,10 +296,22 @@ export function FilterSearchInput({
   onChangeFreeText: (value: string) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const suppressFocusMenuRef = useRef(false);
 
   useEffect(() => {
     if (focusSearchToken && focusSearchToken > 0) {
-      window.requestAnimationFrame(() => inputRef.current?.focus());
+      window.requestAnimationFrame(() => {
+        const input = inputRef.current;
+        if (!input) return;
+        if (document.activeElement === input) {
+          suppressFocusMenuRef.current = false;
+          return;
+        }
+        // Shortcut focus should only move the cursor into the search bar,
+        // not pop the suggestions dialog open.
+        suppressFocusMenuRef.current = true;
+        input.focus();
+      });
     }
   }, [focusSearchToken]);
 
@@ -292,15 +320,37 @@ export function FilterSearchInput({
     [chats],
   );
   const availableProjects = useMemo(
-    () => Array.from(new Set(chats.map((c) => c.project_name))).sort(),
+    () =>
+      Array.from(
+        new Set(
+          chats
+            .map((c) => c.project_name.trim())
+            .filter((name) => name.length > 0),
+        ),
+      ).sort(),
     [chats],
   );
   const availableTags = useMemo(
-    () => Array.from(new Set(chats.flatMap((c) => c.import_tags))).sort(),
+    () =>
+      Array.from(
+        new Set(
+          chats
+            .flatMap((c) => c.import_tags)
+            .map((tag) => tag.trim())
+            .filter((tag) => tag.length > 0),
+        ),
+      ).sort(),
     [chats],
   );
   const availableImports = useMemo(
-    () => Array.from(new Set(chats.map((c) => c.import_id).filter((id): id is string => Boolean(id)))).sort(),
+    () =>
+      Array.from(
+        new Set(
+          chats
+            .map((c) => c.import_id?.trim())
+            .filter((id): id is string => Boolean(id)),
+        ),
+      ).sort(),
     [chats],
   );
   const suggestions = useMemo(
@@ -349,8 +399,11 @@ export function FilterSearchInput({
     if (suggestion.kind === 'key') {
       onChangeFreeText(`${suggestion.insertKey}:`);
       inputRef.current?.focus();
-    } else if (suggestion.insertValue) {
-      onAddToken({ key: suggestion.insertKey as ParsedFilterToken['key'], value: suggestion.insertValue });
+    } else if (suggestion.insertValue?.trim()) {
+      onAddToken({
+        key: suggestion.insertKey as ParsedFilterToken['key'],
+        value: suggestion.insertValue.trim(),
+      });
       onChangeFreeText('');
       inputRef.current?.focus();
     }
@@ -384,7 +437,13 @@ export function FilterSearchInput({
       <Input
         {...getInputProps({
           ref: inputRef,
-          onFocus: () => openMenu(),
+          onFocus: () => {
+            if (suppressFocusMenuRef.current) {
+              suppressFocusMenuRef.current = false;
+              return;
+            }
+            openMenu();
+          },
           onKeyDown: (e) => {
             if (e.key === 'Enter') {
               if (!isOpen || !suggestions[highlightedIndex]) {

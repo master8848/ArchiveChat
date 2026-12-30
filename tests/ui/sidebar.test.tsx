@@ -29,6 +29,8 @@ function renderSidebar({
   drawerExpanded,
   onToggleDrawer = () => {},
   selectedChatId = null,
+  activeScreen = "chats",
+  sidebarTab = "sources",
   onCreateProject = () => {},
   projects: projectsOverride,
   chats: chatsOverride,
@@ -38,6 +40,8 @@ function renderSidebar({
   drawerExpanded: boolean;
   onToggleDrawer?: () => void;
   selectedChatId?: string | null;
+  activeScreen?: ScreenId;
+  sidebarTab?: SidebarTabId;
   projects?: Project[];
   chats?: Chat[];
   onMoveChatToProject?: (
@@ -78,9 +82,9 @@ function renderSidebar({
         chats={chatsOverride ?? [chat]}
         savedLists={savedLists}
         smartLists={smartLists}
-        activeScreen={"chats" as ScreenId}
+        activeScreen={activeScreen}
         selectedChatId={selectedChatId}
-        sidebarTab={"sources" as SidebarTabId}
+        sidebarTab={sidebarTab}
         onChangeSidebarTab={noop}
         drawerExpanded={drawerExpanded}
         onToggleDrawer={onToggleDrawer}
@@ -134,6 +138,55 @@ describe("shadcn Sidebar integration", () => {
     expect(onToggleDrawer).toHaveBeenCalledTimes(1);
   });
 
+  test("highlights exactly one ribbon item for mixed screen and sidebar state", async () => {
+    const cases: {
+      activeScreen: ScreenId;
+      selectedChatId: string | null;
+      sidebarTab: SidebarTabId;
+      expected: string;
+    }[] = [
+      {
+        activeScreen: "chats",
+        selectedChatId: "chat-1",
+        sidebarTab: "sources",
+        expected: "ribbon-sources",
+      },
+      {
+        activeScreen: "chats",
+        selectedChatId: null,
+        sidebarTab: "lists",
+        expected: "ribbon-search",
+      },
+      {
+        activeScreen: "import",
+        selectedChatId: "chat-1",
+        sidebarTab: "sources",
+        expected: "ribbon-import",
+      },
+      {
+        activeScreen: "lists",
+        selectedChatId: "chat-1",
+        sidebarTab: "sources",
+        expected: "ribbon-lists",
+      },
+    ];
+
+    for (const entry of cases) {
+      const { unmount } = renderSidebar({
+        drawerExpanded: true,
+        selectedChatId: entry.selectedChatId,
+        activeScreen: entry.activeScreen,
+        sidebarTab: entry.sidebarTab,
+      });
+      const activeItems = screen
+        .getAllByTestId(/^ribbon-/)
+        .filter((el) => el.getAttribute("data-active") === "true");
+      expect(activeItems).toHaveLength(1);
+      expect(activeItems[0].getAttribute("data-testid")).toBe(entry.expected);
+      unmount();
+    }
+  });
+
   test("opens folder actions menu without multi-chat markdown export", async () => {
     const user = userEvent.setup();
     renderSidebar({ drawerExpanded: true });
@@ -161,6 +214,44 @@ describe("shadcn Sidebar integration", () => {
       expect(row.getAttribute("data-active")).toBe("true");
     });
     expect(screen.getByText("Native chat")).toBeTruthy();
+  });
+
+  test("renders Claude Code and Codex source icons on sidebar chat rows", async () => {
+    const user = userEvent.setup();
+    renderSidebar({
+      drawerExpanded: true,
+      chats: [
+        {
+          ...chat,
+          chat_id: "claude-chat",
+          title: "Claude chat",
+          source: "claude_code",
+          project_name: "legacy-chats",
+        },
+        {
+          ...chat,
+          chat_id: "codex-chat",
+          title: "Codex chat",
+          source: "codex",
+          project_name: "legacy-chats",
+        },
+      ],
+    });
+
+    await user.click(screen.getByRole("button", { name: "Claude Code" }));
+    await user.click(screen.getByRole("button", { name: "legacy-chats" }));
+    const claudeRow = screen
+      .getAllByTestId("sidebar-chat-row")
+      .find((row) => row.getAttribute("data-chat-id") === "claude-chat");
+    expect(claudeRow?.querySelector('[data-source-icon="claude_code"]')).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Claude Code" }));
+    await user.click(screen.getByRole("button", { name: "Codex" }));
+    await user.click(screen.getByRole("button", { name: "legacy-chats" }));
+    const codexRow = screen
+      .getAllByTestId("sidebar-chat-row")
+      .find((row) => row.getAttribute("data-chat-id") === "codex-chat");
+    expect(codexRow?.querySelector('[data-source-icon="codex"]')).toBeTruthy();
   });
 
   test("collapses all projects and providers from the section heading", async () => {

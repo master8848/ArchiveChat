@@ -25,6 +25,7 @@ import {
   updateSmartList,
 } from '../api/client';
 import { searchLibrary } from '../api/library';
+import { SEARCH_DEBOUNCE_MS, useDebouncedValue } from '../utils/debounce';
 import {
   extractHasMore,
   extractSessions,
@@ -368,10 +369,19 @@ export function mapSessionDetailToMessages(detail: SessionDetail | undefined | n
       const part = makePart(`${item.id}:subagent`, 'text', content, { has_ascii: false });
       totalBytes += part.raw_bytes;
       sizeBytes += part.raw_bytes;
+      const summary =
+        typeof item.summary === 'string'
+          ? item.summary
+          : item.summary && typeof item.summary === 'object'
+            ? JSON.stringify(item.summary)
+            : undefined;
       messages.push({
         message_id: `subagent:${item.id}`,
         role: 'assistant',
         subagent: true,
+        subagent_session_id: item.id,
+        subagent_title: title,
+        ...(summary ? { subagent_summary: summary } : {}),
         timestamp: toIso(item.timestamp ?? detail.updatedAt, fallbackTime),
         parts: [part],
       });
@@ -928,16 +938,8 @@ export function useServerSearch(options: {
   projects: Project[];
 }) {
   const { sourceId, query, role, enabled, projects } = options;
-  const [debounced, setDebounced] = useState(query);
-
-  useEffect(() => {
-    if (!query.trim()) {
-      setDebounced('');
-      return;
-    }
-    const timer = window.setTimeout(() => setDebounced(query), 250);
-    return () => window.clearTimeout(timer);
-  }, [query]);
+  const debouncedValue = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
+  const debounced = query.trim() ? debouncedValue : '';
 
   const scope = role === 'user' ? 'user' : role === 'assistant' ? 'assistant' : 'all';
   const trimmed = debounced.trim();
@@ -1045,6 +1047,8 @@ export function buildLibrarySearchRequest(input: {
         scopes.add('tools');
       } else if (lower === 'attachment' || lower === 'attachments' || lower === 'assets') {
         request.hasAssets = true;
+      } else if (lower === 'subagent' || lower === 'subagents') {
+        request.hasSubagent = true;
       }
     }
   }
@@ -1083,16 +1087,8 @@ export function useLibrarySearch(options: {
     projects,
     limit,
   } = options;
-  const [debounced, setDebounced] = useState(query);
-
-  useEffect(() => {
-    if (!query.trim()) {
-      setDebounced('');
-      return;
-    }
-    const timer = window.setTimeout(() => setDebounced(query), 250);
-    return () => window.clearTimeout(timer);
-  }, [query]);
+  const debouncedValue = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
+  const debounced = query.trim() ? debouncedValue : '';
 
   const request = useMemo(
     () =>
@@ -1110,7 +1106,12 @@ export function useLibrarySearch(options: {
   const trimmed = debounced.trim();
   const tokenNeedsRemote = (token: ParsedFilterToken) =>
     token.key === 'has' || (token.key === 'is' && token.value.toLowerCase() === 'stub');
-  const active = enabled && (trimmed.length > 0 || tokens.some(tokenNeedsRemote));
+  // Single-character prefixes can match most of a large library and stall the
+  // server while typing. Wait for two characters unless a remote-only token
+  // filter is active on its own.
+  const active =
+    enabled &&
+    (trimmed.length >= 2 || (trimmed.length === 0 && tokens.some(tokenNeedsRemote)));
   const requestKey = useMemo(() => JSON.stringify(request), [request]);
 
   const searchQuery = useQuery({

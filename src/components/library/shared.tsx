@@ -63,7 +63,7 @@ export function SectionCard({
   children,
   className = '',
 }: {
-  title?: string;
+  title?: ReactNode;
   description?: string;
   actions?: ReactNode;
   children: ReactNode;

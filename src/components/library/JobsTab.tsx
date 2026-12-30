@@ -1,12 +1,37 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Play, RotateCcw, Square, XCircle } from 'lucide-react';
-import { cancelJob, getJobs, jobsEventsUrl, retryJob } from '../../api/client';
+import {
+  CheckCircle2,
+  Info,
+  RotateCcw,
+  Square,
+  XCircle,
+} from 'lucide-react';
+import { cancelJob, getJobs, jobsEventsUrl, retryJob, settleJob } from '../../api/client';
 import type { JobRecord } from '../../types';
 import { formatShortDate } from '../../utils/format';
 import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAppController } from '../../state/app-controller';
 import { errorMessage, Notice, SectionCard } from './shared';
+
+type JobsTabId = 'active' | 'completed' | 'issues';
+
+function isActiveJob(job: JobRecord): boolean {
+  return job.status === 'queued' || job.status === 'running';
+}
+
+function isIssueJob(job: JobRecord): boolean {
+  return job.status === 'failed' || job.status === 'stalled';
+}
+
+function isUnsettledJob(job: JobRecord): boolean {
+  return isIssueJob(job) && !job.settledAt;
+}
+
+function isFinishedJob(job: JobRecord): boolean {
+  return job.status === 'completed' || job.status === 'canceled';
+}
 
 function statusColor(status: string): string {
   switch (status) {
@@ -28,17 +53,26 @@ function JobRow({
   job,
   onCancel,
   onRetry,
+  onSettle,
   busy,
 }: {
   job: JobRecord;
   onCancel: (job: JobRecord) => void;
   onRetry: (job: JobRecord) => void;
+  onSettle: (job: JobRecord) => void;
   busy: boolean;
 }) {
   const active = job.status === 'queued' || job.status === 'running';
+  const completed = job.status === 'completed';
   const total = Number(job.total) || 0;
   const progress = Number(job.progress) || 0;
-  const pct = total > 0 ? Math.min(100, Math.round((progress / total) * 100)) : active ? 5 : 0;
+  const pct = completed
+    ? 100
+    : total > 0
+      ? Math.min(100, Math.round((progress / total) * 100))
+      : active
+        ? 5
+        : 0;
   const canRetry =
     !active &&
     (job.status === 'failed' || job.status === 'canceled' || job.status === 'stalled') &&
@@ -59,6 +93,8 @@ function JobRow({
       'export-library',
       'export-session',
     ].includes(job.type);
+  const issue = job.status === 'failed' || job.status === 'stalled';
+  const unsettled = issue && !job.settledAt;
   return (
     <div className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/30 p-4 space-y-2.5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -67,6 +103,11 @@ function JobRow({
             <span className={`font-mono text-xs font-semibold ${statusColor(job.status)}`}>
               {job.status}
             </span>
+            {issue && job.settledAt && (
+              <span className="rounded bg-[var(--cv-surface-tonal)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--cv-ink-muted)]">
+                settled
+              </span>
+            )}
             <span className="rounded bg-[var(--cv-surface-tonal)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--cv-ink-muted)]">
               {job.type}
             </span>
@@ -95,6 +136,17 @@ function JobRow({
             >
               <Square className="h-3 w-3" />
               <span>Cancel</span>
+            </Button>
+          )}
+          {unsettled && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => onSettle(job)}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              <span>Settle</span>
             </Button>
           )}
           {canRetry && (
@@ -127,7 +179,11 @@ function JobRow({
         </div>
         <div className="flex items-center justify-between font-mono text-[10px] tabular-nums text-[var(--cv-ink-subtle)]">
           <span>
-            {progress} / {total || '?'}
+            {completed
+              ? total > 0
+                ? `${total} / ${total}`
+                : 'Completed'
+              : `${progress} / ${total || '?'}`}
           </span>
           <span>{pct}%</span>
         </div>
@@ -139,6 +195,7 @@ function JobRow({
 export function JobsTab() {
   const queryClient = useQueryClient();
   const { confirm } = useAppController();
+  const [tab, setTab] = useState<JobsTabId | null>(null);
   const jobsQuery = useQuery({
     queryKey: ['jobs'],
     queryFn: getJobs,
@@ -187,36 +244,67 @@ export function JobsTab() {
     },
   });
 
+  const settleMutation = useMutation({
+    mutationFn: (id: string) => settleJob(id),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries();
+    },
+  });
+
   const jobs = jobsQuery.data ?? [];
-  const busy = cancelMutation.isPending || retryMutation.isPending;
-  const activeCount = jobs.filter(
-    (job) => job.status === 'queued' || job.status === 'running'
-  ).length;
+  const busy =
+    cancelMutation.isPending || retryMutation.isPending || settleMutation.isPending;
+  const activeJobs = jobs.filter(isActiveJob);
+  const finishedJobs = jobs.filter(isFinishedJob);
+  const issueJobs = jobs.filter(isIssueJob);
+  const unsettledJobs = jobs.filter(isUnsettledJob);
+  const effectiveTab: JobsTabId = tab ?? (unsettledJobs.length > 0 ? 'issues' : 'active');
+  const visibleJobs =
+    effectiveTab === 'active'
+      ? activeJobs
+      : effectiveTab === 'completed'
+        ? finishedJobs
+        : issueJobs;
+  const tabs: { id: JobsTabId; label: string; count: number }[] = [
+    { id: 'active', label: 'In progress', count: activeJobs.length },
+    { id: 'completed', label: 'Completed', count: finishedJobs.length },
+    { id: 'issues', label: 'Stalled / Errors', count: issueJobs.length },
+  ];
 
   return (
     <div className="space-y-4">
       <SectionCard
-        title="Jobs"
-        description="Imports, exports, cleanup/pruning, deletes and move/evict run one at a time from the SQLite background queue with live progress."
+        title={
+          <span className="inline-flex items-center gap-1.5">
+            <span>Jobs</span>
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger
+                  type="button"
+                  aria-label="About jobs"
+                  className="inline-flex cursor-help items-center text-[var(--cv-ink-muted)]"
+                >
+                  <Info className="h-3.5 w-3.5" />
+                </TooltipTrigger>
+                <TooltipContent>
+                  Imports, exports, cleanup/pruning, deletes and move/evict run one at a time
+                  from the SQLite background queue with live progress.
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          </span>
+        }
         actions={
           <Button variant="outline" size="sm" onClick={() => jobsQuery.refetch()}>
             Refresh
           </Button>
         }
       >
-        <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--cv-ink-muted)]">
-          <span className="inline-flex items-center gap-1.5">
-            <Play className="h-3.5 w-3.5 text-[var(--cv-accent)]" />
-            <span className="tabular-nums">{activeCount} active</span>
-          </span>
-          <span>·</span>
-          <span className="tabular-nums">{jobs.length} total</span>
-        </div>
-
         {jobsQuery.isLoading && <Notice kind="info">Loading jobs…</Notice>}
         {jobsQuery.error && <Notice>{errorMessage(jobsQuery.error)}</Notice>}
         {cancelMutation.error && <Notice>{errorMessage(cancelMutation.error)}</Notice>}
         {retryMutation.error && <Notice>{errorMessage(retryMutation.error)}</Notice>}
+        {settleMutation.error && <Notice>{errorMessage(settleMutation.error)}</Notice>}
 
         {!jobsQuery.isLoading && jobs.length === 0 && (
           <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--cv-border-strong)] px-6 py-10 text-center">
@@ -228,8 +316,59 @@ export function JobsTab() {
           </div>
         )}
 
+        {jobs.length > 0 && (
+          <div
+            role="tablist"
+            aria-label="Job filters"
+            data-testid="jobs-tabs"
+            className="flex flex-wrap items-center gap-1 border-b border-[var(--cv-border)] pb-2"
+          >
+            {tabs.map((item) => {
+              const active = effectiveTab === item.id;
+              const hasIssues = item.id === 'issues' && unsettledJobs.length > 0;
+              return (
+                <Button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`jobs-tab-${item.id}`}
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setTab(item.id)}
+                  className={`gap-1.5 px-3 py-1.5 ${
+                    active
+                      ? hasIssues
+                        ? 'bg-[var(--cv-danger-bg)] text-[var(--cv-danger)]'
+                        : 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
+                      : hasIssues
+                        ? 'text-[var(--cv-danger)] hover:bg-[var(--cv-danger-bg)]'
+                        : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  <span className="tabular-nums">{item.count}</span>
+                </Button>
+              );
+            })}
+          </div>
+        )}
+
+        {jobs.length > 0 && visibleJobs.length === 0 && (
+          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--cv-border-strong)] px-6 py-10 text-center">
+            <CheckCircle2 className="mb-2 h-5 w-5 text-[var(--cv-ink-muted)]" />
+            <div className="text-sm font-medium text-[var(--cv-ink)]">
+              {effectiveTab === 'active'
+                ? 'No jobs in progress'
+                : effectiveTab === 'completed'
+                  ? 'No completed jobs'
+                  : 'No stalled or failed jobs'}
+            </div>
+          </div>
+        )}
+
         <div className="space-y-3">
-          {jobs.map((job) => (
+          {visibleJobs.map((job) => (
             <JobRow
               key={job.id}
               job={job}
@@ -245,6 +384,7 @@ export function JobsTab() {
                 if (ok) cancelMutation.mutate(target.id);
               }}
               onRetry={(target) => retryMutation.mutate(target.id)}
+              onSettle={(target) => settleMutation.mutate(target.id)}
             />
           ))}
         </div>

@@ -50,6 +50,13 @@
       "when": 1798608000003,
       "tag": "0006_project_parent",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1798608000004,
+      "tag": "0007_job_settled",
+      "breakpoints": true
     }
   ]
 }

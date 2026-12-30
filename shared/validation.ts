@@ -35,6 +35,16 @@ export const settingsSearchSchema = Type.Object({
 });
 export type SettingsSearch = Static<typeof settingsSearchSchema>;
 
+export const importTabValues = ["import", "jobs"] as const;
+export const importTabSchema = Type.Union([
+  Type.Literal("import"),
+  Type.Literal("jobs"),
+]);
+export const importSearchSchema = Type.Object({
+  tab: Type.Optional(importTabSchema),
+});
+export type ImportSearch = Static<typeof importSearchSchema>;
+
 export const retentionDaysSchema = Type.Number({ exclusiveMinimum: 0 });
 export type RetentionDays = Static<typeof retentionDaysSchema>;
 

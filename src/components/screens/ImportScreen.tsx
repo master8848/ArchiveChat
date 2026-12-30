@@ -1,37 +1,15 @@
 import { useState } from 'react';
-import {
-  Activity,
-  ArrowRightLeft,
-  Clock,
-  History,
-  ListChecks,
-  Package,
-  ShieldCheck,
-  Upload,
-  Wand2,
-} from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { Activity, Upload } from 'lucide-react';
 import type { BatchSummary } from '../../types/vault';
+import { getJobs } from '../../api/client';
 import { Button } from '../ui/button';
-import { AuditsTab } from '../library/AuditsTab';
-import { CleanupTab } from '../library/CleanupTab';
+import { TooltipHint } from '../ui/tooltip';
 import { ImportHistoryPanel } from '../library/ImportHistoryPanel';
 import { JobsTab } from '../library/JobsTab';
-import { MoveTab } from '../library/MoveTab';
-import { PacksTab } from '../library/PacksTab';
-import { PoliciesTab } from '../library/PoliciesTab';
-import { RetentionTab } from '../library/RetentionTab';
 import { VendorImportPanel } from '../library/VendorImportPanel';
 
-type LibraryTab =
-  | 'import'
-  | 'imports'
-  | 'packs'
-  | 'cleanup'
-  | 'move'
-  | 'policies'
-  | 'jobs'
-  | 'retention'
-  | 'audits';
+type LibraryTab = 'import' | 'jobs';
 
 const TABS: {
   id: LibraryTab;
@@ -39,24 +17,25 @@ const TABS: {
   icon: typeof Upload;
 }[] = [
   { id: 'import', label: 'Import', icon: Upload },
-  { id: 'imports', label: 'Import history', icon: History },
-  { id: 'packs', label: 'Batches', icon: Package },
-  { id: 'cleanup', label: 'Cleanup', icon: Wand2 },
-  { id: 'move', label: 'Move / Evict', icon: ArrowRightLeft },
-  { id: 'policies', label: 'Policies', icon: ListChecks },
   { id: 'jobs', label: 'Jobs', icon: Activity },
-  { id: 'retention', label: 'Retention', icon: Clock },
-  { id: 'audits', label: 'Audits', icon: ShieldCheck },
 ];
 
 export function ImportScreen({
+  tab = 'import',
+  onTabChange,
   onFilterImport,
 }: {
+  tab?: LibraryTab;
+  onTabChange?: (tab: LibraryTab) => void;
   batchesCount?: number;
   onRunMockImport?: (batch: BatchSummary) => void;
   onFilterImport?: (importId: string) => void;
 }) {
-  const [tab, setTab] = useState<LibraryTab>('import');
+  const [showHistory, setShowHistory] = useState(false);
+  const jobsQuery = useQuery({ queryKey: ['jobs'], queryFn: getJobs });
+  const unsettledCount = (jobsQuery.data ?? []).filter(
+    (job) => (job.status === 'failed' || job.status === 'stalled') && !job.settledAt
+  ).length;
 
   return (
     <div className="mx-auto w-full max-w-[980px] space-y-5 p-6">
@@ -84,7 +63,7 @@ export function ImportScreen({
               aria-selected={active}
               aria-controls={`library-panel-${item.id}`}
               data-testid={`library-tab-${item.id}`}
-              onClick={() => setTab(item.id)}
+              onClick={() => onTabChange?.(item.id)}
               variant="ghost"
               size="sm"
               className={`gap-1.5 px-3 py-1.5 ${
@@ -95,6 +74,18 @@ export function ImportScreen({
             >
               <Icon className="h-3.5 w-3.5" />
               <span>{item.label}</span>
+              {item.id === 'jobs' && unsettledCount > 0 && (
+                <TooltipHint
+                  content={`${unsettledCount} unsettled ${unsettledCount === 1 ? 'job' : 'jobs'}`}
+                >
+                <span
+                  data-testid="jobs-unsettled-badge"
+                  className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--cv-danger)] px-1 text-[10px] font-semibold tabular-nums text-white"
+                >
+                  {unsettledCount}
+                </span>
+                </TooltipHint>
+              )}
             </Button>
           );
         })}
@@ -105,15 +96,16 @@ export function ImportScreen({
         id={`library-panel-${tab}`}
         aria-labelledby={`library-tab-${tab}`}
       >
-        {tab === 'import' && <VendorImportPanel />}
-        {tab === 'imports' && <ImportHistoryPanel onFilterImport={onFilterImport} />}
-        {tab === 'packs' && <PacksTab />}
-        {tab === 'cleanup' && <CleanupTab />}
-        {tab === 'move' && <MoveTab />}
-        {tab === 'policies' && <PoliciesTab />}
+        {tab === 'import' &&
+          (showHistory ? (
+            <ImportHistoryPanel
+              onFilterImport={onFilterImport}
+              onBack={() => setShowHistory(false)}
+            />
+          ) : (
+            <VendorImportPanel onOpenHistory={() => setShowHistory(true)} />
+          ))}
         {tab === 'jobs' && <JobsTab />}
-        {tab === 'retention' && <RetentionTab />}
-        {tab === 'audits' && <AuditsTab />}
       </div>
     </div>
   );

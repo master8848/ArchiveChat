@@ -18,6 +18,7 @@ import { formatBytes } from '../../utils/format';
 import { ToggleSwitch } from '../ui/Primitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
+import { TooltipHint } from '../ui/tooltip';
 import type { LivePartCounts } from './helpers';
 import type { PruneClass } from './types';
 import type { ReaderState } from './useReaderState';
@@ -132,6 +133,7 @@ export function ReaderInspector({
 
         <p className="mt-3 text-xs text-[var(--cv-ink-subtle)]">
           Delete bytes below permanently (keeps readable stub size).
+          Tool clearing also applies to subagent runs in this chat.
         </p>
         <div className="mt-2.5 space-y-1.5">
           <Button
@@ -182,6 +184,7 @@ export function ReaderInspector({
               {liveCounts.tool_output}
             </span>
           </Button>
+          <TooltipHint content="Deletes tool calls and outputs in this chat and its subagent runs">
           <Button
             type="button"
             disabled={
@@ -197,6 +200,50 @@ export function ReaderInspector({
               {liveCounts.tool_call + liveCounts.tool_output}
             </span>
           </Button>
+          </TooltipHint>
+        </div>
+
+        <div className="mt-3 border-t border-[var(--cv-border)] pt-3">
+          <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-[var(--cv-ink-subtle)]">
+            <span>Subagents</span>
+            <span className="font-mono font-normal tabular-nums">
+              {liveCounts.subagents}
+            </span>
+          </div>
+          <div className="mt-2 space-y-1.5">
+            <TooltipHint content="Clears thinking, tool calls, and tool outputs inside subagent runs (keeps prompts and responses)">
+            <Button
+              type="button"
+              disabled={liveCounts.subagents === 0}
+              onClick={() => onPruneChatByClass('subagent_detail')}
+              data-testid="prune-subagent-detail-btn"
+              variant="outline"
+              size="sm"
+              className="flex h-auto w-full min-w-0 items-center justify-between whitespace-normal rounded-lg px-3 py-2 text-left text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] disabled:opacity-40 cursor-pointer"
+            >
+              <span className="inline-flex min-w-0 items-center gap-2">
+                <Scissors className="h-3.5 w-3.5 shrink-0 text-[var(--cv-ink-muted)]" />
+                Clear subagent tools &amp; thinking
+              </span>
+            </Button>
+            </TooltipHint>
+            <TooltipHint content="Removes everything inside subagent runs except prompts and responses: all tool calls, outputs, thinking, and events">
+            <Button
+              type="button"
+              disabled={liveCounts.subagents === 0}
+              onClick={() => onPruneChatByClass('subagent_clear')}
+              data-testid="prune-subagent-clear-btn"
+              variant="outline"
+              size="sm"
+              className="flex h-auto w-full min-w-0 items-center justify-between whitespace-normal rounded-lg px-3 py-2 text-left text-xs text-[var(--cv-ink)] hover:bg-[var(--cv-surface-tonal)] disabled:opacity-40 cursor-pointer"
+            >
+              <span className="inline-flex min-w-0 items-center gap-2">
+                <Scissors className="h-3.5 w-3.5 shrink-0 text-[var(--cv-ink-muted)]" />
+                Clear subagents
+              </span>
+            </Button>
+            </TooltipHint>
+          </div>
         </div>
       </div>
 
@@ -220,11 +267,11 @@ export function ReaderInspector({
                 key={comment.id}
                 className="rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] p-2.5"
               >
+                <TooltipHint content="Jump to message">
                 <button
                   type="button"
                   onClick={() => onJumpToComment(comment)}
                   className="w-full text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                  title="Jump to message"
                 >
                   <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--cv-ink-subtle)]">
                     <span className="truncate font-medium text-[var(--cv-ink)]">
@@ -248,11 +295,12 @@ export function ReaderInspector({
                     </div>
                   )}
                 </button>
+                </TooltipHint>
                 <div className="mt-1.5 flex justify-end">
+                  <TooltipHint content="Delete comment">
                   <Button
                     type="button"
                     aria-label="Delete comment"
-                    title="Delete comment"
                     data-testid={`comment-delete-${comment.id}`}
                     onClick={() => onDeleteComment(comment.id)}
                     variant="ghost"
@@ -261,6 +309,7 @@ export function ReaderInspector({
                   >
                     <Trash2 className="h-3 w-3" />
                   </Button>
+                  </TooltipHint>
                 </div>
               </li>
             ))}

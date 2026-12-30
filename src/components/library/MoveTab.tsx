@@ -12,6 +12,7 @@ import { sourceDisplayLabel } from '../../utils/format';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { SourceIcon } from '@/components/ui/source-icon';
 import { useAppController } from '../../state/app-controller';
 import {
   Select,
@@ -178,10 +179,13 @@ export function MoveTab() {
                 )}
                 {evictSources.map((source) => (
                   <SelectItem key={source.id} value={source.id}>
-                    {sourceDisplayLabel(
-                      source.vendor ?? source.kind ?? source.id,
-                      source.label
-                    )}
+                    <span className="inline-flex items-center gap-2">
+                      <SourceIcon
+                        source={source.vendor ?? source.kind ?? source.id}
+                        className="h-3.5 w-3.5 shrink-0"
+                      />
+                      {sourceDisplayLabel(source.vendor ?? source.kind ?? source.id, source.label)}
+                    </span>
                   </SelectItem>
                 ))}
               </SelectContent>

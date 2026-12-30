@@ -24,6 +24,41 @@ export function isPlaceholderTitle(title: string | null | undefined): boolean {
   return PLACEHOLDER_TITLES.has(String(title ?? '').trim().toLowerCase());
 }
 
+const FILTER_KEYS = [
+  'provider',
+  'tag',
+  'project',
+  'import',
+  'is',
+  'has',
+  'before',
+  'after',
+  'chatTitle',
+] as const;
+
+/**
+ * True while the search box contains an uncommitted filter expression such as
+ * `has:subagent` or `pro` (a filter-key prefix that opens the suggestions box).
+ * Search should wait until the user commits the filter with Enter or picks a
+ * suggestion, instead of treating the draft as free text.
+ */
+export function isFilterDraftText(value: string): boolean {
+  const trimmed = value.trimStart();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (trimmed.startsWith('#') || trimmed.startsWith('-#') || lower.startsWith('-tag:')) {
+    return true;
+  }
+  const colonIdx = lower.indexOf(':');
+  if (colonIdx > 0) {
+    return (FILTER_KEYS as readonly string[]).includes(lower.slice(0, colonIdx));
+  }
+  if (/\s/.test(trimmed)) return false;
+  return FILTER_KEYS.some(
+    (key) => lower.length <= key.length && key.toLowerCase().startsWith(lower),
+  );
+}
+
 export function titleFromText(text: string | null | undefined, maxLength = 90): string | null {
   const line =
     String(text ?? '')
@@ -232,7 +267,8 @@ export function chatMatchesFilters(
   includeCold: boolean,
   tagMatchMode: TagMatchMode = 'all',
   searchScope: SearchScope = 'all',
-  searchRole: SearchRole = 'all'
+  searchRole: SearchRole = 'all',
+  allChats?: Chat[]
 ): {
   matched: boolean;
   snippet?: string;
@@ -284,16 +320,33 @@ export function chatMatchesFilters(
     }
   }
 
+  // Repeated project / import tokens are ORed so multi-select matches any value
+  const projectTokens = tokens.filter((t) => t.key === 'project');
+  if (projectTokens.length > 0) {
+    const proj = chat.project_name.toLowerCase();
+    const ws = (chat.workspace_path ?? '').toLowerCase();
+    const matchedProject = projectTokens.some((t) => {
+      const val = t.value.toLowerCase();
+      return proj.includes(val) || ws.includes(val);
+    });
+    if (!matchedProject) return { matched: false };
+  }
+
+  const importTokens = tokens.filter((t) => t.key === 'import');
+  if (importTokens.length > 0) {
+    const chatImport = (chat.import_id ?? '').toLowerCase();
+    const matchedImport = importTokens.some(
+      (t) => chatImport.length > 0 && chatImport.includes(t.value.toLowerCase()),
+    );
+    if (!matchedImport) return { matched: false };
+  }
+
   const chatDateMs = new Date(chat.created_at).getTime();
 
   for (const tok of tokens) {
     const val = tok.value.toLowerCase();
     if (tok.key === 'provider' || tok.key === 'tag') continue;
-    if (tok.key === 'import') {
-      const chatImport = (chat.import_id ?? '').toLowerCase();
-      if (!chatImport || !chatImport.includes(val)) return { matched: false };
-      continue;
-    }
+    if (tok.key === 'import' || tok.key === 'project') continue;
     if (tok.key === 'excludeTag') {
       if (chat.import_tags.some((t) => t.toLowerCase() === val)) {
         return { matched: false };
@@ -308,10 +361,6 @@ export function chatMatchesFilters(
       if (!Number.isNaN(cutoff) && chatDateMs < cutoff) {
         return { matched: false };
       }
-    } else if (tok.key === 'project') {
-      const proj = chat.project_name.toLowerCase();
-      const ws = (chat.workspace_path ?? '').toLowerCase();
-      if (!proj.includes(val) && !ws.includes(val)) return { matched: false };
     } else if (tok.key === 'chatTitle') {
       if (!chat.title.toLowerCase().includes(val)) return { matched: false };
     } else if (tok.key === 'tier') {
@@ -342,6 +391,17 @@ export function chatMatchesFilters(
         return { matched: false };
       }
       if (val === 'attachment' && !classes.has('attachment')) return { matched: false };
+      if (
+        (val === 'subagent' || val === 'subagents') &&
+        !chat.messages.some((m) => m.subagent) &&
+        !(allChats ?? []).some(
+          (child) =>
+            Boolean(child.parent_id?.trim()) &&
+            child.parent_id?.trim() === chat.source_session_id,
+        )
+      ) {
+        return { matched: false };
+      }
       if (val === 'ascii' && !chat.has_ascii) return { matched: false };
     }
   }

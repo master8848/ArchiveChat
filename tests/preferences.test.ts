@@ -33,6 +33,7 @@ describe("UI preferences", () => {
           body: JSON.stringify({
             theme: "light",
             themePreset: "claude",
+            accent: "iris",
             themeRadius: "large",
             railSide: "right",
             chatLayout: "aligned",
@@ -45,6 +46,7 @@ describe("UI preferences", () => {
       expect(savedBody.preferences).toEqual({
         theme: "light",
         themePreset: "claude",
+        accent: "iris",
         themeRadius: "large",
         railSide: "right",
         chatLayout: "aligned",
@@ -57,6 +59,24 @@ describe("UI preferences", () => {
       const raw = await library.getSetting("ui.preferences");
       expect(raw).toContain('"railSide":"right"');
       expect(raw).not.toContain("ignored");
+    } finally {
+      library.close();
+    }
+  });
+
+  test("ignores unknown accent values", async () => {
+    const { handler, library } = setup();
+    try {
+      const saved = await handler(
+        new Request("http://localhost/api/preferences", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ accent: "neon" }),
+        }),
+      );
+      expect(saved.status).toBe(200);
+      const savedBody = await saved.json();
+      expect(savedBody.preferences).toEqual({});
     } finally {
       library.close();
     }

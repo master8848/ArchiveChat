@@ -231,6 +231,7 @@ export interface JobRecord {
   updatedAt?: string;
   completedAt?: string;
   canceledAt?: string;
+  settledAt?: string | null;
 }
 
 export interface RetentionResponse {

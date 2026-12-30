@@ -2,7 +2,7 @@
 
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A local-first web GUI to **archive, browse, search, export, and clean** AI agent chats. It ships with adapters for [OpenCode](https://opencode.ai) SQLite databases (v1 and v2 schemas), Antigravity CLI storage, and Pi coding-agent JSONL session trees, and the adapter system is designed to grow to more sources, including web chat exports. Cleanup presets strip tool calls, reasoning traces, and other bulky payloads so transcripts stay small and portable. Live sources are always opened read-only; an app-owned Library stores imported archives, cleanup presets, collection policies, and verified Move/Evict packs. Everything stays entirely on your machine.
+A local-first web GUI to **archive, browse, search, export, and clean** AI agent chats. It ships with adapters for [OpenCode](https://opencode.ai) SQLite databases (v1 and v2 schemas), Antigravity CLI storage, Pi coding-agent JSONL session trees, Claude Code project transcripts, and OpenAI Codex rollout JSONL sessions, and the adapter system is designed to grow to more sources, including web chat exports. Cleanup presets strip tool calls, reasoning traces, and other bulky payloads so transcripts stay small and portable. Live sources are always opened read-only; an app-owned Library stores imported archives, cleanup presets, collection policies, and verified Move/Evict packs. Everything stays entirely on your machine.
 
 Runs with one command after cloning:
 
@@ -12,7 +12,7 @@ bun install && bun run start
 
 ## Features
 
-- **Multi-vendor / multi-source** - OpenCode v1 schema, OpenCode v2 schema, Antigravity CLI, Pi coding agent, plus drop-in custom adapters. Default OpenCode, Pi, and Antigravity sources are discovered automatically alongside the App Library.
+- **Multi-vendor / multi-source** - OpenCode v1 schema, OpenCode v2 schema, Antigravity CLI, Pi coding agent, Jcode, Claude Code, and Codex, plus drop-in custom adapters. Default OpenCode, Pi, Antigravity, Jcode, Claude Code, and Codex sources are discovered automatically alongside the App Library.
 - **Read-only live sources** - Live vendor stores are always opened read-only. Vendor write and maintenance endpoints return `403`; `--write`/`OCV_WRITE` is accepted for compatibility but ignored with a warning. Only archive/library Move/Evict may remove sessions from supporting adapters.
 - **Unified canonical export** - Export any vendor as the same versioned JSON document, Markdown, or standalone HTML. Bulk ZIP export includes unified JSON/HTML plus XML.
 - **Capability-aware UI** - Unsupported controls are hidden automatically and the active source is shown in the header.
@@ -33,7 +33,7 @@ bun install && bun run start
 ## Requirements
 
 - [Bun](https://bun.sh) runtime (`curl -fsSL https://bun.sh/install | bash`)
-- At least one supported source: OpenCode SQLite DB, Antigravity CLI directory, or Pi sessions directory. The App Library is created automatically and can be used on its own.
+- At least one supported source: OpenCode SQLite DB, Antigravity CLI directory, Pi sessions directory, Claude Code projects directory, or Codex sessions directory. The App Library is created automatically and can be used on its own.
 
 ## Quick Start
 
@@ -42,7 +42,7 @@ bun install && bun run start
 bun run start
 ```
 
-The app will open at `http://localhost:3456` by default. With no flags it discovers the default OpenCode (`~/.local/share/opencode/opencode.db`), Pi (`~/.pi/agent/sessions`), and Antigravity (`~/.gemini/antigravity-cli`) sources when present and opens them read-only alongside the App Library. The first available default source becomes active (the Library when none exist); pick another source in the header.
+The app will open at `http://localhost:3456` by default. With no flags it discovers the default OpenCode (`~/.local/share/opencode/opencode.db`), Pi (`~/.pi/agent/sessions`), Antigravity (`~/.gemini/antigravity-cli`), Jcode (`~/.jcode/sessions`), Claude Code (`~/.claude/projects`), and Codex (`~/.codex/sessions`) sources when present and opens them read-only alongside the App Library. The first available default source becomes active (the Library when none exist); pick another source in the header.
 
 ## Usage
 
@@ -63,6 +63,12 @@ bun run start -- --vendor pi --source ~/.pi/agent/sessions
 # Antigravity CLI conversations
 bun run start -- --vendor antigravity --source ~/.gemini/antigravity-cli
 
+# Claude Code project transcripts
+bun run start -- --vendor claude-code --source ~/.claude/projects
+
+# OpenAI Codex rollout sessions
+bun run start -- --vendor codex --source ~/.codex/sessions
+
 # Use a custom Library directory
 bun run start -- --library-dir ~/.local/share/legacy-chats
 
@@ -81,7 +87,7 @@ You can also configure via environment variables instead of CLI flags:
 | Variable           | Purpose                                                                                | Default                                          |
 | ------------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | `OCV_PORT`         | Server port                                                                            | `3456` (CLI), random (direct `server/launch.ts`) |
-| `OCV_VENDOR`       | Adapter/vendor (`opencode`, `opencode-v1`, `opencode-v2`, `pi`, `antigravity`, custom) | auto-detect                                      |
+| `OCV_VENDOR`       | Adapter/vendor (`opencode`, `opencode-v1`, `opencode-v2`, `pi`, `antigravity`, `jcode`, `claude-code`, `codex`, custom) | auto-detect                                      |
 | `OCV_SOURCE`       | Explicit source path or `kind:path`                                                     | none (discover defaults)                         |
 | `OCV_DB_PATH`      | Path to OpenCode SQLite DB                                                             | `~/.local/share/opencode/opencode.db`            |
 | `OCV_ADAPTERS_DIR` | Directory of external adapter modules                                                  | -                                                |
@@ -89,7 +95,7 @@ You can also configure via environment variables instead of CLI flags:
 
 ## Read-Only by Default
 
-Every live vendor source (OpenCode v1/v2, Pi, Antigravity, and custom adapters) is opened **read-only**. `GET /api/config` reports `write: false` and `capabilities.write`, `delete`, `vacuum`, and `checkpoint` as false. Non-GET vendor write and maintenance requests return `403` with a message pointing to archive/library Move/Evict.
+Every live vendor source (OpenCode v1/v2, Pi, Antigravity, Jcode, Claude Code, Codex, and custom adapters) is opened **read-only**. `GET /api/config` reports `write: false` and `capabilities.write`, `delete`, `vacuum`, and `checkpoint` as false. Non-GET vendor write and maintenance requests return `403` with a message pointing to archive/library Move/Evict.
 
 `--write` and `OCV_WRITE=1` are parsed for compatibility but ignored with a console warning. There is no edit mode and no undo for vendor data.
 
@@ -371,6 +377,8 @@ server/adapters/opencode-v2.ts → OpenCode v2 SQLite read adapter
 server/adapters/antigravity.ts → Antigravity summaries DB + conversation DBs
 server/adapters/codecs/antigravity.ts → Versioned protobuf PayloadCodec
 server/adapters/pi.ts   → Pi JSONL session-tree adapter (+ safe file eviction)
+server/adapters/claude-code.ts → Claude Code project JSONL adapter (sidechains, subagents, branches)
+server/adapters/codex.ts → OpenAI Codex rollout JSONL adapter
 server/adapters/archive.ts → Read-only archive/`.mbsksacc` adapter
 server/export/          → Canonical `.mbsksacc` manifest (Elysia t schema), codecs, importer, validation
 server/cleanup/         → Versioned cleanup engine (tools/reasoning/subagents/assets/scope)
@@ -394,7 +402,7 @@ public/plugins/*.js     → Drop-in plugins
 public/styles.css       → Styles (light + dark semantic tokens)
 ```
 
-1. `createStartupSources` discovers OpenCode, Pi, and Antigravity defaults, opens each available source read-only, opens the App Library, and builds a SourceHub. An explicit `--source`/`--vendor` selects the active source.
+1. `createStartupSources` discovers OpenCode, Pi, Antigravity, Jcode, Claude Code, and Codex defaults, opens each available source read-only, opens the App Library, and builds a SourceHub. An explicit `--source`/`--vendor` selects the active source.
 2. Creates the canonical exporter, Library/archive/job/move services, and injects them into the HTTP app.
 3. Starts a Bun HTTP server on `localhost:3456` (or configured port) using a manual `createHandler` router.
 4. Serves the built static UI and a JSON REST API; live vendor writes and maintenance routes return `403`.
@@ -461,9 +469,15 @@ bun run build
 # Type check server + frontend
 bun run typecheck
 
+# Lint and format (not yet at a clean baseline)
+bun run lint
+bun run format:check
+
 # Run tests
 bun test
 ```
+
+CI (`.github/workflows/ci.yml`) runs `bun run typecheck`, `bun test`, and `bun run build` on pushes to `main` and on pull requests.
 
 ## Releasing
 
@@ -474,7 +488,7 @@ This repo uses **npm Trusted Publishing (OIDC)** and is fully automated with [re
 1. **Commit with Conventional Commits** - Use `feat:`, `fix:`, `chore:`, `refactor:`, `docs:`, `perf:`, or `BREAKING CHANGE:` in your commit messages.
 2. **Merge to `main`** - release-please automatically opens (or updates) a **Release PR** that bumps `package.json`, updates `CHANGELOG.md`, and prepares the next semantic version.
 3. **Merge the Release PR** - release-please creates a GitHub Release and pushes the version tag (`vX.Y.Z`).
-4. **Auto-publish to npm** - `.github/workflows/publish.yml` triggers on `release: published` and runs `bun check`, optional build/test, and `npm publish --provenance --access public`.
+4. **Auto-publish to npm** - `.github/workflows/publish.yml` triggers on `release: published` and runs `bun run typecheck`, `bun run build`, `bun test`, and `npm publish --provenance --access public`.
 
 No manual tag pushing is required for normal releases.
 
@@ -510,7 +524,7 @@ External adapters are loaded dynamically at startup. Capability flags automatica
 
 1. Fork the repo and create a feature branch.
 2. Run `bun run dev` while developing.
-3. Run `bun run typecheck` before opening your PR to ensure type correctness.
+3. Run `bun run typecheck` and `bun test` before opening your PR.
 4. Keep PRs focused and clearly describe what changed and why.
 
 Questions, ideas, or bug reports are welcome - open an issue at [github.com/master8848/ArchiveChat/issues](https://github.com/master8848/ArchiveChat/issues).

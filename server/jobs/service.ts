@@ -93,6 +93,7 @@ export class JobManager {
       updatedAt: now,
       completedAt: null,
       canceledAt: null,
+      settledAt: null,
     };
     this.memory.set(job.id, job);
     this.owned.add(job.id);
@@ -181,6 +182,7 @@ export class JobManager {
       startedAt: string | null;
       completedAt: string | null;
       canceledAt: string | null;
+      settledAt: string | null;
     }>,
   ): Promise<JobRecord | null> {
     if (this.store?.updateJob) {
@@ -201,6 +203,7 @@ export class JobManager {
       startedAt: patch.startedAt === undefined ? existing.startedAt : patch.startedAt,
       completedAt: patch.completedAt === undefined ? existing.completedAt : patch.completedAt,
       canceledAt: patch.canceledAt === undefined ? existing.canceledAt : patch.canceledAt,
+      settledAt: patch.settledAt === undefined ? existing.settledAt : patch.settledAt,
       updatedAt: nowIso(),
     };
     this.memory.set(id, updated);
@@ -339,9 +342,10 @@ export class JobManager {
       try {
         const result = await runner(context);
         context.throwIfCanceled();
+        const latest = (await this.get(id)) ?? job;
         job = await this.persistUpdate(id, {
           status: "completed",
-          progress: Math.max(job?.progress ?? 0, job?.total ?? 0),
+          progress: Math.max(latest?.progress ?? 0, latest?.total ?? 0),
           message: "Completed",
           result: result ?? null,
           completedAt: nowIso(),
@@ -407,6 +411,18 @@ export class JobManager {
     const running = await this.get(id);
     if (running) this.emit(running);
     return running;
+  }
+
+  async settle(id: string): Promise<JobRecord | null> {
+    const existing = await this.get(id);
+    if (!existing) return null;
+    if (existing.status !== "failed" && existing.status !== "stalled") return existing;
+    if (existing.settledAt) return existing;
+    const updated = await this.persistUpdate(id, {
+      settledAt: nowIso(),
+    });
+    if (updated) this.emit(updated);
+    return updated;
   }
 
   async wait(id: string): Promise<JobRecord | null> {

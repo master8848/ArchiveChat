@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark" data-theme-preset="luma">
+<html lang="en" class="dark" data-theme-preset="luma" data-accent="ember">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -31,6 +31,17 @@
             preset === 'classic'
           ) {
             document.documentElement.dataset.themePreset = preset;
+          }
+          var accent = localStorage.getItem('ocv.accent');
+          if (
+            accent === 'ember' ||
+            accent === 'cassis' ||
+            accent === 'iris' ||
+            accent === 'cobalt' ||
+            accent === 'lagoon' ||
+            accent === 'moss'
+          ) {
+            document.documentElement.dataset.accent = accent;
           }
           var radiusValues = {
             sharp: '0rem',

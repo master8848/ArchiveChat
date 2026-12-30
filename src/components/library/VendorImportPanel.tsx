@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronsUpDown,
   FolderOpen,
+  History,
   Upload,
 } from 'lucide-react';
 import { getConfig, revealSourceFolder } from '../../api/client';
@@ -48,6 +49,7 @@ import {
 } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { TooltipHint } from '@/components/ui/tooltip';
 import {
   errorMessage,
   JsonBlock,
@@ -139,6 +141,7 @@ function eligibleIdsFor(
 
 export function VendorImportPanel({
   onImported,
+  onOpenHistory,
 }: {
   onImported?: (input: {
     source: SourceRegistration;
@@ -146,6 +149,7 @@ export function VendorImportPanel({
     preview: any;
     result: any;
   }) => void;
+  onOpenHistory?: () => void;
 }) {
   const queryClient = useQueryClient();
   const { confirm } = useAppController();
@@ -355,10 +359,24 @@ export function VendorImportPanel({
 
   return (
     <div className="space-y-5">
-      <div className="space-y-1">
+      <div className="flex items-center justify-between gap-3">
         <h2 className="font-display text-xl font-semibold text-[var(--cv-ink)]">
           Import chats
         </h2>
+        {onOpenHistory && (
+          <TooltipHint content="Import history">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Import history"
+            data-testid="import-history-button"
+            onClick={onOpenHistory}
+          >
+            <History className="h-4 w-4" />
+          </Button>
+          </TooltipHint>
+        )}
       </div>
 
       {configQuery.isLoading && <Notice kind="info">Loading sources…</Notice>}
@@ -377,16 +395,15 @@ export function VendorImportPanel({
             const vendor = sourceVendor(source);
             const available = source.available !== false;
             const selected = selectedId === source.id;
-            const earlyAccess =
-              available &&
-              source.capabilities?.evict === true &&
-              source.capabilities?.evictAlpha === true;
             return (
+              <TooltipHint
+                key={source.id}
+                content={[source.path, !available ? source.error : null].filter(Boolean).join('\n')}
+              >
               <button
                 key={source.id}
                 type="button"
                 disabled={!available}
-                title={[source.path, !available ? source.error : null].filter(Boolean).join('\n')}
                 data-testid={`import-desktop-${vendor || source.id}`}
                 onClick={() => pickSource(source)}
                 className={`flex w-full items-center gap-3 rounded-xl border px-4 py-3.5 text-left transition-colors ${
@@ -397,26 +414,23 @@ export function VendorImportPanel({
                       : 'cursor-not-allowed border-[var(--cv-border)] bg-[var(--cv-surface)] opacity-55'
                 }`}
               >
-                <SourceIcon source={vendor} className="h-5 w-5 shrink-0" />
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--cv-surface-tonal)] text-[var(--cv-ink)]">
+                  <SourceIcon source={vendor} className="h-5 w-5 shrink-0" />
+                </span>
                 <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--cv-ink)]">
                   {sourceLabel(source)}
                 </span>
                 {selected ? (
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--cv-accent)] text-white">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--cv-accent)] text-[var(--cv-on-accent)]">
                     <Check className="h-3.5 w-3.5" />
                   </span>
-                ) : earlyAccess ? (
-                  <span className="shrink-0 rounded-md bg-[var(--cv-warn)]/15 px-2 py-0.5 text-[11px] font-medium text-[var(--cv-warn)]">
-                    Early Access
-                  </span>
-                ) : available ? (
-                  <span className="shrink-0 text-xs text-[var(--cv-ink-muted)]">Added</span>
-                ) : (
+                ) : !available ? (
                   <span className="shrink-0 text-xs text-[var(--cv-ink-muted)]">
                     Not detected
                   </span>
-                )}
+                ) : null}
               </button>
+              </TooltipHint>
             );
           })}
         </div>
@@ -455,10 +469,12 @@ export function VendorImportPanel({
               <DialogHeader className="flex-row items-start justify-between gap-3 space-y-0 pr-8">
                 <div className="flex min-w-0 items-start gap-2.5">
                   <span className="mt-0.5 shrink-0">
-                    <SourceIcon
-                      source={sourceVendor(selectedSource)}
-                      className="h-5 w-5 shrink-0"
-                    />
+                    <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--cv-surface-tonal)] text-[var(--cv-ink)]">
+                      <SourceIcon
+                        source={sourceVendor(selectedSource)}
+                        className="h-5 w-5 shrink-0"
+                      />
+                    </span>
                   </span>
                   <div className="min-w-0 space-y-0.5">
                     <DialogTitle className="truncate font-display text-base font-semibold leading-tight text-[var(--cv-ink)]">
@@ -475,10 +491,10 @@ export function VendorImportPanel({
                   </div>
                 </div>
                 {selectedSource.path && (
+                  <TooltipHint content="Open folder">
                   <Button
                     variant="outline"
                     size="icon-sm"
-                    title="Open folder"
                     aria-label="Open folder"
                     className="rounded-lg"
                     onClick={() => {
@@ -487,6 +503,7 @@ export function VendorImportPanel({
                   >
                     <FolderOpen className="h-4 w-4" />
                   </Button>
+                  </TooltipHint>
                 )}
               </DialogHeader>
 
@@ -520,28 +537,30 @@ export function VendorImportPanel({
                   spacing={1}
                   className="flex w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/40 p-1 shadow-none"
                 >
+                  <TooltipHint content="Compare using last modified date">
                   <ToggleGroupItem
                     value="updated"
-                    title="Compare using last modified date"
                     className={`h-7 flex-1 rounded-md border-0 px-2.5 text-xs shadow-none ${
                       timeBasis === 'updated'
-                        ? 'bg-[var(--cv-accent)] text-white hover:bg-[var(--cv-accent)] hover:text-white'
+                        ? 'bg-[var(--cv-accent)] text-[var(--cv-on-accent)] hover:bg-[var(--cv-accent)] hover:text-[var(--cv-on-accent)]'
                         : 'hover:bg-transparent'
                     }`}
                   >
                     Modified
                   </ToggleGroupItem>
+                  </TooltipHint>
+                  <TooltipHint content="Compare using created date">
                   <ToggleGroupItem
                     value="created"
-                    title="Compare using created date"
                     className={`h-7 flex-1 rounded-md border-0 px-2.5 text-xs shadow-none ${
                       timeBasis === 'created'
-                        ? 'bg-[var(--cv-accent)] text-white hover:bg-[var(--cv-accent)] hover:text-white'
+                        ? 'bg-[var(--cv-accent)] text-[var(--cv-on-accent)] hover:bg-[var(--cv-accent)] hover:text-[var(--cv-on-accent)]'
                         : 'hover:bg-transparent'
                     }`}
                   >
                     Created
                   </ToggleGroupItem>
+                  </TooltipHint>
                 </ToggleGroup>
               </div>
               <div className="space-y-1.5 text-xs">
@@ -573,12 +592,12 @@ export function VendorImportPanel({
 
           <div className="space-y-2">
             <Popover open={skipOpen} onOpenChange={setSkipOpen}>
+              <TooltipHint content="Choose what to leave out when importing">
               <PopoverTrigger
                 render={
                   <button
                     type="button"
                     aria-label="What to not import"
-                    title="Choose what to leave out when importing"
                     className="flex w-full items-center justify-start gap-3 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] px-3.5 py-2.5 text-left text-xs font-medium text-[var(--cv-ink)] transition-colors hover:border-[var(--cv-border-strong)] hover:bg-[var(--cv-surface-tonal)]"
                   />
                 }
@@ -606,6 +625,7 @@ export function VendorImportPanel({
                 </span>
                 <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
               </PopoverTrigger>
+              </TooltipHint>
               <PopoverContent align="start" className="w-60 p-0">
                 <Command>
                   <CommandInput placeholder="Skip what?" className="h-9 text-xs" />
@@ -642,21 +662,24 @@ export function VendorImportPanel({
                 </Command>
               </PopoverContent>
             </Popover>
+            <TooltipHint content="Run as a background job">
             <label
-              title="Run as a background job"
               className="flex w-full cursor-pointer items-center justify-start gap-3 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] px-3.5 py-2.5 text-left transition-colors hover:border-[var(--cv-border-strong)] hover:bg-[var(--cv-surface-tonal)]"
             >
               <Switch checked={asyncMode} onCheckedChange={setAsyncMode} />
               <span className="text-xs font-medium text-[var(--cv-ink)]">Background job</span>
             </label>
-            <label
-              title={
+            </TooltipHint>
+            <TooltipHint
+              content={
                 !evictCapable
                   ? 'Copy only: this source does not support safe removal of chats.'
                   : evictAlpha
                     ? 'Experimental alpha removal: permanently deletes imported chats from the source after import. Irreversible, no backup.'
                     : 'Permanently removes imported chats from the source after import. Irreversible, no backup.'
               }
+            >
+            <label
               className={`flex w-full items-center justify-start gap-3 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] px-3.5 py-2.5 text-left transition-colors ${
                 evictCapable
                   ? 'cursor-pointer hover:border-[var(--cv-border-strong)] hover:bg-[var(--cv-surface-tonal)]'
@@ -673,6 +696,7 @@ export function VendorImportPanel({
                 <span>Remove from source</span>
               </span>
             </label>
+            </TooltipHint>
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--cv-border)] pt-4">

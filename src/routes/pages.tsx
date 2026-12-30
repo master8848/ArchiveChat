@@ -1,4 +1,5 @@
 import { AlertTriangle, Loader2 } from 'lucide-react';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { ChatsWorkspaceScreen } from '../components/screens/ChatsWorkspaceScreen';
 import { ListsScreen } from '../components/screens/ListsScreen';
 import { ImportScreen } from '../components/screens/ImportScreen';
@@ -152,7 +153,21 @@ export function ListsPage() {
 
 export function ImportPage() {
   const c = useAppController();
-  return <ImportScreen onFilterImport={c.handleFilterByImport} />;
+  const navigate = useNavigate();
+  const search = useSearch({ from: '/import' });
+  return (
+    <ImportScreen
+      tab={search.tab ?? 'import'}
+      onTabChange={(tab) =>
+        void navigate({
+          to: '/import',
+          search: tab === 'import' ? {} : { tab },
+          replace: true,
+        })
+      }
+      onFilterImport={c.handleFilterByImport}
+    />
+  );
 }
 
 export function StoragePage() {
@@ -176,6 +191,8 @@ export function SettingsPage() {
       onChangeTheme={c.setTheme}
       themePreset={c.themePreset}
       onChangeThemePreset={c.setThemePreset}
+      accent={c.accent}
+      onChangeAccent={c.setAccent}
       themeRadius={c.themeRadius}
       onChangeThemeRadius={c.setThemeRadius}
       railSide={c.railSide}

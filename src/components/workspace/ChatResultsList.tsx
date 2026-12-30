@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useMemo,
   useRef,
@@ -39,10 +40,19 @@ import type {
   SourcePlatform,
   TagMatchMode,
 } from '../../types/vault';
+import { TooltipHint } from '../ui/tooltip';
 import type { Project } from '../../types';
 import { EmptyState } from '../ui/Primitives';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../ui/dialog';
 import { FilterToolbar } from '../ui/FilterToolbar';
 import { Input } from '../ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
@@ -55,6 +65,7 @@ import {
   TableHeader,
   TableRow,
 } from '../ui/table';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
 import {
   formatBytes,
   formatShortDate,
@@ -87,6 +98,7 @@ import type { RemoteSearch, WorkspaceResultRow } from './types';
 
 const VIEW_STORAGE_KEY = 'cv-browser-view-mode';
 const FOLDERS_FIRST_STORAGE_KEY = 'cv-browser-folders-first';
+const GROUP_BY_FOLDER_STORAGE_KEY = 'cv-browser-group-by-folder';
 const SHOW_SUBAGENTS_STORAGE_KEY = 'cv-browser-show-subagents';
 const THIS_FOLDER_ONLY_STORAGE_KEY = 'cv-browser-this-folder-only';
 
@@ -147,7 +159,13 @@ export interface ChatResultsListProps {
   }) => void;
   onPruneChatsByClass?: (
     chatIds: string[],
-    targetClass: 'thinking' | 'tool_call' | 'tool_output' | 'all_tools',
+    targetClass:
+      | 'thinking'
+      | 'tool_call'
+      | 'tool_output'
+      | 'all_tools'
+      | 'subagent_detail'
+      | 'subagent_clear',
   ) => void;
   onExportChat: (chat: Chat, format: 'bin' | 'markdown_zip') => void;
   onCopyText?: (text: string, label: string) => void;
@@ -262,7 +280,7 @@ function SelectionActionBar({
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-xl border border-[var(--cv-accent)]/30 bg-[var(--cv-accent-container)]/60 px-3 py-2">
       <span className="inline-flex items-center gap-2 text-xs font-medium text-[var(--cv-accent-ink)] tabular-nums">
-        <span className="inline-flex h-4 w-4 items-center justify-center rounded bg-[var(--cv-accent)] text-white">
+        <span className="inline-flex h-4 w-4 items-center justify-center rounded bg-[var(--cv-accent)] text-[var(--cv-on-accent)]">
           <Check className="h-2.5 w-2.5" />
         </span>
         {selectedIds.length} selected
@@ -412,28 +430,54 @@ function SelectionActionBar({
 
         {onPruneChatsByClass && (
           <>
+            <TooltipHint content="Delete thinking blocks in selected chats">
             <Button
               type="button"
               onClick={() => onPruneChatsByClass(selectedIds, 'thinking')}
               variant="outline"
               size="xs"
-              title="Delete thinking blocks in selected chats"
               className="h-7 gap-1.5 rounded-lg border-[var(--cv-border)] bg-[var(--cv-surface)] px-2.5 text-[11px] font-medium text-[var(--cv-ink-muted)] shadow-none hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-danger)] cursor-pointer"
             >
               <Scissors className="h-3 w-3" />
               <span>Thinking</span>
             </Button>
+            </TooltipHint>
+            <TooltipHint content="Delete tool blocks in selected chats and their subagents">
             <Button
               type="button"
               onClick={() => onPruneChatsByClass(selectedIds, 'all_tools')}
               variant="outline"
               size="xs"
-              title="Delete tool blocks in selected chats"
               className="h-7 gap-1.5 rounded-lg border-[var(--cv-border)] bg-[var(--cv-surface)] px-2.5 text-[11px] font-medium text-[var(--cv-ink-muted)] shadow-none hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-danger)] cursor-pointer"
             >
               <Scissors className="h-3 w-3" />
               <span>Tools</span>
             </Button>
+            </TooltipHint>
+            <TooltipHint content="Clear subagent tools and thinking in selected chats">
+            <Button
+              type="button"
+              onClick={() => onPruneChatsByClass(selectedIds, 'subagent_detail')}
+              variant="outline"
+              size="xs"
+              className="h-7 gap-1.5 rounded-lg border-[var(--cv-border)] bg-[var(--cv-surface)] px-2.5 text-[11px] font-medium text-[var(--cv-ink-muted)] shadow-none hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-danger)] cursor-pointer"
+            >
+              <Scissors className="h-3 w-3" />
+              <span>Subagent tools</span>
+            </Button>
+            </TooltipHint>
+            <TooltipHint content="Clear subagents in selected chats (keeps prompts and responses)">
+            <Button
+              type="button"
+              onClick={() => onPruneChatsByClass(selectedIds, 'subagent_clear')}
+              variant="outline"
+              size="xs"
+              className="h-7 gap-1.5 rounded-lg border-[var(--cv-border)] bg-[var(--cv-surface)] px-2.5 text-[11px] font-medium text-[var(--cv-ink-muted)] shadow-none hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-danger)] cursor-pointer"
+            >
+              <Scissors className="h-3 w-3" />
+              <span>Subagents</span>
+            </Button>
+            </TooltipHint>
           </>
         )}
 
@@ -613,7 +657,7 @@ function BrowserTable({
 }) {
   const hasFolders = folders.length > 0;
   return (
-    <div className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)]">
+    <div className="bg-[var(--cv-surface)]">
       <Table>
         <TableHeader>
           <TableRow className="border-b border-[var(--cv-border)] hover:bg-transparent">
@@ -650,7 +694,7 @@ function BrowserTable({
                     event.preventDefault();
                     onFolderContextMenu(event, folder);
                   }}
-                  className="group cursor-pointer border-b border-[var(--cv-border)]/60 text-xs hover:bg-[var(--cv-surface-tonal)]/40"
+                  className="group cursor-pointer border-b border-[var(--cv-border)] text-xs hover:bg-[var(--cv-surface-tonal)]/40"
                   onClick={() => onOpenFolder(folder)}
                 >
                   <TableCell className="px-3 py-2" onClick={(event) => event.stopPropagation()}>
@@ -702,7 +746,7 @@ function BrowserTable({
                   event.preventDefault();
                   onChatContextMenu(event, row);
                 }}
-                className="group cursor-pointer border-b border-[var(--cv-border)]/60 text-xs hover:bg-[var(--cv-surface-tonal)]/40"
+                className="group cursor-pointer border-b border-[var(--cv-border)] text-xs hover:bg-[var(--cv-surface-tonal)]/40"
                 onClick={() => onOpenChat(row)}
               >
                 <TableCell className="px-3 py-2" onClick={(event) => event.stopPropagation()}>
@@ -754,6 +798,71 @@ interface TreeEntry {
   folder?: FolderNode;
   row?: WorkspaceResultRow;
   depth: number;
+  hasChildren?: boolean;
+}
+
+function flattenChatRows(
+  rows: WorkspaceResultRow[],
+  depth: number,
+  collapsed: Record<string, boolean>,
+  rules: SortRule[],
+): TreeEntry[] {
+  const entries: TreeEntry[] = [];
+  const rowsBySessionId = new Map<string, WorkspaceResultRow>();
+  for (const row of rows) {
+    const sessionId = row.chat.source_session_id;
+    if (sessionId) rowsBySessionId.set(sessionId, row);
+  }
+  const childrenByParentId = new Map<string, WorkspaceResultRow[]>();
+  const roots: WorkspaceResultRow[] = [];
+  const nestedIds = new Set<string>();
+  for (const row of rows) {
+    const parentSessionId = row.chat.parent_id?.trim();
+    const parentRow = parentSessionId
+      ? rowsBySessionId.get(parentSessionId)
+      : undefined;
+    if (parentRow && parentRow.chat.chat_id !== row.chat.chat_id) {
+      const list = childrenByParentId.get(parentRow.chat.chat_id) ?? [];
+      list.push(row);
+      childrenByParentId.set(parentRow.chat.chat_id, list);
+      nestedIds.add(row.chat.chat_id);
+    } else {
+      roots.push(row);
+    }
+  }
+
+  const visited = new Set<string>();
+  const visit = (row: WorkspaceResultRow, rowDepth: number) => {
+    const chatId = row.chat.chat_id;
+    if (visited.has(chatId)) return;
+    visited.add(chatId);
+    const children = [...(childrenByParentId.get(chatId) ?? [])].sort((a, b) =>
+      compareChatsByRules(a.chat, b.chat, rules),
+    );
+    entries.push({
+      kind: 'row',
+      row,
+      depth: rowDepth,
+      hasChildren: children.length > 0,
+    });
+    if (collapsed[`chat:${chatId}`]) return;
+    for (const child of children) visit(child, rowDepth + 1);
+  };
+
+  for (const root of [...roots].sort((a, b) =>
+    compareChatsByRules(a.chat, b.chat, rules),
+  )) {
+    visit(root, depth);
+  }
+  // Fallback for cycles or orphaned children that never reached a root.
+  for (const row of [...rows].sort((a, b) =>
+    compareChatsByRules(a.chat, b.chat, rules),
+  )) {
+    if (!nestedIds.has(row.chat.chat_id) && !visited.has(row.chat.chat_id)) {
+      visit(row, depth);
+    }
+  }
+  return entries;
 }
 
 function flattenTreeEntries(
@@ -770,15 +879,12 @@ function flattenTreeEntries(
     if (collapsed[folder.key]) continue;
     if (folder.children.length > 0) {
       entries.push(...flattenTreeEntries(folder.children, [], depth + 1, collapsed, rules));
-    } else {
-      const childRows = [...folder.rows].sort((a, b) =>
-        compareChatsByRules(a.chat, b.chat, rules),
-      );
-      for (const row of childRows) entries.push({ kind: 'row', row, depth: depth + 1 });
+    }
+    if (folder.level !== 'provider') {
+      entries.push(...flattenChatRows(folder.rows, depth + 1, collapsed, rules));
     }
   }
-  const sortedRows = [...rows].sort((a, b) => compareChatsByRules(a.chat, b.chat, rules));
-  for (const row of sortedRows) entries.push({ kind: 'row', row, depth });
+  entries.push(...flattenChatRows(rows, depth, collapsed, rules));
   return entries;
 }
 
@@ -789,6 +895,7 @@ function BrowserTree({
   selectionActive,
   folderSelection,
   onToggleExpand,
+  onToggleChat,
   onToggleFolder,
   onToggleRow,
   onOpenChat,
@@ -801,6 +908,7 @@ function BrowserTree({
   selectionActive: boolean;
   folderSelection: (folder: FolderNode) => { all: boolean; some: boolean; indeterminate: boolean };
   onToggleExpand: (folder: FolderNode) => void;
+  onToggleChat: (chatId: string) => void;
   onToggleFolder: (folder: FolderNode, shiftKey?: boolean) => void;
   onToggleRow: (chatId: string, shiftKey?: boolean) => void;
   onOpenChat: (row: WorkspaceResultRow) => void;
@@ -924,7 +1032,23 @@ function BrowserTree({
                 onToggle={(shiftKey) => onToggleRow(chat.chat_id, shiftKey)}
                 className="h-3.5 w-3.5 rounded"
               />
-              <span className="h-4 w-4 shrink-0" aria-hidden="true" />
+              {entry.hasChildren ? (
+                <button
+                  type="button"
+                  onClick={() => onToggleChat(chat.chat_id)}
+                  aria-label={`${collapsed[`chat:${chat.chat_id}`] ? 'Expand' : 'Collapse'} ${chat.title}`}
+                  data-testid={`chat-tree-toggle-${chat.chat_id}`}
+                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer"
+                >
+                  {collapsed[`chat:${chat.chat_id}`] ? (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              ) : (
+                <span className="h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
               <button
                 type="button"
                 onClick={() => onOpenChat(row)}
@@ -1012,6 +1136,11 @@ export function ChatResultsList({
     true,
     (value): value is boolean => typeof value === 'boolean',
   );
+  const [groupByFolder, setGroupByFolder] = usePersistentState<boolean>(
+    GROUP_BY_FOLDER_STORAGE_KEY,
+    true,
+    (value): value is boolean => typeof value === 'boolean',
+  );
   const [showSubagents, setShowSubagents] = usePersistentState<boolean>(
     SHOW_SUBAGENTS_STORAGE_KEY,
     false,
@@ -1081,6 +1210,8 @@ export function ChatResultsList({
   }, [results, thisFolderOnly, path.provider, deepestPathName]);
 
   const remoteSearchActive = Boolean(remoteSearch?.active);
+  const filtersActive =
+    tokens.length > 0 || freeText.trim().length > 0 || remoteSearchActive;
   const includeEmptyProjects =
     !remoteSearchActive && tokens.length === 0 && freeText.trim() === '';
 
@@ -1131,6 +1262,28 @@ export function ChatResultsList({
       [...currentRows].sort((a, b) => compareChatsByRules(a.chat, b.chat, activeSortRules)),
     [currentRows, activeSortRules],
   );
+  const ungroupedRows = useMemo(() => {
+    let rows: WorkspaceResultRow[];
+    if (!path.provider) {
+      rows = Array.from(model.byChatId.values());
+    } else {
+      const ids =
+        projectPath.length > 0 ? projectNode?.chatIds ?? [] : providerNode?.chatIds ?? [];
+      rows = ids
+        .map((id) => model.byChatId.get(id))
+        .filter((row): row is WorkspaceResultRow => Boolean(row));
+    }
+    return [...rows].sort((a, b) =>
+      compareChatsByRules(a.chat, b.chat, activeSortRules),
+    );
+  }, [
+    path.provider,
+    projectPath.length,
+    model.byChatId,
+    projectNode,
+    providerNode,
+    activeSortRules,
+  ]);
 
   const mixedEntries = useMemo(() => {
     type Entry =
@@ -1167,9 +1320,14 @@ export function ChatResultsList({
   const rowsForView = mixedEntries
     .filter((entry): entry is { kind: 'row'; row: WorkspaceResultRow } => entry.kind === 'row')
     .map((entry) => entry.row);
+  const tableGrouped = viewMode === 'table' && groupByFolder && !filtersActive;
+  const tableFolders = tableGrouped ? foldersForView : [];
+  const tableRows = viewMode === 'table' && !tableGrouped ? ungroupedRows : rowsForView;
 
   // Reorder folders/rows when foldersFirst false for list/table too
   const orderedItems = mixedEntries;
+  const displayItemCount =
+    viewMode === 'table' ? tableFolders.length + tableRows.length : orderedItems.length;
 
   const treeEntries = useMemo(() => {
     if (viewMode !== 'tree') return [] as TreeEntry[];
@@ -1184,6 +1342,10 @@ export function ChatResultsList({
 
   const toggleTreeFolder = (folder: FolderNode) => {
     setCollapsedTreeKeys((prev) => ({ ...prev, [folder.key]: !prev[folder.key] }));
+  };
+  const toggleTreeChat = (chatId: string) => {
+    const key = `chat:${chatId}`;
+    setCollapsedTreeKeys((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
@@ -1210,10 +1372,12 @@ export function ChatResultsList({
             },
           )
         : viewMode === 'table'
-        ? [
-            ...foldersForView.map((folder) => ({ kind: 'folder' as const, folder })),
-            ...rowsForView.map((row) => ({ kind: 'row' as const, row })),
-          ]
+        ? tableGrouped
+          ? [
+              ...tableFolders.map((folder) => ({ kind: 'folder' as const, folder })),
+              ...tableRows.map((row) => ({ kind: 'row' as const, row })),
+            ]
+          : tableRows.map((row) => ({ kind: 'row' as const, row }))
         : orderedItems;
     return entries.map((entry) =>
       entry.kind === 'folder'
@@ -1226,7 +1390,14 @@ export function ChatResultsList({
             chatIds: [entry.row.chat.chat_id],
           },
     );
-  }, [viewMode, foldersForView, rowsForView, orderedItems, treeEntries]);
+  }, [
+    viewMode,
+    tableGrouped,
+    tableFolders,
+    tableRows,
+    orderedItems,
+    treeEntries,
+  ]);
 
   const normalizeSelection = (next: (current: Set<string>) => Set<string>) => {
     const current = new Set(selectedIds);
@@ -1714,7 +1885,7 @@ export function ChatResultsList({
     (projectPath.length === 0 || Boolean(projectNode?.projectId));
 
   return (
-    <div className="mx-auto flex h-full min-h-0 w-full max-w-[1220px] flex-col gap-3 p-6">
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-[1220px] flex-col gap-3 p-3 sm:p-6">
       <div className="shrink-0">
         <FilterToolbar
           chats={chats}
@@ -1784,7 +1955,7 @@ export function ChatResultsList({
         />
       ) : (
         <div
-          className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)]"
+          className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--cv-surface)]"
           data-testid="conversation-list"
         >
           <BrowserHeader
@@ -1795,80 +1966,47 @@ export function ChatResultsList({
             onChangeSortRules={onChangeSortRules}
             foldersFirst={foldersFirst}
             onChangeFoldersFirst={setFoldersFirst}
+            groupByFolder={groupByFolder && !filtersActive}
+            onChangeGroupByFolder={setGroupByFolder}
+            groupByFolderDisabled={filtersActive}
             showSubagents={showSubagents}
             onChangeShowSubagents={setShowSubagents}
             thisFolderOnly={thisFolderOnly}
             onChangeThisFolderOnly={setThisFolderOnly}
             extraActions={
               onCreateProject && path.provider ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  disabled={!canCreateHere}
-                  onClick={() =>
-                    startCreateFolder(
-                      path.provider!,
-                      currentProjectParentId,
-                      currentCreateLabel,
-                    )
-                  }
-                  aria-label="New folder"
-                  title="New folder"
-                  data-testid="search-new-folder"
-                  className="h-7 gap-1.5 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface)] px-2.5 text-[11px] font-medium text-[var(--cv-ink)] shadow-none hover:bg-[var(--cv-surface-tonal)]"
-                >
-                  <FolderPlus className="h-3.5 w-3.5 text-[var(--cv-accent)]" />
-                  <span>New folder</span>
-                </Button>
+                <TooltipProvider delay={200}>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          disabled={!canCreateHere}
+                          onClick={() =>
+                            startCreateFolder(
+                              path.provider!,
+                              currentProjectParentId,
+                              currentCreateLabel,
+                            )
+                          }
+                          aria-label="New folder"
+                          data-testid="search-new-folder"
+                          className="rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface)] text-[var(--cv-accent)] shadow-none hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-accent)]"
+                        />
+                      }
+                    >
+                      <FolderPlus className="h-3.5 w-3.5" />
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom" sideOffset={6}>
+                      New folder
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
               ) : undefined
             }
           />
-
-          {folderCreator && (
-            <div
-              data-testid="search-folder-creator"
-              className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/45 px-4 py-2"
-            >
-              <FolderPlus className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
-              <span className="text-xs text-[var(--cv-ink)]">
-                New {folderCreator.parentId ? 'subfolder' : 'folder'} in{' '}
-                <strong className="font-medium">{folderCreator.label}</strong>
-              </span>
-              <Input
-                type="text"
-                autoFocus
-                value={newFolderName}
-                onChange={(event) => setNewFolderName(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') submitCreateFolder();
-                  if (event.key === 'Escape') cancelCreateFolder();
-                }}
-                placeholder="Folder name"
-                aria-label="New folder name"
-                data-testid="search-new-folder-input"
-                className="h-7 w-56 rounded-lg border-[var(--cv-border)] bg-[var(--cv-surface)] px-2 text-[11px]"
-              />
-              <Button
-                type="button"
-                size="xs"
-                disabled={!newFolderName.trim()}
-                onClick={submitCreateFolder}
-                className="h-7 rounded-lg px-2 text-[11px]"
-              >
-                Create
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                onClick={cancelCreateFolder}
-                className="h-7 rounded-lg px-2 text-[11px]"
-              >
-                Cancel
-              </Button>
-            </div>
-          )}
 
           <div
             ref={scrollRef}
@@ -1884,7 +2022,7 @@ export function ChatResultsList({
               });
             }}
           >
-            {orderedItems.length === 0 ? (
+            {displayItemCount === 0 ? (
               <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--cv-border)] px-6 py-14 text-center">
                 <FolderOpen className="mb-2 h-6 w-6 text-[var(--cv-ink-subtle)]" />
                 <div className="text-sm font-medium text-[var(--cv-ink)]">
@@ -1908,8 +2046,8 @@ export function ChatResultsList({
               </div>
             ) : viewMode === 'table' ? (
               <BrowserTable
-                folders={foldersForView}
-                rows={rowsForView}
+                folders={tableFolders}
+                rows={tableRows}
                 selectedIds={selectedSet}
                 selectionActive={selectionActive}
                 folderSelection={folderSelectionState}
@@ -1922,32 +2060,47 @@ export function ChatResultsList({
               />
             ) : viewMode === 'list' ? (
               <div role="list" className="space-y-1">
-                {orderedItems.map((entry) =>
-                  entry.kind === 'folder' ? (
-                    <FolderListRow
-                      key={entry.folder.key}
-                      folder={entry.folder}
-                      selected={folderSelectionState(entry.folder).all}
-                      indeterminate={folderSelectionState(entry.folder).indeterminate}
-                      selectionActive={selectionActive}
-                      onToggleSelect={(shiftKey) => selectFolderWithShift(entry.folder, shiftKey)}
-                      onOpen={() => openFolder(entry.folder)}
-                      onContextMenu={(event) => openFolderContextMenu(event, entry.folder)}
-                    />
-                  ) : (
-                    <ChatListRow
-                      key={entry.row.chat.chat_id}
-                      row={entry.row}
-                      selected={selectedSet.has(entry.row.chat.chat_id)}
-                      selectionActive={selectionActive}
-                      onToggleSelect={(shiftKey) =>
-                        selectChatWithShift(entry.row.chat.chat_id, shiftKey)
-                      }
-                      onOpen={() => onSelectChat(entry.row.chat.chat_id, entry.row.matchedMessageId)}
-                      onContextMenu={(event) => openChatContextMenu(event, entry.row)}
-                    />
-                  ),
-                )}
+                {orderedItems.map((entry, index) => (
+                  <Fragment
+                    key={
+                      entry.kind === 'folder'
+                        ? `folder:${entry.folder.key}`
+                        : `chat:${entry.row.chat.chat_id}`
+                    }
+                  >
+                    {index > 0 && (
+                      <div
+                        role="separator"
+                        aria-orientation="horizontal"
+                        className="h-px bg-[var(--cv-border)]"
+                      />
+                    )}
+                    {entry.kind === 'folder' ? (
+                      <FolderListRow
+                        folder={entry.folder}
+                        selected={folderSelectionState(entry.folder).all}
+                        indeterminate={folderSelectionState(entry.folder).indeterminate}
+                        selectionActive={selectionActive}
+                        onToggleSelect={(shiftKey) => selectFolderWithShift(entry.folder, shiftKey)}
+                        onOpen={() => openFolder(entry.folder)}
+                        onContextMenu={(event) => openFolderContextMenu(event, entry.folder)}
+                      />
+                    ) : (
+                      <ChatListRow
+                        row={entry.row}
+                        selected={selectedSet.has(entry.row.chat.chat_id)}
+                        selectionActive={selectionActive}
+                        onToggleSelect={(shiftKey) =>
+                          selectChatWithShift(entry.row.chat.chat_id, shiftKey)
+                        }
+                        onOpen={() =>
+                          onSelectChat(entry.row.chat.chat_id, entry.row.matchedMessageId)
+                        }
+                        onContextMenu={(event) => openChatContextMenu(event, entry.row)}
+                      />
+                    )}
+                  </Fragment>
+                ))}
               </div>
             ) : viewMode === 'tree' ? (
               <BrowserTree
@@ -1957,6 +2110,7 @@ export function ChatResultsList({
                 selectionActive={selectionActive}
                 folderSelection={folderSelectionState}
                 onToggleExpand={toggleTreeFolder}
+                onToggleChat={toggleTreeChat}
                 onToggleFolder={(folder, shiftKey) => selectFolderWithShift(folder, shiftKey)}
                 onToggleRow={(chatId, shiftKey) => selectChatWithShift(chatId, shiftKey)}
                 onOpenChat={(row) => onSelectChat(row.chat.chat_id, row.matchedMessageId)}
@@ -2031,6 +2185,71 @@ export function ChatResultsList({
             }
           />
         </div>
+      )}
+
+      {folderCreator && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) cancelCreateFolder();
+          }}
+        >
+          <DialogContent
+            showCloseButton
+            data-testid="search-folder-creator"
+            className="gap-4 rounded-2xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-5 text-[var(--cv-ink)] shadow-xl sm:max-w-sm"
+          >
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                submitCreateFolder();
+              }}
+              className="grid gap-4"
+            >
+              <DialogHeader className="gap-1.5 text-left">
+                <DialogTitle className="flex items-center gap-2 font-display text-sm font-semibold text-[var(--cv-ink)]">
+                  <FolderPlus className="h-4 w-4 text-[var(--cv-accent)]" />
+                  New {folderCreator.parentId ? 'subfolder' : 'folder'}
+                </DialogTitle>
+                <DialogDescription className="text-xs text-[var(--cv-ink-muted)]">
+                  Creating in{' '}
+                  <strong className="font-medium text-[var(--cv-ink)]">
+                    {folderCreator.label}
+                  </strong>
+                </DialogDescription>
+              </DialogHeader>
+              <Input
+                type="text"
+                autoFocus
+                value={newFolderName}
+                onChange={(event) => setNewFolderName(event.target.value)}
+                placeholder="Folder name"
+                aria-label="New folder name"
+                data-testid="search-new-folder-input"
+                className="h-9 w-full rounded-lg border-[var(--cv-border)] bg-[var(--cv-surface)] px-3 text-xs"
+              />
+              <DialogFooter className="gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={cancelCreateFolder}
+                  className="h-8 rounded-lg px-3 text-xs"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={!newFolderName.trim()}
+                  className="h-8 rounded-lg px-3 text-xs"
+                >
+                  Create
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
       )}
 
       <BrowserContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />

@@ -321,6 +321,7 @@ export const jobs = sqliteTable(
     updatedAt: text("updated_at").notNull(),
     completedAt: text("completed_at"),
     canceledAt: text("canceled_at"),
+    settledAt: text("settled_at"),
   },
   (table) => [index("jobs_status_idx").on(table.status)],
 );

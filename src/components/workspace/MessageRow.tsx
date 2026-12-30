@@ -42,6 +42,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Marker, MarkerContent, MarkerIcon } from '../ui/marker';
 import { SourceIcon } from '../ui/source-icon';
+import { TooltipHint } from '../ui/tooltip';
 import { Textarea } from '../ui/textarea';
 import {
   TraceCollapsible,
@@ -68,6 +69,8 @@ export interface MessageRowProps {
   showThinking: boolean;
   showTools: boolean;
   showAsciiHint?: boolean;
+  readOnly?: boolean;
+  subagentTestIdPrefix?: string;
   savedLists: SavedList[];
   expandedBlocks: Record<string, boolean>;
   editingPartId: string | null;
@@ -110,6 +113,8 @@ export function MessageRow({
   findQuery,
   showThinking,
   showTools,
+  readOnly = false,
+  subagentTestIdPrefix,
   savedLists,
   expandedBlocks,
   editingPartId,
@@ -200,6 +205,7 @@ export function MessageRow({
             timestamp={msg.timestamp}
             onOpen={onOpenSubagent}
             highlighted={isHighlighted}
+            testIdPrefix={subagentTestIdPrefix}
           />
         </MessageContent>
       </ChatMessage>
@@ -228,6 +234,7 @@ export function MessageRow({
     <MessagePart
       key={part.part_id}
       part={part}
+      readOnly={readOnly}
       expanded={expandedBlocks[part.part_id] ?? false}
       isEditing={editingPartId === part.part_id}
       draft={partDraft}
@@ -422,21 +429,24 @@ export function MessageRow({
         )}
 
         <MessageFooter className="gap-1">
-          {messageComments && messageComments.length > 0 && (
-            <span
-              className="inline-flex items-center gap-1 px-1.5 font-mono text-[11px] text-muted-foreground"
-              title={`${messageComments.length} ${
+          {!readOnly && messageComments && messageComments.length > 0 && (
+            <TooltipHint
+              content={`${messageComments.length} ${
                 messageComments.length === 1 ? 'comment' : 'comments'
               }`}
+            >
+            <span
+              className="inline-flex items-center gap-1 px-1.5 font-mono text-[11px] text-muted-foreground"
             >
               <MessageSquare className="h-3 w-3" />
               {messageComments.length}
             </span>
+            </TooltipHint>
           )}
+          <TooltipHint content="Copy message">
           <Button
             type="button"
             aria-label="Copy message"
-            title="Copy message"
             data-testid={`msg-copy-btn-${msg.message_id}`}
             onClick={() => onCopyMessage(msg.message_id, msg.parts)}
             variant="ghost"
@@ -460,12 +470,13 @@ export function MessageRow({
               </>
             )}
           </Button>
+          </TooltipHint>
 
-          {editableTextPart && (
+          {!readOnly && editableTextPart && (
+            <TooltipHint content="Edit message">
             <Button
               type="button"
               aria-label="Edit message"
-              title="Edit message"
               data-testid={`msg-edit-btn-${msg.message_id}`}
               onClick={() =>
                 onStartEditPart(
@@ -479,8 +490,10 @@ export function MessageRow({
             >
               <Pencil className="h-3 w-3" />
             </Button>
+            </TooltipHint>
           )}
 
+          {!readOnly && (
           <div className="relative" ref={menuOpen ? menuRef : undefined}>
             <Button
               type="button"
@@ -749,6 +762,7 @@ export function MessageRow({
               </div>
             )}
           </div>
+          )}
         </MessageFooter>
       </MessageContent>
     </ChatMessage>

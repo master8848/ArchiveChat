@@ -68,6 +68,7 @@ import {
   SidebarSeparator,
   useSidebar,
 } from '../ui/sidebar';
+import { TooltipHint } from '../ui/tooltip';
 
 export interface FolderCleanupScope {
   source?: SourcePlatform;
@@ -75,6 +76,24 @@ export interface FolderCleanupScope {
   projectId?: string;
   tag?: string;
   label: string;
+}
+
+export type RibbonItemId = 'sources' | 'tags' | 'lists' | 'search' | 'import';
+
+/**
+ * Single source of truth for the active ribbon item. The full-screen modes
+ * (import, lists page, search page) take precedence over the sidebar view
+ * tab, so exactly one item is ever active.
+ */
+export function resolveActiveRibbonId(
+  activeScreen: ScreenId,
+  selectedChatId: string | null,
+  sidebarTab: SidebarTabId
+): RibbonItemId {
+  if (activeScreen === 'import') return 'import';
+  if (activeScreen === 'lists') return 'lists';
+  if (activeScreen === 'chats' && !selectedChatId) return 'search';
+  return sidebarTab;
 }
 
 interface SidebarProjectNode {
@@ -108,6 +127,7 @@ function SectionActionsMenu({
     'h-auto w-full justify-start gap-2 whitespace-normal rounded-lg px-2.5 py-1.5 text-left text-xs font-normal leading-snug text-foreground hover:bg-sidebar-accent';
   return (
     <div className="flex shrink-0 items-center gap-0.5">
+      <TooltipHint content="Collapse all">
       <Button
         type="button"
         variant="ghost"
@@ -117,13 +137,14 @@ function SectionActionsMenu({
           onCollapseAll();
         }}
         aria-label={`Collapse all in ${label}`}
-        title="Collapse all"
         data-testid="sidebar-collapse-all"
         className="h-5 w-5 rounded p-0 text-muted-foreground/70 hover:bg-muted hover:text-foreground"
       >
         <ChevronsDownUp className="h-3.5 w-3.5" />
       </Button>
+      </TooltipHint>
       <Popover open={open} onOpenChange={setOpen}>
+        <TooltipHint content="Section actions">
         <PopoverTrigger
           render={
             <Button
@@ -131,7 +152,6 @@ function SectionActionsMenu({
               variant="ghost"
               size="icon-xs"
               aria-label={`Section actions for ${label}`}
-              title="Section actions"
               data-testid="sidebar-section-actions"
               className={`h-5 w-5 rounded p-0 text-muted-foreground/70 hover:bg-muted hover:text-foreground ${
                 open ? 'bg-muted opacity-100' : ''
@@ -141,6 +161,7 @@ function SectionActionsMenu({
         >
           <MoreHorizontal className="h-3.5 w-3.5" />
         </PopoverTrigger>
+        </TooltipHint>
         <PopoverContent
           role="menu"
           align="end"
@@ -253,7 +274,11 @@ export function SidebarBrowser({
   onMoveChatToTag: (chatId: string, fromTag: string, toTag: string) => void;
   onPruneFolderByClass: (
     scope: FolderCleanupScope,
-    targetClass: 'thinking' | 'all_tools'
+    targetClass:
+      | 'thinking'
+      | 'all_tools'
+      | 'subagent_detail'
+      | 'subagent_clear'
   ) => void;
   onDeleteProviderChats?: (scope: FolderCleanupScope) => void;
   onDeleteFolderChats?: (scope: FolderCleanupScope) => void;
@@ -366,7 +391,10 @@ export function SidebarBrowser({
                 list.tokens,
                 list.freeText,
                 false,
-                list.tagMatchMode
+                list.tagMatchMode,
+                'all',
+                'all',
+                nonTrashedChats
               ).matched
           ).length,
         })),
@@ -782,11 +810,16 @@ export function SidebarBrowser({
               variant="ghost"
               size="xs"
               onClick={() => onOpenChat(chat.chat_id)}
-              className="h-auto min-w-0 flex-1 justify-start px-2 py-1.5 text-left text-[13px] font-normal text-inherit hover:bg-transparent hover:text-inherit"
+              className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-2 py-1.5 text-left text-[13px] font-normal text-inherit hover:bg-transparent hover:text-inherit"
             >
+              <SourceIcon
+                source={chat.source}
+                className="h-3 w-3 shrink-0 opacity-75"
+              />
               <span className="truncate">{chat.title}</span>
             </Button>
             {hasChatActions && (
+              <TooltipHint content="Chat actions">
               <Button
                 type="button"
                 variant="ghost"
@@ -803,7 +836,6 @@ export function SidebarBrowser({
                 }}
                 aria-label={`Actions for ${chat.title}`}
                 aria-haspopup="menu"
-                title="Chat actions"
                 data-testid="sidebar-chat-actions"
                 className={`rounded p-1 text-current hover:bg-muted/60 ${
                   menuOpen
@@ -813,6 +845,7 @@ export function SidebarBrowser({
               >
                 <MoreHorizontal className="h-3.5 w-3.5" />
               </Button>
+              </TooltipHint>
             )}
           </>
         )}
@@ -868,6 +901,7 @@ export function SidebarBrowser({
           }
         }}
       >
+        <TooltipHint content="Folder actions">
         <PopoverTrigger
           render={
             <Button
@@ -876,7 +910,6 @@ export function SidebarBrowser({
               size="icon-xs"
               onClick={(e) => e.stopPropagation()}
               aria-label={`Folder actions for ${scope.label}`}
-              title="Folder actions"
               className={`h-5 w-5 rounded p-0 text-muted-foreground/70 hover:bg-muted hover:text-foreground ${
                 isOpen
                   ? 'bg-muted opacity-100'
@@ -887,6 +920,7 @@ export function SidebarBrowser({
         >
           <MoreHorizontal className="h-3.5 w-3.5" />
         </PopoverTrigger>
+        </TooltipHint>
         <PopoverContent
           role="menu"
           align="start"
@@ -901,12 +935,13 @@ export function SidebarBrowser({
                     <div className="text-xs font-medium text-foreground">
                       Change icon &amp; color
                     </div>
+                    <TooltipHint content={folderPath ?? scope.label}>
                     <div
                       className="break-all text-[10px] leading-snug text-muted-foreground"
-                      title={folderPath ?? scope.label}
                     >
                       {folderPath ?? scope.label}
                     </div>
+                    </TooltipHint>
                   </div>
                   <Button
                     type="button"
@@ -927,10 +962,10 @@ export function SidebarBrowser({
                     {FOLDER_ICON_DEFS.map((iconDef) => {
                       const selected = (pref?.icon ?? 'folder') === iconDef.id;
                       return (
+                        <TooltipHint key={iconDef.id} content={iconDef.label}>
                         <button
                           key={iconDef.id}
                           type="button"
-                          title={iconDef.label}
                           aria-label={iconDef.label}
                           aria-pressed={selected}
                           onClick={() => updateFolderPref(folderKey, { icon: iconDef.id })}
@@ -942,6 +977,7 @@ export function SidebarBrowser({
                         >
                           <FolderIcon name={iconDef.id} className="h-4 w-4" />
                         </button>
+                        </TooltipHint>
                       );
                     })}
                   </div>
@@ -955,10 +991,10 @@ export function SidebarBrowser({
                     {FOLDER_COLORS.map((color) => {
                       const selected = (pref?.color ?? '') === color.value;
                       return (
+                        <TooltipHint key={color.id} content={color.label}>
                         <button
                           key={color.id}
                           type="button"
-                          title={color.label}
                           aria-label={`${color.label} color`}
                           aria-pressed={selected}
                           onClick={() => updateFolderPref(folderKey, { color: color.value })}
@@ -971,6 +1007,7 @@ export function SidebarBrowser({
                             <span className="block h-full w-full rounded-full bg-muted-foreground/20" />
                           )}
                         </button>
+                        </TooltipHint>
                       );
                     })}
                   </div>
@@ -1005,20 +1042,22 @@ export function SidebarBrowser({
                 >
                   <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
                     {headingIcon}
+                    <TooltipHint content={scope.project ? scope.label : undefined}>
                     <span
                       className="truncate"
-                      title={scope.project ? scope.label : undefined}
                     >
                       {headingLabel}
                     </span>
+                    </TooltipHint>
                   </div>
                   {detailPath && (
+                    <TooltipHint content={detailPath}>
                     <div
                       className="mt-0.5 break-all text-[10px] leading-snug text-muted-foreground"
-                      title={detailPath}
                     >
                       {detailPath}
                     </div>
+                    </TooltipHint>
                   )}
                 </div>
             {onRename && (
@@ -1102,6 +1141,36 @@ export function SidebarBrowser({
             >
               <Scissors className="h-3.5 w-3.5 text-muted-foreground" />
               <span>Delete tools in folder</span>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              role="menuitem"
+              onClick={() => {
+                setOpenFolderMenu(null);
+                setCustomizeKey(null);
+                onPruneFolderByClass(scope, 'subagent_detail');
+              }}
+              className={menuItemClass}
+            >
+              <Scissors className="h-3.5 w-3.5 text-muted-foreground" />
+              <span>Clear subagent tools &amp; thinking in folder</span>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              role="menuitem"
+              onClick={() => {
+                setOpenFolderMenu(null);
+                setCustomizeKey(null);
+                onPruneFolderByClass(scope, 'subagent_clear');
+              }}
+              className={menuItemClass}
+            >
+              <Scissors className="h-3.5 w-3.5 text-muted-foreground" />
+              <span>Clear subagents in folder</span>
             </Button>
             {onDeleteProviderChats && scope.source && !scope.project && !scope.tag && (
               <Button
@@ -1231,12 +1300,12 @@ export function SidebarBrowser({
           />
         ) : (
           <div className="group/folder flex items-center justify-between gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-foreground">
+            <TooltipHint content={proj.path ? `Original path: ${proj.path}` : proj.name}>
             <Button
               type="button"
               variant="ghost"
               size="xs"
               onClick={() => toggleCollapse(projKey)}
-              title={proj.path ? `Original path: ${proj.path}` : proj.name}
               className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-0 text-left text-xs font-medium hover:bg-transparent"
             >
               {folderPref?.icon ? (
@@ -1262,6 +1331,7 @@ export function SidebarBrowser({
               )}
               <span className="truncate font-medium">{displayName}</span>
             </Button>
+            </TooltipHint>
             {renderCountSlot(
               countProjectChats(proj),
               openFolderMenu === projKey,
@@ -1321,12 +1391,17 @@ export function SidebarBrowser({
     ? chats.find((chat) => chat.chat_id === chatMenu.chatId) ?? null
     : null;
 
+  const activeRibbonId = resolveActiveRibbonId(
+    activeScreen,
+    selectedChatId,
+    sidebarTab
+  );
+
   const ribbonItems: {
     id: string;
     label: string;
     title: string;
     icon: typeof Folder;
-    active: boolean;
     onClick: () => void;
     testId: string;
   }[] = [
@@ -1335,16 +1410,14 @@ export function SidebarBrowser({
       label: 'Sources',
       title: 'Sources & projects',
       icon: Folder,
-      active: sidebarTab === 'sources' && activeScreen === 'chats' && Boolean(selectedChatId),
       onClick: () => onChangeSidebarTab('sources'),
       testId: 'ribbon-sources',
     },
     {
       id: 'tags',
       label: 'Tags',
-      title: 'Browse by #tag',
+      title: 'Tags: browse by #tag',
       icon: Hash,
-      active: sidebarTab === 'tags',
       onClick: () => onChangeSidebarTab('tags'),
       testId: 'ribbon-tags',
     },
@@ -1353,7 +1426,6 @@ export function SidebarBrowser({
       label: 'Lists',
       title: 'Lists and pinned searches',
       icon: Bookmark,
-      active: sidebarTab === 'lists' || activeScreen === 'lists',
       onClick: () => {
         onChangeSidebarTab('lists');
         onSelectScreen('lists');
@@ -1365,7 +1437,6 @@ export function SidebarBrowser({
       label: 'Search',
       title: 'Search all chats (⌘⇧F)',
       icon: Search,
-      active: activeScreen === 'chats' && !selectedChatId,
       onClick: onOpenAllChats,
       testId: 'ribbon-search',
     },
@@ -1374,7 +1445,6 @@ export function SidebarBrowser({
       label: 'Import',
       title: 'Import chats from provider or file',
       icon: Upload,
-      active: activeScreen === 'import',
       onClick: () => onSelectScreen('import'),
       testId: 'ribbon-import',
     },
@@ -1416,7 +1486,7 @@ export function SidebarBrowser({
                     <SidebarMenuButton
                       type="button"
                       size="lg"
-                      isActive={item.active}
+                      isActive={item.id === activeRibbonId}
                       onClick={item.onClick}
                       aria-label={item.label}
                       tooltip={item.title}
@@ -1468,17 +1538,17 @@ export function SidebarBrowser({
               variant="ghost"
               size="xs"
               onClick={onOpenAllChats}
-              className="h-auto px-0 font-display text-sm font-bold tracking-tight text-sidebar-foreground hover:bg-transparent hover:text-sidebar-primary"
+              className="h-auto px-0 font-display text-base font-bold tracking-tight text-sidebar-foreground hover:bg-transparent hover:text-sidebar-primary"
             >
               ChatVault
             </Button>
+            <TooltipHint content={collapseLabel}>
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
               onClick={handleToggleDrawer}
               aria-label={collapseLabel}
-              title={collapseLabel}
               className="text-muted-foreground hover:text-foreground"
             >
               {railSide === 'left' ? (
@@ -1487,6 +1557,7 @@ export function SidebarBrowser({
                 <PanelRight className="h-3.5 w-3.5" />
               )}
             </Button>
+            </TooltipHint>
           </SidebarHeader>
 
       {/* VS Code-style Ribbon Tab Bar */}
@@ -1496,40 +1567,45 @@ export function SidebarBrowser({
           data-testid="sidebar-ribbon"
           className="grid w-full shrink-0 grid-cols-5"
         >
-        {ribbonItems.map((item) => {
+        {ribbonItems.map((item, index) => {
           const Icon = item.icon;
-          const isSelected =
-            (item.id === 'sources' && sidebarTab === 'sources') ||
-            (item.id === 'tags' && sidebarTab === 'tags') ||
-            (item.id === 'lists' && sidebarTab === 'lists') ||
-            (item.id === 'search' && activeScreen === 'chats' && !selectedChatId) ||
-            (item.id === 'import' && activeScreen === 'import');
+          const isSelected = item.id === activeRibbonId;
 
           return (
-            <Button
+            <TooltipHint
               key={item.id}
-              type="button"
-              variant="ghost"
-              size="xs"
-              onClick={item.onClick}
-              data-testid={item.testId}
-              aria-label={item.label}
-              title={item.title}
-              className={`relative h-auto w-full flex-col gap-0.5 rounded-none px-1 py-2 text-[10px] font-medium ${
-                isSelected
-                  ? 'bg-sidebar text-sidebar-primary'
-                  : 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
-              }`}
+              content={item.title}
+              side="bottom"
             >
-              <Icon className="h-3.5 w-3.5" />
-              <span className="truncate">{item.label}</span>
-              {isSelected && (
-                <span
-                  aria-hidden="true"
-                  className="absolute inset-x-0 bottom-0 h-0.5 bg-sidebar-primary"
-                />
-              )}
-            </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={item.onClick}
+                data-testid={item.testId}
+                data-active={isSelected ? 'true' : 'false'}
+                aria-label={item.label}
+                className={`relative h-11 w-full flex-col gap-0.5 rounded-none px-1 py-0 ${
+                  isSelected
+                    ? 'bg-sidebar text-sidebar-primary'
+                    : 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+                }`}
+              >
+                <Icon className="size-5" />
+                {index < ribbonItems.length - 1 && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-0 top-1/2 h-4 w-px -translate-y-1/2 bg-sidebar-border"
+                  />
+                )}
+                {isSelected && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-0 bottom-0 h-0.5 bg-sidebar-primary"
+                  />
+                )}
+              </Button>
+            </TooltipHint>
           );
         })}
         </nav>
@@ -1568,12 +1644,12 @@ export function SidebarBrowser({
                         ? 'archive'
                         : source.vendor ?? '';
                   return (
+                    <TooltipHint key={source.id} content={source.path ?? label}>
                     <Button
                       key={source.id}
                       type="button"
                       variant="ghost"
                       size="sm"
-                      title={source.path ?? label}
                       disabled={switchingSource || (source.available === false && !active)}
                       onClick={() => onSwitchSource(source.id)}
                       className={`h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs font-normal ${
@@ -1593,6 +1669,7 @@ export function SidebarBrowser({
                         {source.available === false ? 'offline' : active ? visibleChats.length : kindLabel}
                       </span>
                     </Button>
+                    </TooltipHint>
                   );
                 })}
               </div>
@@ -1723,16 +1800,17 @@ export function SidebarBrowser({
                         <span className="truncate font-mono">{group.tag}</span>
                       </Button>
                       <div className="flex items-center gap-1">
+                        <TooltipHint content={`Filter chats by #${group.tag}`}>
                         <Button
                           type="button"
                           variant="ghost"
                           size="xs"
                           onClick={() => onFilterByTag(group.tag)}
-                          title={`Filter chats by #${group.tag}`}
                           className="h-auto rounded px-1 py-0 text-[10px] font-normal text-primary opacity-0 hover:bg-transparent hover:underline group-hover/folder:opacity-100"
                         >
                           Filter
                         </Button>
+                        </TooltipHint>
                         {renderCountSlot(
                           group.chats.length,
                           openFolderMenu === tagKey,
@@ -1888,19 +1966,20 @@ export function SidebarBrowser({
           <Settings className="h-4 w-4" />
           <span>Settings</span>
         </Button>
+        <TooltipHint content="Command palette (⌘K)">
         <Button
           type="button"
           variant="outline"
           size="sm"
           onClick={onOpenCommandPalette}
           data-testid="nav-command-palette"
-          title="Command palette (⌘K)"
           aria-label="Open command palette"
           className="h-8 gap-1 px-2 font-mono text-[10px] text-sidebar-foreground/60"
         >
           <Command className="h-3 w-3" />
           <span>K</span>
         </Button>
+        </TooltipHint>
       </SidebarFooter>
         </>
       )}

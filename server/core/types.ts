@@ -704,7 +704,14 @@ export type SessionMutationResult = {
   assets?: number;
 };
 
-export type LibraryPruneClass = "thinking" | "tool_call" | "tool_output";
+export type LibraryPrunePartClass = "thinking" | "tool_call" | "tool_output";
+
+export type LibraryPruneClass =
+  | LibraryPrunePartClass
+  | "subagent_detail"
+  | "subagent_clear";
+
+export type LibraryPruneSubagentClass = "subagent_detail" | "subagent_clear";
 
 export type LibraryPruneScope = {
   sessionIds?: string[];
@@ -728,7 +735,7 @@ export type LibraryPruneResult = {
   affectedSessions: number;
   prunedParts: number;
   preview: boolean;
-  byClass: Record<LibraryPruneClass, number>;
+  byClass: Record<LibraryPrunePartClass, number>;
 };
 
 export type LibraryTaskProgress = {
@@ -762,6 +769,7 @@ export type LibrarySearchRequest = {
   after?: string | number;
   pinned?: boolean;
   hasAssets?: boolean;
+  hasSubagent?: boolean;
   ascii?: boolean;
   includeHidden?: boolean;
   includeTrashed?: boolean;
@@ -938,6 +946,7 @@ export type JobRecord = {
   updatedAt: string;
   completedAt: string | null;
   canceledAt: string | null;
+  settledAt?: string | null;
 };
 
 export type StoredAsset = {

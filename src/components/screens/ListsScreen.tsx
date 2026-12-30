@@ -41,6 +41,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import { SourceIcon } from '../ui/source-icon';
+import { TooltipHint } from '../ui/tooltip';
 import {
   Table,
   TableBody,
@@ -175,17 +176,18 @@ function ListChatCard({
           <span className="truncate">Saved reference</span>
         )}
         {onRemove && (
+          <TooltipHint content="Remove from list">
           <Button
             type="button"
             variant="ghost"
             size="icon-xs"
             aria-label={`Remove ${heading} from list`}
-            title="Remove from list"
             onClick={onRemove}
             className="ml-auto h-6 w-6 rounded p-0 text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)]"
           >
             <Trash2 className="h-3 w-3" />
           </Button>
+          </TooltipHint>
         )}
       </div>
     </div>
@@ -978,17 +980,18 @@ export function ListsScreen({
                           {chat?.messages.length || '—'}
                         </span>
                         {entry.ownerList ? (
+                          <TooltipHint content="Remove from list">
                           <Button
                             type="button"
                             variant="ghost"
                             size="icon-xs"
                             aria-label={`Remove ${item.label} from list`}
-                            title="Remove from list"
                             onClick={() => onRemoveItem(entry.ownerList!.list_id, item.id)}
                             className="h-6 w-6 rounded p-0 text-[var(--cv-ink-subtle)] opacity-0 hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)] group-hover:opacity-100 focus-visible:opacity-100"
                           >
                             <Trash2 className="h-3 w-3" />
                           </Button>
+                          </TooltipHint>
                         ) : (
                           <span className="w-6 shrink-0" />
                         )}

@@ -6,14 +6,13 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
   ArrowUpDown,
   Check,
   ChevronRight,
   FolderTree,
   FolderOpen,
   Grid3X3,
+  GripVertical,
   List,
   MoreHorizontal,
   Plus,
@@ -24,7 +23,7 @@ import type { SortKey, SortRule } from '../../types/vault';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
+import { Tooltip, TooltipContent, TooltipHint, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
 
 export type BrowserViewMode = 'grid' | 'list' | 'table' | 'tree';
 
@@ -102,33 +101,35 @@ export function BrowserBreadcrumbs({ crumbs }: { crumbs: BrowserCrumb[] }) {
   return (
     <nav
       aria-label="Folder path"
-      className="flex min-w-0 flex-wrap items-center gap-0.5 text-xs text-[var(--cv-ink-muted)]"
+      className="flex min-w-0 flex-nowrap items-center gap-0.5 overflow-x-auto text-xs text-[var(--cv-ink-muted)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       {crumbs.map((crumb, index) => {
         const last = index === crumbs.length - 1;
         return (
-          <span key={`${crumb.label}-${index}`} className="inline-flex min-w-0 items-center gap-0.5">
+          <span key={`${crumb.label}-${index}`} className="inline-flex shrink-0 items-center gap-0.5">
             {index > 0 && (
               <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--cv-ink-subtle)]/70" />
             )}
             {crumb.onClick && !last ? (
+              <TooltipHint content={crumb.title ?? crumb.label}>
               <button
                 type="button"
                 onClick={crumb.onClick}
-                title={crumb.title ?? crumb.label}
                 className="inline-flex min-w-0 max-w-[220px] items-center gap-1 rounded px-1 py-0.5 text-left text-[var(--cv-ink-muted)] transition-colors hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer"
               >
                 {crumb.icon}
                 <span className="truncate">{crumb.label}</span>
               </button>
+              </TooltipHint>
             ) : (
+              <TooltipHint content={crumb.title ?? crumb.label}>
               <span
-                title={crumb.title ?? crumb.label}
                 className="inline-flex min-w-0 max-w-[260px] items-center gap-1 px-1 py-0.5 font-medium text-[var(--cv-ink)]"
               >
                 {crumb.icon}
                 <span className="truncate">{crumb.label}</span>
               </span>
+              </TooltipHint>
             )}
           </span>
         );
@@ -145,6 +146,9 @@ export function SortMenu({
   onChange: (next: SortRule[]) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
+  const draggingIndexRef = useRef<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const activeRules = rules.length > 0 ? rules : DEFAULT_SORT_RULES;
   const usedKeys = new Set(activeRules.map((rule) => rule.key));
   const availableKeys = SORT_KEY_OPTIONS.filter((option) => !usedKeys.has(option.key));
@@ -153,8 +157,60 @@ export function SortMenu({
     onChange([...activeRules, { key, direction: key === 'title' ? 'asc' : 'desc' }]);
   };
 
+  const moveRule = (fromIndex: number, toIndex: number) => {
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= activeRules.length ||
+      toIndex >= activeRules.length
+    ) {
+      return;
+    }
+    const next = [...activeRules];
+    const [moved] = next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, moved);
+    onChange(next);
+  };
+
+  const toggleDirection = (index: number) => {
+    onChange(
+      activeRules.map((item, itemIndex) =>
+        itemIndex === index
+          ? {
+              ...item,
+              direction: item.direction === 'asc' ? ('desc' as const) : ('asc' as const),
+            }
+          : item,
+      ),
+    );
+  };
+
+  const beginDrag = (index: number, event: React.DragEvent<HTMLDivElement>) => {
+    draggingIndexRef.current = index;
+    setDraggingIndex(index);
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', String(index));
+  };
+
+  const endDrag = () => {
+    draggingIndexRef.current = null;
+    setDraggingIndex(null);
+    setDragOverIndex(null);
+  };
+
+  const dropAt = (index: number, event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const raw = Number(event.dataTransfer.getData('text/plain'));
+    const fromIndex =
+      draggingIndexRef.current ?? (Number.isFinite(raw) ? raw : null);
+    if (fromIndex !== null) moveRule(fromIndex, index);
+    endDrag();
+  };
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
+      <TooltipHint content="Sort order">
       <PopoverTrigger
         render={
           <Button
@@ -163,7 +219,6 @@ export function SortMenu({
             size="icon-sm"
             data-testid="sort-menu-btn"
             aria-label="Sort order"
-            title="Sort order"
             className={`rounded-lg border text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer ${
               open
                 ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
@@ -174,6 +229,7 @@ export function SortMenu({
       >
         <ArrowUpDown className="h-3.5 w-3.5" />
       </PopoverTrigger>
+      </TooltipHint>
       <PopoverContent
         align="end"
         sideOffset={6}
@@ -203,42 +259,71 @@ export function SortMenu({
             <div
               key={rule.key}
               data-testid={`sort-rule-${rule.key}`}
-              className="flex items-center gap-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface-tonal)]/45 px-2 py-1.5"
+              draggable
+              onDragStart={(event) => beginDrag(index, event)}
+              onDragEnd={endDrag}
+              onDragOver={(event) => {
+                if (draggingIndexRef.current === null) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+                if (dragOverIndex !== index) setDragOverIndex(index);
+              }}
+              onDragLeave={(event) => {
+                if (
+                  event.relatedTarget instanceof Node &&
+                  event.currentTarget.contains(event.relatedTarget)
+                ) {
+                  return;
+                }
+                if (dragOverIndex === index) setDragOverIndex(null);
+              }}
+              onDrop={(event) => dropAt(index, event)}
+              className={`flex items-center gap-1 rounded-lg border bg-[var(--cv-surface-tonal)]/45 px-1.5 py-1.5 transition-colors ${
+                dragOverIndex === index
+                  ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-container)]/40'
+                  : 'border-[var(--cv-border)]'
+              } ${draggingIndex === index ? 'opacity-55' : ''} cursor-grab active:cursor-grabbing`}
             >
+              <TooltipHint content="Drag to reorder">
+              <span
+                role="button"
+                tabIndex={-1}
+                aria-label={`Drag ${SORT_KEY_LABEL[rule.key]} to reorder`}
+                className="flex h-6 w-4 shrink-0 items-center justify-center rounded text-[var(--cv-ink-subtle)] hover:text-[var(--cv-ink-muted)]"
+              >
+                <GripVertical className="h-3 w-3" />
+              </span>
+              </TooltipHint>
               <span className="w-4 shrink-0 font-mono text-[10px] tabular-nums text-[var(--cv-ink-subtle)]">
                 {index + 1}
               </span>
               <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--cv-ink)]">
                 {SORT_KEY_LABEL[rule.key]}
               </span>
+              <TooltipHint content={rule.direction === 'asc' ? 'Ascending' : 'Descending'}>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-xs"
                 aria-label={`Toggle ${SORT_KEY_LABEL[rule.key]} direction (currently ${rule.direction === 'asc' ? 'ascending' : 'descending'})`}
-                title={rule.direction === 'asc' ? 'Ascending' : 'Descending'}
-                onClick={() => {
-                  const next = activeRules.map((item, itemIndex) =>
-                    itemIndex === index
-                      ? { ...item, direction: item.direction === 'asc' ? ('desc' as const) : ('asc' as const) }
-                      : item,
-                  );
-                  onChange(next);
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  toggleDirection(index);
                 }}
                 className="h-6 w-6 rounded p-0 text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface)] hover:text-[var(--cv-ink)]"
               >
-                {rule.direction === 'asc' ? (
-                  <ArrowUp className="h-3 w-3" />
-                ) : (
-                  <ArrowDown className="h-3 w-3" />
-                )}
+                <span className="text-[10px] font-medium uppercase">
+                  {rule.direction === 'asc' ? 'Asc' : 'Desc'}
+                </span>
               </Button>
+              </TooltipHint>
+              <TooltipHint content="Remove sort key">
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-xs"
                 aria-label={`Remove ${SORT_KEY_LABEL[rule.key]} from sort`}
-                title="Remove sort key"
                 disabled={activeRules.length <= 1}
                 onClick={() =>
                   onChange(activeRules.filter((_, itemIndex) => itemIndex !== index))
@@ -247,6 +332,7 @@ export function SortMenu({
               >
                 <X className="h-3 w-3" />
               </Button>
+              </TooltipHint>
             </div>
           ))}
         </div>
@@ -281,6 +367,9 @@ export function ViewOptionsMenu({
   onChangeViewMode,
   foldersFirst,
   onChangeFoldersFirst,
+  groupByFolder,
+  onChangeGroupByFolder,
+  groupByFolderDisabled,
   showSubagents,
   onChangeShowSubagents,
   thisFolderOnly,
@@ -291,6 +380,9 @@ export function ViewOptionsMenu({
   onChangeViewMode: (mode: BrowserViewMode) => void;
   foldersFirst: boolean;
   onChangeFoldersFirst: (next: boolean) => void;
+  groupByFolder?: boolean;
+  onChangeGroupByFolder?: (next: boolean) => void;
+  groupByFolderDisabled?: boolean;
   showSubagents?: boolean;
   onChangeShowSubagents?: (next: boolean) => void;
   thisFolderOnly: boolean;
@@ -303,27 +395,36 @@ export function ViewOptionsMenu({
     onChange,
     label,
     testId,
+    disabled,
+    title,
   }: {
     checked: boolean;
     onChange: (next: boolean) => void;
     label: string;
     testId?: string;
+    disabled?: boolean;
+    title?: string;
   }) => (
+    <TooltipHint content={title}>
     <button
       type="button"
       role="menuitemcheckbox"
       aria-checked={checked}
+      aria-disabled={disabled}
+      disabled={disabled}
       data-testid={testId}
       onClick={() => onChange(!checked)}
-      className="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--cv-ink)] transition-colors hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+      className="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--cv-ink)] transition-colors hover:bg-[var(--cv-surface-tonal)] cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent"
     >
       <span>{label}</span>
       {checked && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />}
     </button>
+    </TooltipHint>
   );
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
+      <TooltipHint content="View options">
       <PopoverTrigger
         render={
           <Button
@@ -331,7 +432,6 @@ export function ViewOptionsMenu({
             variant="ghost"
             size="icon-sm"
             aria-label="View options"
-            title="View options"
             data-testid="view-options-btn"
             className={`rounded-lg border text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)] cursor-pointer ${
               open
@@ -343,6 +443,7 @@ export function ViewOptionsMenu({
       >
         <MoreHorizontal className="h-4 w-4" />
       </PopoverTrigger>
+      </TooltipHint>
       <PopoverContent
         align="end"
         sideOffset={6}
@@ -378,6 +479,20 @@ export function ViewOptionsMenu({
           label="Folders first"
           testId="toggle-folders-first"
         />
+        {viewMode === 'table' && onChangeGroupByFolder && (
+          <MenuToggle
+            checked={Boolean(groupByFolder)}
+            onChange={onChangeGroupByFolder}
+            label="Group by folder"
+            testId="toggle-group-by-folder"
+            disabled={groupByFolderDisabled}
+            title={
+              groupByFolderDisabled
+                ? 'Grouping is disabled while filters or search are active'
+                : 'Show chats grouped inside provider and project folders'
+            }
+          />
+        )}
         {onChangeShowSubagents && (
           <MenuToggle
             checked={Boolean(showSubagents)}
@@ -599,6 +714,7 @@ export function FolderCard({
       }`}
     >
       {showCheckbox && (
+        <TooltipHint content={selected ? 'Deselect folder' : 'Select all in folder'}>
         <div
           className={`absolute right-2 top-2 z-10 flex h-5 w-5 cursor-pointer items-center justify-center transition-opacity ${
             checkboxVisible
@@ -612,7 +728,6 @@ export function FolderCard({
             shiftKeyRef.current = event.shiftKey;
           }}
           onClick={(event) => event.stopPropagation()}
-          title={selected ? 'Deselect folder' : 'Select all in folder'}
         >
           <Checkbox
             checked={selected}
@@ -622,6 +737,7 @@ export function FolderCard({
             className="h-[18px] w-[18px] rounded-md border border-[var(--cv-border-strong)] bg-[var(--cv-surface)] shadow-sm data-checked:border-[var(--cv-accent)] data-checked:bg-[var(--cv-accent)] data-indeterminate:border-[var(--cv-accent)] data-indeterminate:bg-[var(--cv-accent)] [&_svg]:h-3 [&_svg]:w-3"
           />
         </div>
+        </TooltipHint>
       )}
       <button
         type="button"
@@ -645,9 +761,11 @@ export function FolderCard({
           </div>
         </div>
         <div className="mt-2.5 min-w-0">
-          <div className="truncate text-[13px] font-semibold text-[var(--cv-ink)]" title={name}>
+          <TooltipHint content={name}>
+          <div className="truncate text-[13px] font-semibold text-[var(--cv-ink)]">
             {name}
           </div>
+          </TooltipHint>
           <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] tabular-nums text-[var(--cv-ink-subtle)]">
             <span>
               {itemCount} {itemCount === 1 ? 'item' : 'items'}
@@ -660,9 +778,11 @@ export function FolderCard({
             )}
           </div>
           {subtitle && (
-            <div className="mt-0.5 truncate text-[10px] text-[var(--cv-ink-subtle)]" title={subtitle}>
+            <TooltipHint content={subtitle}>
+            <div className="mt-0.5 truncate text-[10px] text-[var(--cv-ink-subtle)]">
               {subtitle}
             </div>
+            </TooltipHint>
           )}
         </div>
       </button>
@@ -678,6 +798,9 @@ export function BrowserHeader({
   onChangeSortRules,
   foldersFirst,
   onChangeFoldersFirst,
+  groupByFolder,
+  onChangeGroupByFolder,
+  groupByFolderDisabled,
   showSubagents,
   onChangeShowSubagents,
   thisFolderOnly,
@@ -692,6 +815,9 @@ export function BrowserHeader({
   onChangeSortRules: (rules: SortRule[]) => void;
   foldersFirst: boolean;
   onChangeFoldersFirst: (next: boolean) => void;
+  groupByFolder?: boolean;
+  onChangeGroupByFolder?: (next: boolean) => void;
+  groupByFolderDisabled?: boolean;
   showSubagents?: boolean;
   onChangeShowSubagents?: (next: boolean) => void;
   thisFolderOnly: boolean;
@@ -700,12 +826,14 @@ export function BrowserHeader({
   extraMenuOptions?: ReactNode;
 }) {
   return (
-    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--cv-border)] bg-[var(--cv-surface)]/60 px-4 py-2.5">
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        {extraActions}
+    <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-2 border-b border-[var(--cv-border)] bg-[var(--cv-surface)]/60 px-3 py-2.5 sm:px-4">
+      {extraActions ? (
+        <div className="order-2 flex shrink-0 items-center sm:order-1">{extraActions}</div>
+      ) : null}
+      <div className="order-1 flex min-w-0 basis-full items-center sm:order-2 sm:basis-0 sm:flex-1">
         <BrowserBreadcrumbs crumbs={crumbs} />
       </div>
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="order-3 ml-auto flex shrink-0 items-center gap-1.5">
         <BrowserViewSwitcher viewMode={viewMode} onChange={onChangeViewMode} />
         <SortMenu rules={sortRules} onChange={onChangeSortRules} />
         <ViewOptionsMenu
@@ -713,6 +841,9 @@ export function BrowserHeader({
           onChangeViewMode={onChangeViewMode}
           foldersFirst={foldersFirst}
           onChangeFoldersFirst={onChangeFoldersFirst}
+          groupByFolder={groupByFolder}
+          onChangeGroupByFolder={onChangeGroupByFolder}
+          groupByFolderDisabled={groupByFolderDisabled}
           showSubagents={showSubagents}
           onChangeShowSubagents={onChangeShowSubagents}
           thisFolderOnly={thisFolderOnly}

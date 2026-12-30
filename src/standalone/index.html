@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light" data-theme-preset="luma">
+<html lang="en" data-theme="light" data-theme-preset="luma" data-accent="ember">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -27,6 +27,18 @@
             preset = "luma";
           }
           document.documentElement.dataset.themePreset = preset;
+          var accent = localStorage.getItem("ocv.accent") || "ember";
+          if (
+            accent !== "ember" &&
+            accent !== "cassis" &&
+            accent !== "iris" &&
+            accent !== "cobalt" &&
+            accent !== "lagoon" &&
+            accent !== "moss"
+          ) {
+            accent = "ember";
+          }
+          document.documentElement.dataset.accent = accent;
           document.documentElement.style.colorScheme = resolved;
         } catch (e) {
           document.documentElement.dataset.theme = "light";

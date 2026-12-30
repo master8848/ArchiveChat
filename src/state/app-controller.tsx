@@ -46,6 +46,7 @@ import {
   vaultKeys,
 } from './vault';
 import type {
+  AccentColor,
   Chat,
   ChatLayoutMode,
   ConfirmOptions,
@@ -71,9 +72,26 @@ import type {
   WorkspaceTab,
 } from '../types/vault';
 import type { LibraryPruneClass, LibraryPruneScope } from '../types/library';
-import { formatBytes, isPlaceholderTitle, titleFromMessages } from '../utils/format';
+import {
+  formatBytes,
+  isFilterDraftText,
+  isPlaceholderTitle,
+  titleFromMessages,
+} from '../utils/format';
+import {
+  ACCENT_COLOR_VALUES,
+  DEFAULT_ACCENT_COLOR,
+  DEFAULT_THEME_PRESET,
+  THEME_PRESET_VALUES,
+} from '../../shared/appearance';
 
-type CleanupClass = 'thinking' | 'tool_call' | 'tool_output' | 'all_tools';
+type CleanupClass =
+  | 'thinking'
+  | 'tool_call'
+  | 'tool_output'
+  | 'all_tools'
+  | 'subagent_detail'
+  | 'subagent_clear';
 
 function cleanupClassForPart(partClass: PartClass): CleanupClass | null {
   if (partClass === 'thinking') return 'thinking';
@@ -86,10 +104,14 @@ function pruneClassesForClass(targetClass: CleanupClass): LibraryPruneClass[] {
   if (targetClass === 'thinking') return ['thinking'];
   if (targetClass === 'tool_call') return ['tool_call'];
   if (targetClass === 'tool_output') return ['tool_output'];
+  if (targetClass === 'subagent_detail') return ['subagent_detail'];
+  if (targetClass === 'subagent_clear') return ['subagent_clear'];
   return ['tool_call', 'tool_output'];
 }
 
 function pruneClassLabel(classes: LibraryPruneClass[]): string {
+  if (classes.includes('subagent_clear')) return 'subagent contents';
+  if (classes.includes('subagent_detail')) return 'subagent tools & thinking';
   if (classes.length === 1) {
     if (classes[0] === 'thinking') return 'thinking blocks';
     if (classes[0] === 'tool_call') return 'tool calls';
@@ -109,6 +131,7 @@ function screenForPathname(pathname: string): ScreenId {
 const SETTINGS_TABS: SettingsTabId[] = ['general', 'storage', 'export'];
 const THEME_MODE_STORAGE_KEY = 'ocv.theme';
 const THEME_PRESET_STORAGE_KEY = 'ocv.themePreset';
+const ACCENT_STORAGE_KEY = 'ocv.accent';
 const THEME_RADIUS_STORAGE_KEY = 'ocv.themeRadius';
 const RAIL_SIDE_STORAGE_KEY = 'ocv.railSide';
 const CHAT_LAYOUT_STORAGE_KEY = 'ocv.chatLayout';
@@ -142,13 +165,6 @@ function cloneSearchState(state: SearchTabState): SearchTabState {
 }
 
 const EMPTY_SEARCH_STATE: SearchTabState = createDefaultSearchState();
-const THEME_PRESETS: ThemePreset[] = [
-  'luma',
-  'github',
-  'chatgpt',
-  'claude',
-  'classic',
-];
 const THEME_RADIUS_VALUES: Record<ThemeRadius, string> = {
   sharp: '0rem',
   small: '0.45rem',
@@ -168,11 +184,22 @@ function readStoredThemeMode(): ThemeMode {
 function readStoredThemePreset(): ThemePreset {
   try {
     const stored = window.localStorage.getItem(THEME_PRESET_STORAGE_KEY);
-    return stored && (THEME_PRESETS as string[]).includes(stored)
+    return stored && (THEME_PRESET_VALUES as readonly string[]).includes(stored)
       ? (stored as ThemePreset)
-      : 'luma';
+      : DEFAULT_THEME_PRESET;
   } catch {
-    return 'luma';
+    return DEFAULT_THEME_PRESET;
+  }
+}
+
+function readStoredAccent(): AccentColor {
+  try {
+    const stored = window.localStorage.getItem(ACCENT_STORAGE_KEY);
+    return stored && (ACCENT_COLOR_VALUES as readonly string[]).includes(stored)
+      ? (stored as AccentColor)
+      : DEFAULT_ACCENT_COLOR;
+  } catch {
+    return DEFAULT_ACCENT_COLOR;
   }
 }
 
@@ -265,6 +292,7 @@ function useAppControllerState() {
 
   const [theme, setTheme] = useState<ThemeMode>(readStoredThemeMode);
   const [themePreset, setThemePreset] = useState<ThemePreset>(readStoredThemePreset);
+  const [accent, setAccent] = useState<AccentColor>(readStoredAccent);
   const [themeRadius, setThemeRadius] = useState<ThemeRadius>(readStoredThemeRadius);
   const [railSide, setRailSide] = useState<RailSide>(readStoredRailSide);
   const [chatLayout, setChatLayout] = useState<ChatLayoutMode>(readStoredChatLayout);
@@ -534,7 +562,7 @@ function useAppControllerState() {
 
   const librarySearch = useLibrarySearch({
     sourceId: vault.activeSourceId,
-    query: filterFreeText,
+    query: isFilterDraftText(filterFreeText) ? '' : filterFreeText,
     tokens: filterTokens,
     tagMatchMode: filterTagMatchMode,
     searchScope,
@@ -625,9 +653,15 @@ function useAppControllerState() {
         }
         if (
           typeof prefs.themePreset === 'string' &&
-          (THEME_PRESETS as string[]).includes(prefs.themePreset)
+          (THEME_PRESET_VALUES as readonly string[]).includes(prefs.themePreset)
         ) {
           setThemePreset(prefs.themePreset);
+        }
+        if (
+          typeof prefs.accent === 'string' &&
+          (ACCENT_COLOR_VALUES as readonly string[]).includes(prefs.accent)
+        ) {
+          setAccent(prefs.accent);
         }
         if (
           typeof prefs.themeRadius === 'string' &&
@@ -659,31 +693,34 @@ function useAppControllerState() {
     const root = document.documentElement;
     root.classList.toggle('dark', theme === 'dark');
     root.dataset.themePreset = themePreset;
+    root.dataset.accent = accent;
     root.style.colorScheme = theme;
     root.style.setProperty('--radius', THEME_RADIUS_VALUES[themeRadius]);
     try {
       window.localStorage.setItem(THEME_MODE_STORAGE_KEY, theme);
       window.localStorage.setItem(THEME_PRESET_STORAGE_KEY, themePreset);
+      window.localStorage.setItem(ACCENT_STORAGE_KEY, accent);
       window.localStorage.setItem(THEME_RADIUS_STORAGE_KEY, themeRadius);
       window.localStorage.setItem(RAIL_SIDE_STORAGE_KEY, railSide);
       window.localStorage.setItem(CHAT_LAYOUT_STORAGE_KEY, chatLayout);
     } catch {
       /* localStorage unavailable */
     }
-  }, [theme, themePreset, themeRadius, railSide, chatLayout]);
+  }, [theme, themePreset, accent, themeRadius, railSide, chatLayout]);
 
   useEffect(() => {
     if (!prefsHydrated) return;
     void saveUiPreferences({
       theme,
       themePreset,
+      accent,
       themeRadius,
       railSide,
       chatLayout,
     }).catch(() => {
       /* keep local storage already updated */
     });
-  }, [prefsHydrated, theme, themePreset, themeRadius, railSide, chatLayout]);
+  }, [prefsHydrated, theme, themePreset, accent, themeRadius, railSide, chatLayout]);
 
   useEffect(() => {
     if (vault.error) {
@@ -1533,12 +1570,24 @@ function useAppControllerState() {
       }
       const result = response.result;
       invalidateLibraryData();
+      const isSubagentAction = classes.some(
+        (cls) => cls === 'subagent_detail' || cls === 'subagent_clear'
+      );
       if (result) {
-        showSnackbar(
-          `Deleted ${result.prunedParts} ${label}${
-            scopeLabel ? ` from ${scopeLabel}` : ''
-          }`
-        );
+        if (isSubagentAction) {
+          const runs = result.affectedSessions;
+          showSnackbar(
+            `Cleared ${result.prunedParts} blocks across ${runs} subagent${
+              runs === 1 ? '' : 's'
+            }${scopeLabel ? ` in ${scopeLabel}` : ''}`
+          );
+        } else {
+          showSnackbar(
+            `Deleted ${result.prunedParts} ${label}${
+              scopeLabel ? ` from ${scopeLabel}` : ''
+            }`
+          );
+        }
       }
       return result ?? null;
     } catch (error) {
@@ -1682,12 +1731,26 @@ function useAppControllerState() {
     }
     const classes = pruneClassesForClass(targetClass);
     const label = pruneClassLabel(classes);
+    const isSubagentAction =
+      targetClass === 'subagent_detail' || targetClass === 'subagent_clear';
+    const isClearAll = targetClass === 'subagent_clear';
     setConfirmConfig({
-      title: `Delete ${label}${scopeLabel ? ` in ${scopeLabel}` : ''}?`,
-      description:
-        'Permanently deletes the matching blocks from the Library copy. This cannot be undone.',
+      title: isSubagentAction
+        ? `${
+            isClearAll ? 'Clear subagents' : 'Clear subagent tools & thinking'
+          }${scopeLabel ? ` in ${scopeLabel}` : ''}?`
+        : `Delete ${label}${scopeLabel ? ` in ${scopeLabel}` : ''}?`,
+      description: isSubagentAction
+        ? isClearAll
+          ? 'Removes everything from every subagent run except prompts and responses: tool calls, outputs, thinking, and events are deleted from the Library copy. This cannot be undone.'
+          : 'Removes thinking, tool calls, and tool outputs from every subagent run while keeping prompts and responses. This cannot be undone.'
+        : 'Permanently deletes matching blocks from the Library copy, including subagent runs in scope. This cannot be undone.',
       detailNote: `${chatIds.length} ${chatIds.length === 1 ? 'chat' : 'chats'} affected.`,
-      confirmLabel: `Delete ${label}`,
+      confirmLabel: isSubagentAction
+        ? isClearAll
+          ? 'Clear subagents'
+          : 'Clear subagent tools'
+        : `Delete ${label}`,
       destructive: true,
       onConfirm: () => {
         void performPruneParts(
@@ -1748,7 +1811,7 @@ function useAppControllerState() {
 
   const handlePruneFolderByClass = (
     scope: FolderCleanupScope,
-    targetClass: 'thinking' | 'all_tools'
+    targetClass: CleanupClass
   ) => {
     const ids = getFolderChatIds(scope);
     if (ids.length === 0) {
@@ -1757,6 +1820,9 @@ function useAppControllerState() {
     }
     const classes = pruneClassesForClass(targetClass);
     const label = pruneClassLabel(classes);
+    const isSubagentAction =
+      targetClass === 'subagent_detail' || targetClass === 'subagent_clear';
+    const isClearAll = targetClass === 'subagent_clear';
     let pruneScope: LibraryPruneScope;
     if (scope.tag) {
       pruneScope = { tagNames: [scope.tag] };
@@ -1769,11 +1835,22 @@ function useAppControllerState() {
       pruneScope = { sessionIds: sessionIdsForChatIds(ids) };
     }
     setConfirmConfig({
-      title: `Delete ${label} in ${scope.label}?`,
-      description:
-        'Permanently deletes the matching blocks from the Library copy. This cannot be undone.',
+      title: isSubagentAction
+        ? `${
+            isClearAll ? 'Clear subagents' : 'Clear subagent tools & thinking'
+          } in ${scope.label}?`
+        : `Delete ${label} in ${scope.label}?`,
+      description: isSubagentAction
+        ? isClearAll
+          ? 'Removes everything from every subagent run except prompts and responses: tool calls, outputs, thinking, and events are deleted from the Library copy. This cannot be undone.'
+          : 'Removes thinking, tool calls, and tool outputs from every subagent run while keeping prompts and responses. This cannot be undone.'
+        : 'Permanently deletes matching blocks from the Library copy, including subagent runs in scope. This cannot be undone.',
       detailNote: `${ids.length} ${ids.length === 1 ? 'chat' : 'chats'} affected.`,
-      confirmLabel: `Delete ${label}`,
+      confirmLabel: isSubagentAction
+        ? isClearAll
+          ? 'Clear subagents'
+          : 'Clear subagent tools'
+        : `Delete ${label}`,
       destructive: true,
       onConfirm: () => {
         void performPruneParts(classes, pruneScope, scope.label);
@@ -1835,10 +1912,28 @@ function useAppControllerState() {
     const { sessionId } = decodeChatId(chatId);
     const classes = pruneClassesForClass(targetClass);
     const label = pruneClassLabel(classes);
+    if (targetClass === 'subagent_detail' || targetClass === 'subagent_clear') {
+      const isClearAll = targetClass === 'subagent_clear';
+      setConfirmConfig({
+        title: isClearAll
+          ? 'Clear subagents in this chat?'
+          : 'Clear subagent tools & thinking in this chat?',
+        description: isClearAll
+          ? 'Removes everything from every subagent run in this chat except prompts and responses: tool calls, outputs, thinking, and events are deleted. This cannot be undone.'
+          : 'Removes thinking, tool calls, and tool outputs from every subagent run in this chat while keeping prompts and responses. This cannot be undone.',
+        detailNote: `Chat: ${sessionId}`,
+        confirmLabel: isClearAll ? 'Clear subagents' : 'Clear subagent tools',
+        destructive: true,
+        onConfirm: () => {
+          void performPruneParts(classes, { sessionIds: [sessionId] }, 'this chat');
+        },
+      });
+      return;
+    }
     setConfirmConfig({
       title: `Delete ${label} in this chat?`,
       description:
-        'Permanently deletes matching blocks from this chat in the Library. This cannot be undone.',
+        'Permanently deletes matching blocks from this chat and its subagent runs in the Library. This cannot be undone.',
       detailNote: `Chat: ${sessionId}`,
       confirmLabel: `Delete ${label}`,
       destructive: true,
@@ -1897,6 +1992,8 @@ function useAppControllerState() {
     setTheme,
     themePreset,
     setThemePreset,
+    accent,
+    setAccent,
     themeRadius,
     setThemeRadius,
     railSide,

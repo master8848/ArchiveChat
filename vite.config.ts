@@ -2,12 +2,39 @@ import { defineConfig } from "vite";
 import type { Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { request as httpRequest } from "node:http";
-import { resolve } from "node:path";
+import { resolve, sep } from "node:path";
 
 const devPortFile = resolve(import.meta.dirname, "node_modules", ".ocv-dev-port");
-const PROXY_PREFIXES = ["/api", "/plugins", "/openapi", "/standalone.html"];
+const SRC_ROOT = resolve(import.meta.dirname, "src");
+const PROXY_PREFIXES = [
+  "/api",
+  "/plugins",
+  "/openapi",
+  "/standalone.html",
+  "/docs",
+  "/swagger",
+  "/api-docs",
+  "/openapi.json",
+];
+
+/**
+ * `/api/*` is both a backend API prefix and a frontend source folder (`src/api`).
+ * Vite serves source modules under the src root, so `/api/client.ts` resolves to
+ * `src/api/client.ts`. Do not proxy those module requests to the Bun server.
+ */
+function isFrontendSourceModule(url: string): boolean {
+  const pathname = decodeURIComponent(url.split("?")[0] ?? "");
+  if (!pathname.startsWith("/")) return false;
+  const filePath = resolve(SRC_ROOT, `.${pathname}`);
+  if (!filePath.startsWith(`${SRC_ROOT}${sep}`)) return false;
+  try {
+    return existsSync(filePath) && statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
 
 function readBackendPort(): number {
   try {
@@ -26,6 +53,9 @@ function backendProxyPlugin(): Plugin {
       server.middlewares.use((req, res, next) => {
         const url = req.url ?? "";
         if (!PROXY_PREFIXES.some((prefix) => url === prefix || url.startsWith(`${prefix}/`) || url.startsWith(`${prefix}?`))) {
+          return next();
+        }
+        if (isFrontendSourceModule(url)) {
           return next();
         }
         const port = readBackendPort();

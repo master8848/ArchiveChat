@@ -1,3 +1,7 @@
+import type { AccentColor, ThemePreset } from '../../shared/appearance';
+
+export type { AccentColor, ThemePreset };
+
 export type ScreenId = 'chats' | 'lists' | 'import' | 'storage' | 'settings';
 export type SettingsTabId = 'general' | 'storage' | 'export';
 export type SidebarGroupMode = 'provider' | 'tag';
@@ -7,7 +11,6 @@ export type SearchRole = 'all' | 'user' | 'assistant' | 'tools';
 
 export type RailSide = 'left' | 'right';
 export type ThemeMode = 'light' | 'dark';
-export type ThemePreset = 'luma' | 'github' | 'chatgpt' | 'claude' | 'classic';
 export type ThemeRadius = 'sharp' | 'small' | 'medium' | 'large';
 export type ChatLayoutMode = 'stacked' | 'aligned';
 
@@ -52,6 +55,12 @@ export interface Message {
   system?: boolean;
   /** Synthetic reference row for a subagent session */
   subagent?: boolean;
+  /** Target subagent session id when this row is a subagent reference */
+  subagent_session_id?: string;
+  /** Display title for the referenced subagent session */
+  subagent_title?: string;
+  /** Optional summary for the referenced subagent session */
+  subagent_summary?: string;
   timestamp: string;
   parts: Part[];
   /** Underlying message ids when consecutive activity-only assistant messages are grouped for display */
@@ -190,6 +199,7 @@ export interface ConfirmOptions {
 export interface UiPreferences {
   theme?: ThemeMode;
   themePreset?: ThemePreset;
+  accent?: AccentColor;
   themeRadius?: ThemeRadius;
   railSide?: RailSide;
   chatLayout?: ChatLayoutMode;

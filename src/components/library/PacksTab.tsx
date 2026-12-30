@@ -5,6 +5,8 @@ import { deleteArchive, getArchives } from '../../api/client';
 import type { ArchivePack } from '../../types';
 import { formatBytes, formatShortDate, sourceDisplayLabel } from '../../utils/format';
 import { Button } from '@/components/ui/button';
+import { SourceIcon } from '@/components/ui/source-icon';
+import { TooltipHint } from '@/components/ui/tooltip';
 import { useAppController } from '../../state/app-controller';
 import { errorMessage, Notice, SectionCard } from './shared';
 
@@ -123,11 +125,18 @@ export function PacksTab() {
                         <Database className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
                         <span className="truncate">{pack.filename || pack.id}</span>
                       </div>
-                      <div className="mt-0.5 font-mono text-[10px] text-[var(--cv-ink-subtle)]">
-                        {pack.id}
-                        {pack.vendors?.length
-                          ? ` · ${pack.vendors.map((vendor) => sourceDisplayLabel(vendor)).join(', ')}`
-                          : ''}
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1 font-mono text-[10px] text-[var(--cv-ink-subtle)]">
+                        <span>{pack.id}</span>
+                        {pack.vendors?.map((vendor) => (
+                          <span
+                            key={vendor}
+                            className="inline-flex items-center gap-1"
+                          >
+                            <span aria-hidden="true">·</span>
+                            <SourceIcon source={vendor} className="h-3 w-3 shrink-0" />
+                            <span>{sourceDisplayLabel(vendor)}</span>
+                          </span>
+                        ))}
                       </div>
                     </td>
                     <td className="px-3 py-3 font-mono text-[11px] text-[var(--cv-ink-muted)]">
@@ -146,17 +155,18 @@ export function PacksTab() {
                       {pack.importedAt ? formatShortDate(pack.importedAt) : '—'}
                     </td>
                     <td className="px-4 py-3 text-right">
+                      <TooltipHint content="Delete batch">
                       <Button
                         variant="ghost"
                         size="icon-sm"
                         disabled={deleteMutation.isPending}
                         onClick={() => void removePack(pack)}
-                        title="Delete batch"
                         aria-label={`Delete batch ${pack.filename || pack.id}`}
                         className="text-[var(--cv-ink-subtle)] hover:bg-[var(--cv-danger-bg)] hover:text-[var(--cv-danger)]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
+                      </TooltipHint>
                     </td>
                   </tr>
                 ))}

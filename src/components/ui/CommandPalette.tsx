@@ -11,10 +11,19 @@ import {
   Sun,
   Upload,
 } from 'lucide-react';
-import type { Chat, SavedList, SettingsTabId, SmartList, ThemeMode } from '../../types/vault';
+import type {
+  Chat,
+  SavedList,
+  SettingsTabId,
+  SmartList,
+  SourcePlatform,
+  ThemeMode,
+} from '../../types/vault';
 import { SOURCE_LABELS } from '../../utils/format';
+import { useDebouncedValue } from '../../utils/debounce';
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from './command';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './dialog';
+import { SourceIcon } from './source-icon';
 
 type PaletteItem = {
   id: string;
@@ -22,6 +31,7 @@ type PaletteItem = {
   label: string;
   hint?: string;
   icon: typeof Search;
+  source?: SourcePlatform;
   onSelect: () => void;
 };
 
@@ -198,6 +208,7 @@ function buildPaletteItems(
       label: chat.title,
       hint: `${SOURCE_LABELS[chat.source]} · ${chat.project_name}`,
       icon: MessageSquare,
+      source: chat.source,
       onSelect: () => {
         onOpenChat(chat.chat_id);
         onClose();
@@ -274,7 +285,11 @@ function CommandPaletteResults({
                   className="group flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs text-[var(--cv-ink)] transition-colors data-[selected=true]:bg-[var(--cv-accent-container)] data-[selected=true]:text-[var(--cv-accent-ink)]"
                 >
                   <span className="flex min-w-0 items-center gap-2.5">
-                    <Icon className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                    {item.source ? (
+                      <SourceIcon source={item.source} className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <Icon className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                    )}
                     <span className="truncate font-medium">{item.label}</span>
                   </span>
                   {item.hint && (
@@ -304,7 +319,9 @@ export function CommandPalette(props: CommandPaletteProps) {
     }
   }, [open]);
 
-  const items = useMemo(() => buildPaletteItems(props, query), [props, query]);
+  const debouncedQuery = useDebouncedValue(query, 200);
+  const activeQuery = query.trim() ? debouncedQuery : '';
+  const items = useMemo(() => buildPaletteItems(props, activeQuery), [props, activeQuery]);
   const groups = useMemo(() => groupPaletteItems(items), [items]);
   const selectedValue = items.some((item) => item.id === activeValue)
     ? activeValue

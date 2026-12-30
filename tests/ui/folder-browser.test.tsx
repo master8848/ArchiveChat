@@ -98,16 +98,19 @@ function renderBrowser(
       parentId?: string | null;
       source?: string;
     }) => void;
+    tokens?: ParsedFilterToken[];
+    freeText?: string;
+    sortRules?: SortRule[];
   } = {},
 ) {
   const noop = () => {};
-  const sortRules: SortRule[] = [{ key: 'updated_at', direction: 'desc' }];
+  const sortRules: SortRule[] = extra.sortRules ?? [{ key: 'updated_at', direction: 'desc' }];
   return render(
     <ChatResultsList
       chats={chats}
       results={chats.map((chat) => ({ chat }))}
-      tokens={[] as ParsedFilterToken[]}
-      freeText=""
+      tokens={extra.tokens ?? ([] as ParsedFilterToken[])}
+      freeText={extra.freeText ?? ''}
       tagMatchMode="any"
       searchScope="all"
       searchRole="all"
@@ -209,6 +212,19 @@ describe('folder browser view', () => {
     fireEvent.contextMenu(screen.getByTestId('chat-table-row-chat-a'));
     fireEvent.click(screen.getByText('Select all in folder'));
     expect(selected.at(-1)?.sort()).toEqual(['chat-a', 'chat-c', 'chat-d']);
+  });
+
+  test('separates list view rows with dividers', () => {
+    renderBrowser();
+    fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    expect(screen.getAllByRole('separator')).toHaveLength(
+      screen.getAllByRole('listitem').length - 1,
+    );
+
+    fireEvent.click(screen.getByText('Claude Code'));
+    fireEvent.click(screen.getByText('Alpha'));
+    expect(screen.getAllByRole('listitem')).toHaveLength(3);
+    expect(screen.getAllByRole('separator')).toHaveLength(2);
   });
 
   test('right-click at root shows all chat selection actions', () => {
@@ -353,11 +369,14 @@ describe('folder browser view', () => {
       onCreateProject: (input) => calls.push(input),
     });
     await user.click(screen.getByText('Claude Code'));
+    expect(screen.queryByRole('dialog')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'New folder' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
     await user.type(
       screen.getByTestId('search-new-folder-input'),
       'New Folder{Enter}',
     );
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(calls.at(-1)).toEqual({
       name: 'New Folder',
       parentId: null,
@@ -366,14 +385,79 @@ describe('folder browser view', () => {
 
     await user.click(screen.getByText('Alpha'));
     await user.click(screen.getByRole('button', { name: 'New folder' }));
-    await user.type(
-      screen.getByTestId('search-new-folder-input'),
-      'Child Folder{Enter}',
-    );
+    await user.type(screen.getByTestId('search-new-folder-input'), 'Child Folder');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
     expect(calls.at(-1)).toEqual({
       name: 'Child Folder',
       parentId: 'proj-alpha',
       source: 'claude_code',
     });
+  });
+
+  test('cancels folder creation from the dialog without creating a folder', async () => {
+    const user = userEvent.setup();
+    const calls: Array<{ name: string }> = [];
+    renderBrowser(undefined, {
+      onCreateProject: (input) => calls.push(input),
+    });
+    await user.click(screen.getByText('Claude Code'));
+    await user.click(screen.getByRole('button', { name: 'New folder' }));
+    await user.type(screen.getByTestId('search-new-folder-input'), 'Nope');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(calls).toHaveLength(0);
+
+    await user.click(screen.getByRole('button', { name: 'New folder' }));
+    expect(screen.getByTestId('search-new-folder-input')).toHaveProperty('value', '');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(calls).toHaveLength(0);
+  });
+
+  test('shows a tooltip for the new folder icon button', async () => {
+    const user = userEvent.setup();
+    renderBrowser(undefined, { onCreateProject: () => {} });
+    await user.click(screen.getByText('Claude Code'));
+    await user.hover(screen.getByRole('button', { name: 'New folder' }));
+    expect(await screen.findByText('New folder')).toBeTruthy();
+  });
+
+  test('ungrouped table lists and sorts individual chats across providers', async () => {
+    const user = userEvent.setup();
+    renderBrowser(undefined, {
+      sortRules: [{ key: 'size', direction: 'desc' }],
+    });
+    await user.click(screen.getByRole('button', { name: 'Table view' }));
+    expect(screen.getByTestId('folder-table-row-provider:claude_code')).toBeTruthy();
+    expect(screen.queryByTestId('chat-table-row-chat-a')).toBeNull();
+
+    await user.click(screen.getByTestId('view-options-btn'));
+    await user.click(screen.getByTestId('toggle-group-by-folder'));
+
+    expect(screen.queryByTestId('folder-table-row-provider:claude_code')).toBeNull();
+    const rowIds = screen
+      .getAllByTestId(/^chat-table-row-/)
+      .map((row) => row.getAttribute('data-testid'));
+    expect(rowIds).toEqual([
+      'chat-table-row-chat-d',
+      'chat-table-row-chat-a',
+      'chat-table-row-chat-c',
+      'chat-table-row-chat-b',
+    ]);
+  });
+
+  test('table view breaks folder grouping while a search or filter is active', async () => {
+    const user = userEvent.setup();
+    renderBrowser(undefined, { freeText: 'session' });
+    await user.click(screen.getByRole('button', { name: 'Table view' }));
+
+    expect(screen.queryByTestId(/^folder-table-row-/)).toBeNull();
+    expect(screen.getByTestId('chat-table-row-chat-a')).toBeTruthy();
+    expect(screen.getByTestId('chat-table-row-chat-b')).toBeTruthy();
+
+    await user.click(screen.getByTestId('view-options-btn'));
+    const toggle = screen.getByTestId('toggle-group-by-folder');
+    expect(toggle.hasAttribute('disabled')).toBe(true);
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
   });
 });

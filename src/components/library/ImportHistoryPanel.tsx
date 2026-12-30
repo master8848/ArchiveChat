@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, Filter, Inbox, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronRight, Filter, Inbox, RotateCcw, Trash2 } from 'lucide-react';
 import { deleteImport, getImports, retryImport } from '../../api/library';
 import type { ImportRecord, ImportStatus } from '../../types/library';
 import { formatShortDate, importTagFromId, sourceDisplayLabel } from '../../utils/format';
 import { useAppController } from '../../state/app-controller';
 import { Button } from '@/components/ui/button';
+import { SourceIcon } from '@/components/ui/source-icon';
+import { TooltipHint } from '@/components/ui/tooltip';
 import { errorMessage, JsonBlock, Notice, SectionCard } from './shared';
 
 const INVALIDATE_KEYS = ['imports', 'jobs', 'archives', 'projects', 'sessions', 'chats', 'config'];
@@ -34,8 +36,10 @@ function modeLabel(mode: ImportRecord['mode']): string {
 
 export function ImportHistoryPanel({
   onFilterImport,
+  onBack,
 }: {
   onFilterImport?: (importId: string) => void;
+  onBack?: () => void;
 }) {
   const queryClient = useQueryClient();
   const { confirm } = useAppController();
@@ -91,9 +95,24 @@ export function ImportHistoryPanel({
       title="Import history"
       description="Every vendor import with counts, status, and retry/delete controls."
       actions={
-        <Button variant="outline" size="sm" onClick={() => importsQuery.refetch()}>
-          Refresh
-        </Button>
+        <>
+          {onBack && (
+            <TooltipHint content="Back to import">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Back to import"
+              onClick={onBack}
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </Button>
+            </TooltipHint>
+          )}
+          <Button variant="outline" size="sm" onClick={() => importsQuery.refetch()}>
+            Refresh
+          </Button>
+        </>
       }
     >
       {importsQuery.isLoading && <Notice kind="info">Loading imports…</Notice>}
@@ -118,6 +137,7 @@ export function ImportHistoryPanel({
             item.result && typeof item.result === 'object' && !Array.isArray(item.result)
               ? (item.result as Record<string, unknown>)
               : {};
+          const sourceKey = item.vendor || item.sourceId || 'vendor';
           const importTag =
             typeof resultRecord.importTag === 'string' && resultRecord.importTag
               ? resultRecord.importTag
@@ -162,8 +182,11 @@ export function ImportHistoryPanel({
                         <ChevronRight className="h-3.5 w-3.5" />
                       )}
                     </Button>
+                    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[var(--cv-surface-tonal)] text-[var(--cv-ink-muted)]">
+                      <SourceIcon source={sourceKey} className="h-3 w-3" />
+                    </span>
                     <span className="truncate font-mono text-xs font-semibold text-[var(--cv-ink)]">
-                      {sourceDisplayLabel(item.vendor || item.sourceId || 'vendor')}
+                      {sourceDisplayLabel(sourceKey)}
                     </span>
                     <span
                       className={`rounded px-1.5 py-0.5 font-mono text-[10px] uppercase ${statusStyle(item.status)}`}
@@ -173,16 +196,17 @@ export function ImportHistoryPanel({
                     <span className="rounded bg-[var(--cv-surface-tonal)] px-1.5 py-0.5 text-[10px] text-[var(--cv-ink-muted)]">
                       {modeLabel(item.mode)}
                     </span>
+                    <TooltipHint content={`Filter chats imported by ${item.id}`}>
                     <Button
                       type="button"
                       variant="ghost"
                       size="xs"
                       onClick={() => onFilterImport?.(item.id)}
-                      title={`Filter chats imported by ${item.id}`}
                       className="rounded bg-[var(--cv-accent-container)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--cv-accent-ink)] hover:bg-[var(--cv-accent-container)] hover:underline"
                     >
                       #{importTag}
                     </Button>
+                    </TooltipHint>
                   </div>
                   <div className="truncate font-mono text-[10px] text-[var(--cv-ink-subtle)]">
                     {item.id}
@@ -205,15 +229,16 @@ export function ImportHistoryPanel({
                 </div>
                 <div className="flex items-center gap-1.5">
                   {onFilterImport && (
+                    <TooltipHint content="Show only chats imported in this iteration">
                     <Button
                       variant="outline"
                       size="sm"
                       onClick={() => onFilterImport(item.id)}
-                      title="Show only chats imported in this iteration"
                     >
                       <Filter className="h-3.5 w-3.5" />
                       <span>Filter chats</span>
                     </Button>
+                    </TooltipHint>
                   )}
                   {canRetry && (
                     <Button

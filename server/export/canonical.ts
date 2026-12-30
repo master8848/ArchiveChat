@@ -956,9 +956,9 @@ export class MbsksaccExporter implements Exporter {
 <html lang="en"><head><meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>${escapeHtml(title)}</title><style>
-:root { --bg: #fbfaf7; --surface: #f5f4f0; --ink: #1c1b18; --muted: #6f6d66; --hair: #e8e6df; --accent: oklch(0.62 0.11 185); }
+:root { --bg: #fbfaf7; --surface: #f5f4f0; --ink: #1c1b18; --muted: #6f6d66; --hair: #e8e6df; --accent: oklch(0.52 0.145 42); }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #141413; --surface: #1e1d1b; --ink: #f0eee8; --muted: #9b988f; --hair: #2e2d29; --accent: oklch(0.72 0.11 185); }
+  :root { --bg: #141413; --surface: #1e1d1b; --ink: #f0eee8; --muted: #9b988f; --hair: #2e2d29; --accent: oklch(0.73 0.12 48); }
 }
 body { font-family: system-ui, -apple-system, sans-serif; margin: 0 auto; max-width: 920px; padding: 32px 20px; color: var(--ink); background: var(--bg); line-height: 1.55; }
 h1 { font-size: 1.6rem; margin: 0 0 4px; } h2 { font-size: 1.1rem; margin: 28px 0 8px; padding-top: 12px; border-top: 1px solid var(--hair); }

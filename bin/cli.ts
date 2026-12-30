@@ -34,7 +34,8 @@ if (values.help) {
   Options:
     -p, --port <port>      Port to listen on (default: 3456)
     --vendor <vendor>      Adapter/vendor: opencode (auto), opencode-v1, opencode-v2,
-                           pi, antigravity, jcode (or a custom adapter name)
+                           pi, antigravity, jcode, claude-code, codex
+                           (or a custom adapter name)
     --schema <v1|v2>       Shorthand for --vendor opencode-v1 / opencode-v2
     --source <path>        Explicit source path, or kind:path (sqlite:, directory:, jsonl-dir:, custom:)
     --db <path>            Shorthand for --source sqlite:<path> (OpenCode database)
@@ -46,9 +47,9 @@ if (values.help) {
   Environment:
     OCV_VENDOR, OCV_SOURCE, OCV_DB_PATH, OCV_PORT, OCV_ADAPTERS_DIR, OCV_LIBRARY_PATH
 
-  Live vendor sources are always read-only. Default OpenCode, Pi, Antigravity, and
-  Jcode sources are discovered at startup alongside the App Library; explicit source
-  flags take precedence as the active source.
+  Live vendor sources are always read-only. Default OpenCode, Pi, Antigravity, Jcode,
+  Claude Code, and Codex sources are discovered at startup alongside the App Library;
+  explicit source flags take precedence as the active source.
 
   Requires Bun runtime (uses bun:sqlite).
 `);
@@ -65,7 +66,8 @@ const vendor = normalizeVendorName(rawVendor);
 const adaptersDir = (values["adapters-dir"] as string | undefined) ?? process.env.OCV_ADAPTERS_DIR;
 const libraryDir = values["library-dir"] as string | undefined;
 const legacyWrite =
-  Boolean(values.write) || ["1", "true"].includes(String(process.env.OCV_WRITE ?? "").toLowerCase());
+  Boolean(values.write) ||
+  ["1", "true"].includes(String(process.env.OCV_WRITE ?? "").toLowerCase());
 if (legacyWrite) {
   console.warn("Ignoring --write/OCV_WRITE: live vendor sources are always read-only.");
 }
@@ -82,9 +84,7 @@ try {
     vendor,
     sourceString,
     adaptersDir,
-    defaultOverrides: process.env.OCV_DB_PATH
-      ? { opencodeDb: process.env.OCV_DB_PATH }
-      : undefined,
+    defaultOverrides: process.env.OCV_DB_PATH ? { opencodeDb: process.env.OCV_DB_PATH } : undefined,
     libraryDir,
   });
 } catch (error) {

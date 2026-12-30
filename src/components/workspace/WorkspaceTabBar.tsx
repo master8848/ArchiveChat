@@ -14,6 +14,7 @@ import {
 import type { WorkspaceTab } from '../../types/vault';
 import { Button } from '../ui/button';
 import { SourceIcon } from '../ui/source-icon';
+import { TooltipHint } from '../ui/tooltip';
 
 export function workspaceTabId(tab: WorkspaceTab): string {
   return tab.id ?? tab.chatId;
@@ -217,12 +218,13 @@ function TabActionMenu({
       style={{ left: clampX(x), top: clampY(y), width: MENU_WIDTH }}
       className="fixed z-[70] max-h-[min(60vh,360px)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1 text-xs text-popover-foreground shadow-xl"
     >
+      <TooltipHint content={anchorTab.title}>
       <div
         className="truncate border-b border-border px-2.5 pb-1.5 pt-1 text-[10px] text-muted-foreground"
-        title={anchorTab.title}
       >
         {anchorTab.title}
       </div>
+      </TooltipHint>
       <div className="pt-1">
         <TabMenuItem
           icon={<ArrowRightToLine className="h-3.5 w-3.5 text-muted-foreground" />}
@@ -302,7 +304,7 @@ export function WorkspaceTabBar({
   return (
     <div
       data-testid="workspace-tabs"
-      className="flex h-9 shrink-0 items-stretch border-b border-border bg-muted/40 pr-1.5"
+      className="flex h-12 shrink-0 items-stretch border-b border-border bg-muted/40 pr-1.5"
     >
       <div
         role="tablist"
@@ -338,6 +340,7 @@ export function WorkspaceTabBar({
                   className="absolute inset-x-0 bottom-0 h-0.5 bg-primary"
                 />
               )}
+              <TooltipHint content={tab.title}>
               <button
                 type="button"
                 role="tab"
@@ -350,7 +353,6 @@ export function WorkspaceTabBar({
                     onClose(tabId);
                   }
                 }}
-                title={tab.title}
                 data-testid="workspace-tab"
                 className={`flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left text-xs cursor-pointer ${
                   active ? 'font-medium' : 'font-normal'
@@ -359,10 +361,11 @@ export function WorkspaceTabBar({
                 <TabIcon tab={tab} />
                 <span className="truncate">{tab.title}</span>
               </button>
+              </TooltipHint>
+              <TooltipHint content="Close tab">
               <button
                 type="button"
                 aria-label={`Close ${tab.title}`}
-                title="Close tab"
                 data-testid="workspace-tab-close"
                 onClick={(event) => {
                   event.stopPropagation();
@@ -376,6 +379,7 @@ export function WorkspaceTabBar({
               >
                 <X className="h-3 w-3" />
               </button>
+              </TooltipHint>
             </div>
           );
         })}
@@ -383,6 +387,7 @@ export function WorkspaceTabBar({
 
       {hasTabActions && (
         <div className="flex shrink-0 items-center self-center">
+          <TooltipHint content="Tab actions">
           <Button
             type="button"
             variant="ghost"
@@ -403,12 +408,12 @@ export function WorkspaceTabBar({
             aria-label="Tab actions"
             aria-haspopup="menu"
             aria-expanded={menu?.source === 'toolbar'}
-            title="Tab actions"
             data-testid="workspace-tab-menu-button"
             className="text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <Ellipsis className="h-3.5 w-3.5" />
           </Button>
+          </TooltipHint>
         </div>
       )}
 

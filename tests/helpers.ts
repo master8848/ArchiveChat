@@ -857,3 +857,374 @@ export function createJcodeFixture(root: string): string {
   );
   return rootPath;
 }
+
+export function createClaudeFixture(root: string): string {
+  const sessionId = "sess-claude-1";
+  const cwd = "/Users/demo/code/claude-demo";
+  const projectDir = join(root, "-Users-demo-code-claude-demo");
+  const subagentsDir = join(projectDir, sessionId, "subagents");
+  mkdirSync(subagentsDir, { recursive: true });
+  const base = {
+    isSidechain: false,
+    userType: "external",
+    cwd,
+    sessionId,
+    version: "1.0.0",
+    gitBranch: "main",
+  };
+  const lines: unknown[] = [
+    {
+      type: "summary",
+      summary: "Claude Demo Session",
+      leafUuid: "u1",
+      sessionId,
+    },
+    {
+      ...base,
+      parentUuid: null,
+      type: "user",
+      message: {
+        role: "user",
+        content: [
+          { type: "text", text: "hello claude needle" },
+          {
+            type: "image",
+            source: { type: "base64", media_type: "image/png", data: TINY_PNG_BASE64 },
+          },
+        ],
+      },
+      uuid: "u1",
+      timestamp: "2026-01-01T00:00:01.000Z",
+    },
+    {
+      ...base,
+      parentUuid: "u1",
+      type: "assistant",
+      message: {
+        id: "msg_claude_1",
+        type: "message",
+        role: "assistant",
+        model: "claude-sonnet-4-20250514",
+        content: [
+          {
+            type: "thinking",
+            thinking: "claude reasoning",
+            signature: "signature-secret",
+          },
+          { type: "text", text: "claude answer text" },
+          { type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "ls" } },
+        ],
+        stop_reason: null,
+        usage: {
+          input_tokens: 10,
+          output_tokens: 5,
+          cache_creation_input_tokens: 3,
+          cache_read_input_tokens: 2,
+        },
+      },
+      requestId: "req_1",
+      costUSD: 0.05,
+      uuid: "u2",
+      timestamp: "2026-01-01T00:00:02.000Z",
+    },
+    {
+      ...base,
+      parentUuid: "u2",
+      type: "assistant",
+      message: {
+        id: "msg_claude_1",
+        type: "message",
+        role: "assistant",
+        model: "claude-sonnet-4-20250514",
+        content: [
+          { type: "tool_use", id: "toolu_2", name: "Read", input: { file_path: "/tmp/a.txt" } },
+        ],
+        usage: {
+          input_tokens: 10,
+          output_tokens: 8,
+          cache_creation_input_tokens: 3,
+          cache_read_input_tokens: 2,
+        },
+      },
+      requestId: "req_1",
+      uuid: "u2b",
+      timestamp: "2026-01-01T00:00:02.500Z",
+    },
+    {
+      ...base,
+      parentUuid: "u2b",
+      type: "user",
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_1",
+            content: "tool out claude",
+            is_error: false,
+          },
+          {
+            type: "tool_result",
+            tool_use_id: "toolu_2",
+            content: "error claude",
+            is_error: true,
+          },
+        ],
+      },
+      uuid: "u3",
+      timestamp: "2026-01-01T00:00:03.000Z",
+    },
+    {
+      ...base,
+      parentUuid: "u3",
+      type: "user",
+      message: { role: "user", content: [{ type: "text", text: "branch claude question" }] },
+      uuid: "b1",
+      timestamp: "2026-01-01T00:00:03.500Z",
+    },
+    {
+      ...base,
+      parentUuid: "b1",
+      type: "assistant",
+      message: {
+        id: "msg_claude_branch",
+        role: "assistant",
+        model: "claude-sonnet-4-20250514",
+        content: [{ type: "text", text: "branch claude answer" }],
+      },
+      uuid: "b2",
+      timestamp: "2026-01-01T00:00:03.600Z",
+    },
+    {
+      ...base,
+      parentUuid: "u3",
+      type: "assistant",
+      message: {
+        id: "msg_claude_2",
+        role: "assistant",
+        model: "claude-sonnet-4-20250514",
+        content: [{ type: "text", text: "final claude answer" }],
+      },
+      uuid: "u4",
+      timestamp: "2026-01-01T00:00:04.000Z",
+    },
+    {
+      ...base,
+      parentUuid: "u4",
+      type: "system",
+      subtype: "compact_boundary",
+      content: "Conversation compacted",
+      compactMetadata: { trigger: "auto", preTokens: 1234 },
+      uuid: "u5",
+      timestamp: "2026-01-01T00:00:05.000Z",
+    },
+    {
+      ...base,
+      isSidechain: true,
+      agentId: "embedded1",
+      parentUuid: null,
+      type: "user",
+      message: { role: "user", content: [{ type: "text", text: "embedded claude task" }] },
+      uuid: "e1",
+      timestamp: "2026-01-01T00:00:06.000Z",
+    },
+    {
+      ...base,
+      isSidechain: true,
+      agentId: "embedded1",
+      parentUuid: "e1",
+      type: "assistant",
+      message: {
+        id: "msg_claude_embedded",
+        role: "assistant",
+        model: "claude-sonnet-4-20250514",
+        content: [{ type: "text", text: "embedded claude answer" }],
+      },
+      uuid: "e2",
+      timestamp: "2026-01-01T00:00:06.100Z",
+    },
+  ];
+  const mainPath = join(projectDir, `${sessionId}.jsonl`);
+  writeFileSync(mainPath, lines.map((line) => JSON.stringify(line)).join("\n") + "\n");
+
+  const subagentPath = join(subagentsDir, "agent-subagent1.jsonl");
+  const subLines = [
+    {
+      ...base,
+      isSidechain: true,
+      agentId: "subagent1",
+      parentUuid: null,
+      type: "user",
+      message: { role: "user", content: [{ type: "text", text: "nested claude task" }] },
+      uuid: "s1",
+      timestamp: "2026-01-01T00:00:07.000Z",
+    },
+    {
+      ...base,
+      isSidechain: true,
+      agentId: "subagent1",
+      parentUuid: "s1",
+      type: "assistant",
+      message: {
+        id: "msg_claude_sub",
+        role: "assistant",
+        model: "claude-sonnet-4-20250514",
+        content: [{ type: "text", text: "nested claude answer" }],
+      },
+      uuid: "s2",
+      timestamp: "2026-01-01T00:00:08.000Z",
+    },
+  ];
+  writeFileSync(subagentPath, subLines.map((line) => JSON.stringify(line)).join("\n") + "\n");
+  writeFileSync(
+    join(subagentsDir, "agent-subagent1.meta.json"),
+    JSON.stringify({ agentType: "Explore", description: "Do nested claude work" }),
+  );
+  return mainPath;
+}
+
+export function createCodexFixture(root: string): string {
+  const sessionId = "0199aaaa-0000-7000-8000-000000000001";
+  const cwd = "/Users/demo/code/codex-demo";
+  const dir = join(root, "2026", "01", "01");
+  mkdirSync(dir, { recursive: true });
+  const filePath = join(dir, `rollout-2026-01-01T00-00-00-${sessionId}.jsonl`);
+  let second = 0;
+  const ts = () => `2026-01-01T00:00:${String(second++).padStart(2, "0")}.000Z`;
+  const lines: unknown[] = [
+    {
+      timestamp: ts(),
+      type: "session_meta",
+      payload: {
+        id: sessionId,
+        timestamp: "2026-01-01T00:00:00.000Z",
+        cwd,
+        originator: "codex-tui",
+        cli_version: "0.1.0",
+        source: "cli",
+        model_provider: "openai",
+        git: { branch: "main", commit_hash: "abc123" },
+        instructions: "be helpful",
+      },
+    },
+    {
+      timestamp: ts(),
+      type: "turn_context",
+      payload: { cwd, model: "gpt-5-codex", approval_policy: "on-request" },
+    },
+    {
+      timestamp: ts(),
+      type: "response_item",
+      payload: {
+        type: "message",
+        role: "user",
+        content: [
+          { type: "input_text", text: "hello codex needle" },
+          {
+            type: "input_image",
+            image_url: `data:image/png;base64,${TINY_PNG_BASE64}`,
+          },
+        ],
+      },
+    },
+    {
+      timestamp: ts(),
+      type: "response_item",
+      payload: {
+        type: "reasoning",
+        summary: [{ type: "summary_text", text: "codex reasoning" }],
+        encrypted_content: "encrypted-secret",
+      },
+    },
+    {
+      timestamp: ts(),
+      type: "response_item",
+      payload: {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "codex answer text" }],
+      },
+    },
+    {
+      timestamp: ts(),
+      type: "response_item",
+      payload: {
+        type: "function_call",
+        name: "shell_command",
+        arguments: JSON.stringify({ command: ["bash", "-lc", "ls"] }),
+        call_id: "call_c1",
+      },
+    },
+    {
+      timestamp: ts(),
+      type: "response_item",
+      payload: {
+        type: "function_call_output",
+        call_id: "call_c1",
+        output: "tool out codex",
+      },
+    },
+    {
+      timestamp: ts(),
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: {
+          last_token_usage: {
+            input_tokens: 10,
+            cached_input_tokens: 2,
+            output_tokens: 5,
+            reasoning_output_tokens: 1,
+            total_tokens: 15,
+          },
+          model_context_window: 200000,
+        },
+      },
+    },
+    {
+      timestamp: ts(),
+      type: "response_item",
+      payload: {
+        type: "custom_tool_call",
+        name: "apply_patch",
+        input: "*** Begin Patch\n*** End Patch",
+        call_id: "call_c2",
+      },
+    },
+    {
+      timestamp: ts(),
+      type: "response_item",
+      payload: {
+        type: "custom_tool_call_output",
+        call_id: "call_c2",
+        output: "patch ok",
+      },
+    },
+    {
+      timestamp: ts(),
+      type: "response_item",
+      payload: {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "final codex answer" }],
+      },
+    },
+    {
+      timestamp: ts(),
+      type: "event_msg",
+      payload: { type: "user_message", message: "hello codex needle" },
+    },
+    {
+      timestamp: ts(),
+      type: "event_msg",
+      payload: { type: "agent_message", message: "final codex answer" },
+    },
+    {
+      timestamp: ts(),
+      type: "compacted",
+      payload: { message: "codex compaction summary" },
+    },
+  ];
+  writeFileSync(filePath, lines.map((line) => JSON.stringify(line)).join("\n") + "\n");
+  return filePath;
+}

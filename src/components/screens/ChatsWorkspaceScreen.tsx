@@ -5,6 +5,8 @@ import { ChatResultsList } from '../workspace/ChatResultsList';
 import { buildWorkspaceResults } from '../workspace/helpers';
 import type { WorkspaceProps } from '../workspace/types';
 import { useReaderState } from '../workspace/useReaderState';
+import { SEARCH_DEBOUNCE_MS, useDebouncedValue } from '../../utils/debounce';
+import { isFilterDraftText } from '../../utils/format';
 
 export function ChatsWorkspaceScreen({
   chats,
@@ -103,13 +105,19 @@ export function ChatsWorkspaceScreen({
   }, []);
 
   const nonTrashed = useMemo(() => chats.filter((c) => !c.trashed), [chats]);
+  const debouncedFreeTextValue = useDebouncedValue(freeText, SEARCH_DEBOUNCE_MS);
+  const filterFreeText = isFilterDraftText(freeText)
+    ? ''
+    : freeText.trim()
+      ? debouncedFreeTextValue
+      : '';
 
   const results = useMemo(
     () =>
       buildWorkspaceResults({
         nonTrashed,
         tokens,
-        freeText,
+        freeText: filterFreeText,
         tagMatchMode,
         searchScope,
         searchRole,
@@ -119,7 +127,7 @@ export function ChatsWorkspaceScreen({
     [
       nonTrashed,
       tokens,
-      freeText,
+      filterFreeText,
       tagMatchMode,
       searchScope,
       searchRole,

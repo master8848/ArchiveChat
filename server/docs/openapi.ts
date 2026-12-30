@@ -87,6 +87,7 @@ const ROUTES: DocRoute[] = [
   { method: "get", path: "/api/jobs/:id/events", summary: "SSE stream of job events", tag: "Jobs" },
   { method: "get", path: "/api/jobs/:id/download", summary: "Download a completed export job artifact", tag: "Jobs" },
   { method: "post", path: "/api/jobs/:id/retry", summary: "Retry a failed or canceled job", tag: "Jobs" },
+  { method: "post", path: "/api/jobs/:id/settle", summary: "Settle an unsettled failed or stalled job", tag: "Jobs" },
   { method: "get", path: "/api/jobs/:id", summary: "Get a background job", tag: "Jobs" },
   { method: "delete", path: "/api/jobs/:id", summary: "Cancel a background job", tag: "Jobs" },
   { method: "post", path: "/api/jobs/:id", summary: "Cancel a background job", tag: "Jobs" },

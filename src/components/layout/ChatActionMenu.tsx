@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { Chat, SavedList } from '../../types/vault';
 import { Input } from '../ui/input';
+import { TooltipHint } from '../ui/tooltip';
 
 export interface ChatActionMenuProps {
   chat: Chat;
@@ -168,15 +169,16 @@ function ChatListsPanel({
           data-testid="chat-menu-new-list-input"
           className="h-7 min-w-0 flex-1 bg-background px-2 py-1 text-xs"
         />
+        <TooltipHint content="Create list and add chat">
         <button
           type="button"
           onClick={submitNewList}
           aria-label="Create list and add chat"
-          title="Create list and add chat"
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
         >
           <Plus className="h-3.5 w-3.5" />
         </button>
+        </TooltipHint>
       </div>
     </div>
   );
@@ -251,15 +253,16 @@ function ChatTagsPanel({
           data-testid="chat-menu-tag-input"
           className="h-7 min-w-0 flex-1 bg-background px-2 py-1 text-xs"
         />
+        <TooltipHint content="Add tag">
         <button
           type="button"
           onClick={addTags}
           aria-label="Add tag"
-          title="Add tag"
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
         >
           <Check className="h-3.5 w-3.5" />
         </button>
+        </TooltipHint>
       </div>
     </div>
   );
@@ -392,12 +395,13 @@ export function ChatActionMenu({
       style={{ left: clampX(x), top: clampY(y), width: MENU_WIDTH }}
       className="fixed z-[70] max-h-[min(60vh,360px)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1 text-xs text-popover-foreground shadow-xl"
     >
+      <TooltipHint content={chat.title}>
       <div
         className="truncate border-b border-border px-2.5 pb-1.5 pt-1 text-[10px] text-muted-foreground"
-        title={chat.title}
       >
         {chat.title}
       </div>
+      </TooltipHint>
 
       {mode === 'main' && (
         <div className="pt-1">

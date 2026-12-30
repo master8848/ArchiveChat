@@ -33,8 +33,10 @@ import type {
   LibraryImportRecord,
   LibraryPackRecord,
   LibraryPruneClass,
+  LibraryPrunePartClass,
   LibraryPruneRequest,
   LibraryPruneResult,
+  LibraryPruneScope,
   LibrarySearchHit,
   LibrarySearchRequest,
   LibrarySearchResult,
@@ -89,7 +91,12 @@ import {
   yieldToEventLoop,
 } from "../core/util";
 import { runLibraryCleanup } from "./cleanup-service";
-import { deletePackFtsEntries, ensureFtsTables, escapeFtsQuery } from "./fts";
+import {
+  deletePackFtsEntries,
+  ensureFtsTables,
+  escapeFtsPrefixQuery,
+  escapeFtsQuery,
+} from "./fts";
 import * as schema from "./schema";
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
@@ -279,35 +286,24 @@ function buildSearchSnippet(rawText: string, terms: string[]): {
   ranges: Array<{ start: number; end: number }>;
 } {
   const text = rawText ?? "";
-  const haystack = text.toLowerCase();
-  const rawRanges: Array<{ start: number; end: number }> = [];
-  for (const term of terms) {
-    const needle = term.toLowerCase();
-    if (!needle) continue;
-    let cursor = 0;
-    while (rawRanges.length < 200) {
-      const idx = haystack.indexOf(needle, cursor);
-      if (idx < 0) break;
-      rawRanges.push({ start: idx, end: idx + needle.length });
-      cursor = idx + Math.max(1, needle.length);
-    }
-  }
-  rawRanges.sort((a, b) => a.start - b.start || a.end - b.end);
-  const merged: Array<{ start: number; end: number }> = [];
-  for (const range of rawRanges) {
-    const last = merged[merged.length - 1];
-    if (last && range.start <= last.end) {
-      last.end = Math.max(last.end, range.end);
-    } else {
-      merged.push({ ...range });
-    }
-  }
   const maxSnippet = 320;
+  const needles = terms.map((term) => term.trim()).filter(Boolean);
+  let firstStart = -1;
+  let firstEnd = -1;
+  for (const needle of needles) {
+    const pattern = new RegExp(escapeRegExp(needle), "i");
+    const match = pattern.exec(text);
+    if (!match) continue;
+    if (firstStart === -1 || match.index < firstStart) {
+      firstStart = match.index;
+      firstEnd = match.index + match[0].length;
+    }
+  }
   let windowStart = 0;
   let windowEnd = Math.min(text.length, 240);
-  if (merged.length) {
-    windowStart = Math.max(0, merged[0].start - 80);
-    windowEnd = Math.min(text.length, Math.max(merged[0].end + 80, windowStart + maxSnippet));
+  if (firstStart !== -1) {
+    windowStart = Math.max(0, firstStart - 80);
+    windowEnd = Math.min(text.length, Math.max(firstEnd + 80, windowStart + maxSnippet));
     if (windowEnd - windowStart > maxSnippet) {
       windowEnd = windowStart + maxSnippet;
     }
@@ -315,13 +311,24 @@ function buildSearchSnippet(rawText: string, terms: string[]): {
   const prefix = windowStart > 0 ? "…" : "";
   const suffix = windowEnd < text.length ? "…" : "";
   const windowText = `${prefix}${text.slice(windowStart, windowEnd)}${suffix}`;
-  const prefixLen = prefix.length;
+  const rawRanges: Array<{ start: number; end: number }> = [];
+  for (const needle of needles) {
+    const pattern = new RegExp(escapeRegExp(needle), "gi");
+    let match: RegExpExecArray | null;
+    while (rawRanges.length < 200 && (match = pattern.exec(windowText))) {
+      rawRanges.push({ start: match.index, end: match.index + match[0].length });
+      if (match[0].length === 0) pattern.lastIndex += 1;
+    }
+  }
+  rawRanges.sort((a, b) => a.start - b.start || a.end - b.end);
   const clippedRanges: Array<{ start: number; end: number }> = [];
-  for (const range of merged) {
-    if (range.end <= windowStart || range.start >= windowEnd) continue;
-    const start = Math.max(range.start, windowStart) - windowStart + prefixLen;
-    const end = Math.min(range.end, windowEnd) - windowStart + prefixLen;
-    if (end > start) clippedRanges.push({ start, end });
+  for (const range of rawRanges) {
+    const last = clippedRanges[clippedRanges.length - 1];
+    if (last && range.start <= last.end) {
+      last.end = Math.max(last.end, range.end);
+    } else {
+      clippedRanges.push({ ...range });
+    }
   }
   let html = "";
   let cursor = 0;
@@ -335,7 +342,19 @@ function buildSearchSnippet(rawText: string, terms: string[]): {
   return { text: windowText, html, ranges: clippedRanges };
 }
 
-const PRUNE_STUBS: Record<LibraryPruneClass, string> = {
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const PART_PRUNE_CLASSES: LibraryPrunePartClass[] = [
+  "thinking",
+  "tool_call",
+  "tool_output",
+];
+
+const SUBAGENT_CLEAR_KEEP_TYPES = new Set(["text", "file", "attachment"]);
+
+const PRUNE_STUBS: Record<LibraryPrunePartClass, string> = {
   thinking: "[pruned thinking]",
   tool_call: "[pruned tool call]",
   tool_output: "[pruned tool output]",
@@ -346,7 +365,58 @@ function isThinkingPartType(type: string): boolean {
 }
 
 function isToolPartType(type: string): boolean {
-  return type === "tool" || type.startsWith("tool_") || type === "tool-result" || type === "tool_output";
+  return (
+    type === "tool" ||
+    type.startsWith("tool_") ||
+    type.startsWith("tool-") ||
+    type === "tool_result" ||
+    type === "toolresult"
+  );
+}
+
+function toolPartHasOutput(dataJson: string): boolean {
+  try {
+    const parsed = JSON.parse(dataJson) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+    return (
+      Object.prototype.hasOwnProperty.call(parsed, "output") ||
+      Object.prototype.hasOwnProperty.call(parsed, "content") ||
+      Object.prototype.hasOwnProperty.call(parsed, "error") ||
+      Object.prototype.hasOwnProperty.call(parsed, "result")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isPartPruneClass(value: string): value is LibraryPrunePartClass {
+  return value === "thinking" || value === "tool_call" || value === "tool_output";
+}
+
+function isPruneClass(value: string): value is LibraryPruneClass {
+  return (
+    isPartPruneClass(value) ||
+    value === "subagent_detail" ||
+    value === "subagent_clear"
+  );
+}
+
+type PruneAccumulator = {
+  byClass: Record<LibraryPrunePartClass, number>;
+  matchedParts: number;
+  prunedParts: number;
+  messageIds: Set<string>;
+  sessionIds: Set<string>;
+};
+
+function emptyPruneAccumulator(): PruneAccumulator {
+  return {
+    byClass: { thinking: 0, tool_call: 0, tool_output: 0 },
+    matchedParts: 0,
+    prunedParts: 0,
+    messageIds: new Set<string>(),
+    sessionIds: new Set<string>(),
+  };
 }
 
 function isTerminalImportStatus(status: ImportStatus): boolean {
@@ -2680,6 +2750,7 @@ export class DrizzleLibraryStore implements LibraryStore {
       updatedAt: row.updatedAt,
       completedAt: row.completedAt,
       canceledAt: row.canceledAt,
+      settledAt: row.settledAt ?? null,
     };
   }
 
@@ -2714,6 +2785,7 @@ export class DrizzleLibraryStore implements LibraryStore {
       updatedAt: now,
       completedAt: null,
       canceledAt: null,
+      settledAt: null,
     };
     this.db.insert(schema.jobs).values(row).run();
     return this.rowToJob(row);
@@ -2731,6 +2803,7 @@ export class DrizzleLibraryStore implements LibraryStore {
       startedAt: string | null;
       completedAt: string | null;
       canceledAt: string | null;
+      settledAt: string | null;
     }>,
   ): Promise<JobRecord | null> {
     const existing = this.db.select().from(schema.jobs).where(eq(schema.jobs.id, id)).get();
@@ -2747,6 +2820,7 @@ export class DrizzleLibraryStore implements LibraryStore {
       startedAt: patch.startedAt === undefined ? existing.startedAt : patch.startedAt,
       completedAt: patch.completedAt === undefined ? existing.completedAt : patch.completedAt,
       canceledAt: patch.canceledAt === undefined ? existing.canceledAt : patch.canceledAt,
+      settledAt: patch.settledAt === undefined ? existing.settledAt : patch.settledAt,
       updatedAt: now,
     };
     this.db.update(schema.jobs).set(row).where(eq(schema.jobs.id, id)).run();
@@ -4166,73 +4240,67 @@ export class DrizzleLibraryStore implements LibraryStore {
     return { ...exec.result, previewOnly: false };
   }
 
-  async pruneLibraryParts(
-    request: LibraryPruneRequest,
-    hooks?: LibraryTaskHooks,
-  ): Promise<LibraryPruneResult> {
-    const requested =
-      request.classes && request.classes.length
-        ? request.classes
-        : (["thinking", "tool_call", "tool_output"] as LibraryPruneClass[]);
-    const classes = new Set<LibraryPruneClass>(
-      requested.filter(
-        (value): value is LibraryPruneClass =>
-          value === "thinking" || value === "tool_call" || value === "tool_output",
-      ),
-    );
-    const emptyResult: LibraryPruneResult = {
-      matchedParts: 0,
-      affectedMessages: 0,
-      affectedSessions: 0,
-      prunedParts: 0,
-      preview: Boolean(request.preview),
-      byClass: { thinking: 0, tool_call: 0, tool_output: 0 },
-    };
-    if (!classes.size) return emptyResult;
+  private expandSessionClosure(
+    seedRows: Array<{ id: string; parentId: string | null }>,
+  ): Map<string, string | null> {
+    const closure = new Map<string, string | null>();
+    for (const row of seedRows) {
+      if (!row.id) continue;
+      closure.set(row.id, row.parentId ?? null);
+    }
+    let frontier = Array.from(closure.keys());
+    while (frontier.length) {
+      const next: string[] = [];
+      for (let i = 0; i < frontier.length; i += 400) {
+        const chunk = frontier.slice(i, i + 400);
+        const children = this.db
+          .select({ id: schema.sessions.id, parentId: schema.sessions.parentId })
+          .from(schema.sessions)
+          .where(inArray(schema.sessions.parentId, chunk))
+          .all();
+        for (const child of children) {
+          if (closure.has(child.id)) continue;
+          closure.set(child.id, child.parentId ?? null);
+          next.push(child.id);
+        }
+      }
+      frontier = next;
+    }
+    return closure;
+  }
 
-    const toolTypeSql = sql`(${schema.parts.type} = 'tool' OR ${schema.parts.type} LIKE 'tool%')`;
-    const outputSql = sql`(${schema.parts.dataJson} LIKE ${'%"output"%'} OR ${schema.parts.dataJson} LIKE ${'%"content"%'} OR ${schema.parts.dataJson} LIKE ${'%"error"%'} OR ${schema.parts.dataJson} LIKE ${'%"result"%'})`;
-    // Do not filter by part class/type in SQL. A rare class filtered in SQL
-    // would scan the whole table inside a single synchronous query. Instead we
-    // stream every part row in scope in bounded keyset pages and classify it
-    // here, yielding between pages so the event loop never stalls.
-    const conditions: SQL[] = [];
-    const scope = request.scope ?? {};
-    const combinedSessionKeys = Array.from(
+  private resolvePruneClosure(scope: LibraryPruneScope): {
+    hasSessionScope: boolean;
+    seedIds: Set<string>;
+    closure: Map<string, string | null> | null;
+  } {
+    const sessionKeys = Array.from(
       new Set([
         ...normalizeListInput(scope.sessionIds),
         ...normalizeListInput(scope.logicalSessionIds),
       ]),
     );
-    if (combinedSessionKeys.length) {
-      conditions.push(
-        or(
-          inArray(schema.sessions.id, combinedSessionKeys),
-          inArray(schema.sessions.logicalId, combinedSessionKeys),
-          inArray(schema.sessions.originVendorSessionId, combinedSessionKeys),
-        )!,
-      );
-    }
     const searchIds = normalizeListInput(scope.searchIds);
-    if (searchIds.length) {
+    const projectIds = normalizeListInput(scope.projectIds);
+    const tagNames = normalizeListInput(scope.tagNames);
+    const hasSessionScope =
+      sessionKeys.length > 0 ||
+      searchIds.length > 0 ||
+      projectIds.length > 0 ||
+      tagNames.length > 0;
+    if (!hasSessionScope) {
+      return { hasSessionScope: false, seedIds: new Set(), closure: null };
+    }
+    const conditions: SQL[] = [];
+    if (sessionKeys.length) {
       conditions.push(
         or(
-          inArray(schema.sessions.id, searchIds),
-          inArray(schema.sessions.logicalId, searchIds),
-          inArray(schema.parts.messageId, searchIds),
-          inArray(schema.parts.id, searchIds),
+          inArray(schema.sessions.id, sessionKeys),
+          inArray(schema.sessions.logicalId, sessionKeys),
+          inArray(schema.sessions.originVendorSessionId, sessionKeys),
         )!,
       );
     }
-    const messageIdsFilter = normalizeListInput(scope.messageIds);
-    if (messageIdsFilter.length) {
-      conditions.push(inArray(schema.parts.messageId, messageIdsFilter));
-    }
-    const partIdsFilter = normalizeListInput(scope.partIds);
-    if (partIdsFilter.length) {
-      conditions.push(inArray(schema.parts.id, partIdsFilter));
-    }
-    const projectIds = normalizeListInput(scope.projectIds);
     if (projectIds.length) {
       conditions.push(
         or(
@@ -4241,46 +4309,139 @@ export class DrizzleLibraryStore implements LibraryStore {
         )!,
       );
     }
-    const tagNames = normalizeListInput(scope.tagNames);
     if (tagNames.length) {
       conditions.push(
         sql`EXISTS (SELECT 1 FROM session_tags st INNER JOIN tags t ON t.id = st.tag_id WHERE st.logical_session_id = COALESCE(${schema.sessions.logicalId}, ${schema.sessions.vendor} || ':' || ${schema.sessions.id}) AND t.name IN (${sql.join(tagNames.map((name) => sql`${name}`), sql`, `)}))`,
       );
     }
+    if (searchIds.length) {
+      const matched = new Set<string>();
+      const sessionMatches = this.db
+        .select({ id: schema.sessions.id })
+        .from(schema.sessions)
+        .where(
+          or(
+            inArray(schema.sessions.id, searchIds),
+            inArray(schema.sessions.logicalId, searchIds),
+            inArray(schema.sessions.originVendorSessionId, searchIds),
+          )!,
+        )
+        .all();
+      for (const row of sessionMatches) matched.add(row.id);
+      const partMatches = this.db
+        .selectDistinct({ id: schema.parts.sessionId })
+        .from(schema.parts)
+        .where(
+          or(
+            inArray(schema.parts.messageId, searchIds),
+            inArray(schema.parts.id, searchIds),
+          )!,
+        )
+        .all();
+      for (const row of partMatches) matched.add(row.id);
+      conditions.push(
+        matched.size ? inArray(schema.sessions.id, Array.from(matched)) : sql`0 = 1`,
+      );
+    }
+    const where =
+      conditions.length === 1 ? conditions[0] : and(...conditions)!;
+    const seeds = this.db
+      .select({ id: schema.sessions.id, parentId: schema.sessions.parentId })
+      .from(schema.sessions)
+      .where(where)
+      .all();
+    const closure = this.expandSessionClosure(seeds);
+    return {
+      hasSessionScope: true,
+      seedIds: new Set(seeds.map((row) => row.id)),
+      closure,
+    };
+  }
 
+  private resolveSubagentPruneTargets(
+    scope: LibraryPruneScope,
+    closureInfo: {
+      hasSessionScope: boolean;
+      closure: Map<string, string | null> | null;
+    },
+  ): string[] {
+    if (closureInfo.closure) {
+      return Array.from(closureInfo.closure.entries())
+        .filter(([, parentId]) => parentId !== null)
+        .map(([id]) => id);
+    }
+    const messageIds = normalizeListInput(scope.messageIds);
+    const partIds = normalizeListInput(scope.partIds);
+    if (messageIds.length || partIds.length) {
+      const filters: SQL[] = [];
+      if (messageIds.length) filters.push(inArray(schema.parts.messageId, messageIds));
+      if (partIds.length) filters.push(inArray(schema.parts.id, partIds));
+      const where = filters.length === 1 ? filters[0] : and(...filters)!;
+      const seedIds = this.db
+        .selectDistinct({ id: schema.parts.sessionId })
+        .from(schema.parts)
+        .where(where)
+        .all()
+        .map((row) => row.id);
+      if (!seedIds.length) return [];
+      const seeds = this.db
+        .select({ id: schema.sessions.id, parentId: schema.sessions.parentId })
+        .from(schema.sessions)
+        .where(inArray(schema.sessions.id, seedIds))
+        .all();
+      const closure = this.expandSessionClosure(seeds);
+      return Array.from(closure.entries())
+        .filter(([, parentId]) => parentId !== null)
+        .map(([id]) => id);
+    }
+    return this.db
+      .select({ id: schema.sessions.id })
+      .from(schema.sessions)
+      .where(sql`${schema.sessions.parentId} IS NOT NULL`)
+      .all()
+      .map((row) => row.id);
+  }
+
+  private async prunePartClasses(args: {
+    classes: Set<LibraryPrunePartClass>;
+    sessionIds: string[] | null;
+    messageIds: string[];
+    partIds: string[];
+    preview: boolean;
+    checkCanceled: () => void;
+    report: (message: string, totalKnown?: boolean) => Promise<void>;
+  }): Promise<PruneAccumulator> {
+    const totals = emptyPruneAccumulator();
+    if (!args.classes.size) return totals;
+    if (args.sessionIds !== null && args.sessionIds.length === 0) return totals;
+
+    const toolTypeSql = sql`(${schema.parts.type} = 'tool' OR ${schema.parts.type} LIKE 'tool%')`;
+    const outputSql = sql`(${schema.parts.dataJson} LIKE ${'%"output"%'} OR ${schema.parts.dataJson} LIKE ${'%"content"%'} OR ${schema.parts.dataJson} LIKE ${'%"error"%'} OR ${schema.parts.dataJson} LIKE ${'%"result"%'})`;
+    const conditions: SQL[] = [];
+    if (args.sessionIds !== null) {
+      conditions.push(inArray(schema.parts.sessionId, args.sessionIds));
+    }
+    if (args.messageIds.length) {
+      conditions.push(inArray(schema.parts.messageId, args.messageIds));
+    }
+    if (args.partIds.length) {
+      conditions.push(inArray(schema.parts.id, args.partIds));
+    }
     if (!conditions.length) conditions.push(sql`1 = 1`);
 
-    const preview = Boolean(request.preview);
-    const hasToolClass = classes.has("tool_call") || classes.has("tool_output");
+    const hasToolClass =
+      args.classes.has("tool_call") || args.classes.has("tool_output");
     const hasOutputExpr: SQL<number> = hasToolClass
       ? sql<number>`CASE WHEN ${toolTypeSql} AND ${outputSql} THEN 1 ELSE 0 END`
       : sql<number>`0`;
-    const byClass: Record<LibraryPruneClass, number> = {
-      thinking: 0,
-      tool_call: 0,
-      tool_output: 0,
-    };
-    const messageIds = new Set<string>();
-    const sessionIds = new Set<string>();
     let matchedParts = 0;
     let prunedParts = 0;
     let lastId: string | null = null;
     const pageSize = 200;
     const updateBatchSize = 50;
 
-    const checkCanceled = () => {
-      hooks?.throwIfCanceled?.();
-    };
-    const report = async (message: string, totalKnown = false) => {
-      await hooks?.onProgress?.({
-        progress: matchedParts,
-        ...(totalKnown ? { total: matchedParts } : {}),
-        message,
-      });
-    };
-
     while (true) {
-      checkCanceled();
+      args.checkCanceled();
       const pageConditions: SQL[] =
         lastId === null
           ? conditions
@@ -4296,7 +4457,6 @@ export class DrizzleLibraryStore implements LibraryStore {
           hasOutput: hasOutputExpr,
         })
         .from(schema.parts)
-        .innerJoin(schema.sessions, eq(schema.parts.sessionId, schema.sessions.id))
         .where(pageWhere)
         .orderBy(asc(schema.parts.id))
         .limit(pageSize)
@@ -4304,42 +4464,41 @@ export class DrizzleLibraryStore implements LibraryStore {
       if (!rows.length) break;
       lastId = rows[rows.length - 1].id;
 
-      const idsByClass: Record<LibraryPruneClass, string[]> = {
+      const idsByClass: Record<LibraryPrunePartClass, string[]> = {
         thinking: [],
         tool_call: [],
         tool_output: [],
       };
       for (const row of rows) {
-        checkCanceled();
-        let cls: LibraryPruneClass | null = null;
+        args.checkCanceled();
+        let cls: LibraryPrunePartClass | null = null;
         if (isThinkingPartType(row.type)) {
-          if (classes.has("thinking")) cls = "thinking";
+          if (args.classes.has("thinking")) cls = "thinking";
         } else if (isToolPartType(row.type)) {
           const hasOutput = Number(row.hasOutput) === 1;
-          if (classes.has("tool_call") && classes.has("tool_output")) {
+          if (args.classes.has("tool_call") && args.classes.has("tool_output")) {
             cls = hasOutput ? "tool_output" : "tool_call";
-          } else if (classes.has("tool_output")) {
+          } else if (args.classes.has("tool_output")) {
             cls = hasOutput ? "tool_output" : null;
-          } else if (classes.has("tool_call")) {
+          } else if (args.classes.has("tool_call")) {
             cls = "tool_call";
           }
         }
         if (!cls) continue;
-        byClass[cls] += 1;
+        totals.byClass[cls] += 1;
         idsByClass[cls].push(row.id);
         matchedParts += 1;
-        messageIds.add(row.messageId);
-        sessionIds.add(row.sessionId);
-        if (preview) prunedParts += 0;
+        totals.messageIds.add(row.messageId);
+        totals.sessionIds.add(row.sessionId);
       }
 
-      if (!preview) {
-        for (const cls of ["thinking", "tool_call", "tool_output"] as LibraryPruneClass[]) {
+      if (!args.preview) {
+        for (const cls of PART_PRUNE_CLASSES) {
           const ids = idsByClass[cls];
           if (!ids.length) continue;
           const stub = PRUNE_STUBS[cls];
           for (let i = 0; i < ids.length; i += updateBatchSize) {
-            checkCanceled();
+            args.checkCanceled();
             const chunk = ids.slice(i, i + updateBatchSize);
             this.db
               .update(schema.parts)
@@ -4347,29 +4506,232 @@ export class DrizzleLibraryStore implements LibraryStore {
               .where(inArray(schema.parts.id, chunk))
               .run();
             prunedParts += this.lastChanges();
-            // Give the event loop a chance to serve requests between batches.
             await yieldToEventLoop();
           }
         }
       }
-      await report(
-        preview
+      await args.report(
+        args.preview
           ? `Scanning ${matchedParts} matching parts`
           : `Cleared ${prunedParts} / ${matchedParts} matching parts`,
       );
       await yieldToEventLoop();
     }
 
-    if (!preview) {
-      await report(`Cleared ${prunedParts} matching parts`, true);
+    totals.matchedParts += matchedParts;
+    totals.prunedParts += args.preview ? 0 : prunedParts;
+    if (!args.preview) {
+      await args.report(`Cleared ${prunedParts} matching parts`, true);
     }
+    return totals;
+  }
+
+  private async clearSubagentSessions(args: {
+    sessionIds: string[];
+    preview: boolean;
+    checkCanceled: () => void;
+    report: (message: string, totalKnown?: boolean) => Promise<void>;
+  }): Promise<PruneAccumulator> {
+    const totals = emptyPruneAccumulator();
+    if (!args.sessionIds.length) return totals;
+    const sessionChunkSize = 25;
+    const deleteBatchSize = 100;
+    let removedParts = 0;
+    let removedMessages = 0;
+
+    for (let offset = 0; offset < args.sessionIds.length; offset += sessionChunkSize) {
+      args.checkCanceled();
+      const chunk = args.sessionIds.slice(offset, offset + sessionChunkSize);
+      const partRows = this.db
+        .select({
+          id: schema.parts.id,
+          sessionId: schema.parts.sessionId,
+          messageId: schema.parts.messageId,
+          type: schema.parts.type,
+          dataJson: schema.parts.dataJson,
+        })
+        .from(schema.parts)
+        .where(inArray(schema.parts.sessionId, chunk))
+        .all();
+      const totalByMessage = new Map<string, number>();
+      const removedByMessage = new Map<string, number>();
+      const removedPartIds: string[] = [];
+
+      for (const row of partRows) {
+        args.checkCanceled();
+        totalByMessage.set(row.messageId, (totalByMessage.get(row.messageId) ?? 0) + 1);
+        let remove = false;
+        if (isThinkingPartType(row.type)) {
+          totals.byClass.thinking += 1;
+          remove = true;
+        } else if (isToolPartType(row.type)) {
+          const cls = toolPartHasOutput(row.dataJson) ? "tool_output" : "tool_call";
+          totals.byClass[cls] += 1;
+          remove = true;
+        } else if (!SUBAGENT_CLEAR_KEEP_TYPES.has(row.type)) {
+          remove = true;
+        }
+        if (!remove) continue;
+        removedPartIds.push(row.id);
+        removedByMessage.set(row.messageId, (removedByMessage.get(row.messageId) ?? 0) + 1);
+        totals.sessionIds.add(row.sessionId);
+        totals.messageIds.add(row.messageId);
+      }
+
+      const deleteMessageIds = Array.from(removedByMessage.entries())
+        .filter(([messageId, count]) => count === (totalByMessage.get(messageId) ?? 0))
+        .map(([messageId]) => messageId);
+      const eventRows = this.db
+        .selectDistinct({ sessionId: schema.events.sessionId })
+        .from(schema.events)
+        .where(inArray(schema.events.sessionId, chunk))
+        .all();
+      for (const row of eventRows) totals.sessionIds.add(row.sessionId);
+
+      totals.matchedParts += removedPartIds.length;
+      if (!args.preview) {
+        for (let i = 0; i < removedPartIds.length; i += deleteBatchSize) {
+          args.checkCanceled();
+          const ids = removedPartIds.slice(i, i + deleteBatchSize);
+          this.db.delete(schema.parts).where(inArray(schema.parts.id, ids)).run();
+          removedParts += this.lastChanges();
+        }
+        for (let i = 0; i < deleteMessageIds.length; i += deleteBatchSize) {
+          args.checkCanceled();
+          const ids = deleteMessageIds.slice(i, i + deleteBatchSize);
+          this.db.delete(schema.messages).where(inArray(schema.messages.id, ids)).run();
+          removedMessages += ids.length;
+        }
+        if (eventRows.length) {
+          this.db.delete(schema.events).where(inArray(schema.events.sessionId, chunk)).run();
+        }
+      }
+      await args.report(
+        args.preview
+          ? `Scanning ${totals.matchedParts} removable subagent parts`
+          : `Cleared ${removedParts} subagent parts`,
+      );
+      await yieldToEventLoop();
+    }
+
+    totals.prunedParts = args.preview ? 0 : removedParts;
+    if (!args.preview) {
+      await args.report(
+        `Cleared ${removedParts} parts and ${removedMessages} messages across ${totals.sessionIds.size} subagent sessions`,
+        true,
+      );
+    }
+    return totals;
+  }
+
+  async pruneLibraryParts(
+    request: LibraryPruneRequest,
+    hooks?: LibraryTaskHooks,
+  ): Promise<LibraryPruneResult> {
+    const requested =
+      request.classes && request.classes.length
+        ? request.classes
+        : PART_PRUNE_CLASSES;
+    const selected = new Set<LibraryPruneClass>(
+      requested.filter((value): value is LibraryPruneClass => isPruneClass(value)),
+    );
+    const partClasses = new Set<LibraryPrunePartClass>(
+      Array.from(selected).filter(isPartPruneClass),
+    );
+    const clearSubagents = selected.has("subagent_clear");
+    const detailSubagents = selected.has("subagent_detail") && !clearSubagents;
+    const emptyResult: LibraryPruneResult = {
+      matchedParts: 0,
+      affectedMessages: 0,
+      affectedSessions: 0,
+      prunedParts: 0,
+      preview: Boolean(request.preview),
+      byClass: { thinking: 0, tool_call: 0, tool_output: 0 },
+    };
+    if (!selected.size) return emptyResult;
+
+    const preview = Boolean(request.preview);
+    const scope = request.scope ?? {};
+    const messageIds = normalizeListInput(scope.messageIds);
+    const partIds = normalizeListInput(scope.partIds);
+    const hasMessageScope = messageIds.length > 0 || partIds.length > 0;
+    const closureInfo = this.resolvePruneClosure(scope);
+    const totals = emptyPruneAccumulator();
+    const aggregate = (next: PruneAccumulator) => {
+      totals.matchedParts += next.matchedParts;
+      totals.prunedParts += next.prunedParts;
+      totals.byClass.thinking += next.byClass.thinking;
+      totals.byClass.tool_call += next.byClass.tool_call;
+      totals.byClass.tool_output += next.byClass.tool_output;
+      for (const id of next.messageIds) totals.messageIds.add(id);
+      for (const id of next.sessionIds) totals.sessionIds.add(id);
+    };
+    const checkCanceled = () => hooks?.throwIfCanceled?.();
+    const report = async (message: string, totalKnown = false) => {
+      await hooks?.onProgress?.({
+        progress: totals.matchedParts,
+        ...(totalKnown ? { total: totals.matchedParts } : {}),
+        message,
+      });
+    };
+
+    if (partClasses.size) {
+      let sessionIds: string[] | null = null;
+      if (closureInfo.hasSessionScope) {
+        const ids = hasMessageScope
+          ? Array.from(closureInfo.seedIds)
+          : Array.from(closureInfo.closure?.keys() ?? []);
+        sessionIds = ids;
+      }
+      aggregate(
+        await this.prunePartClasses({
+          classes: partClasses,
+          sessionIds,
+          messageIds,
+          partIds,
+          preview,
+          checkCanceled,
+          report,
+        }),
+      );
+    }
+
+    if (detailSubagents || clearSubagents) {
+      const targetIds = this.resolveSubagentPruneTargets(scope, closureInfo);
+      if (targetIds.length) {
+        if (detailSubagents) {
+          aggregate(
+            await this.prunePartClasses({
+              classes: new Set(PART_PRUNE_CLASSES),
+              sessionIds: targetIds,
+              messageIds: [],
+              partIds: [],
+              preview,
+              checkCanceled,
+              report,
+            }),
+          );
+        }
+        if (clearSubagents) {
+          aggregate(
+            await this.clearSubagentSessions({
+              sessionIds: targetIds,
+              preview,
+              checkCanceled,
+              report,
+            }),
+          );
+        }
+      }
+    }
+
     return {
-      matchedParts,
-      affectedMessages: messageIds.size,
-      affectedSessions: sessionIds.size,
-      prunedParts: preview ? 0 : prunedParts,
+      matchedParts: totals.matchedParts,
+      affectedMessages: totals.messageIds.size,
+      affectedSessions: totals.sessionIds.size,
+      prunedParts: preview ? 0 : totals.prunedParts,
       preview,
-      byClass,
+      byClass: totals.byClass,
     };
   }
 
@@ -4388,12 +4750,14 @@ export class DrizzleLibraryStore implements LibraryStore {
     let titleOnly = req.scope === "title";
     let pinned = Boolean(req.pinned);
     let hasAssets = Boolean(req.hasAssets);
+    let hasSubagent = Boolean(req.hasSubagent);
     let ascii = Boolean(req.ascii);
     let before = req.before;
     let after = req.after;
     let includeHidden = Boolean(req.includeHidden);
     let includeTrashed = Boolean(req.includeTrashed);
     let includePurged = Boolean(req.includePurged);
+    const requiredHas = new Set<string>();
     const projectTerms: string[] = [];
     const chatTitleTerms: string[] = [];
     const importIds = new Set<string>();
@@ -4421,11 +4785,16 @@ export class DrizzleLibraryStore implements LibraryStore {
         else if (lower === "hidden") includeHidden = true;
       } else if (key === "has") {
         const lower = value.toLowerCase();
-        if (lower === "thinking") scopes.add("thinking");
-        else if (lower === "tools" || lower === "tool_call" || lower === "tool_output") {
+        if (lower === "thinking") {
+          scopes.add("thinking");
+          requiredHas.add("thinking");
+        } else if (lower === "tools" || lower === "tool_call" || lower === "tool_output") {
           scopes.add("tools");
+          requiredHas.add("tools");
         } else if (lower === "attachment" || lower === "attachments" || lower === "assets") {
           hasAssets = true;
+        } else if (lower === "subagent" || lower === "subagents") {
+          hasSubagent = true;
         }
       }
     }
@@ -4553,9 +4922,22 @@ export class DrizzleLibraryStore implements LibraryStore {
     const titleHaystack = sql`COALESCE(${schema.sessions.title}, '') || ' ' || COALESCE(${schema.sessions.summary}, '')`;
     const haystack = titleOnly ? titleHaystack : fullHaystack;
     for (const term of terms) {
-      conditions.push(
-        sql`${haystack} LIKE ${`%${escapeLikePattern(term)}%`} ESCAPE '\\'`,
-      );
+      const pattern = `%${escapeLikePattern(term.toLowerCase())}%`;
+      if (titleOnly) {
+        conditions.push(sql`${titleHaystack} LIKE ${pattern} ESCAPE '\\'`);
+        continue;
+      }
+      const ftsQuery = escapeFtsPrefixQuery(term);
+      const partRowid = sql.raw("parts.rowid");
+      const termClauses: SQL[] = [
+        ftsQuery
+          ? sql`${partRowid} IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ${ftsQuery})`
+          : sql`lower(COALESCE(${schema.parts.textContent}, '')) LIKE ${pattern} ESCAPE '\\'`,
+        sql`${partRowid} IN (SELECT part_rowid FROM part_tool_names WHERE lower(tool_name) LIKE ${pattern} ESCAPE '\\')`,
+        sql`${schema.parts.sessionId} IN (SELECT id FROM sessions WHERE lower(COALESCE(title, '') || ' ' || COALESCE(summary, '')) LIKE ${pattern} ESCAPE '\\')`,
+        sql`${schema.parts.messageId} IN (SELECT id FROM messages WHERE lower(COALESCE(agent, '') || ' ' || COALESCE(model_id, '') || ' ' || COALESCE(provider_id, '') || ' ' || COALESCE(role, '') || ' ' || COALESCE(kind, '')) LIKE ${pattern} ESCAPE '\\')`,
+      ];
+      conditions.push(or(...termClauses)!);
     }
     if (ascii) {
       conditions.push(
@@ -4579,6 +4961,22 @@ export class DrizzleLibraryStore implements LibraryStore {
       conditions.push(
         sql`EXISTS (SELECT 1 FROM parts p2 WHERE p2.session_id = ${schema.sessions.id} AND p2.asset_sha256 IS NOT NULL)`,
       );
+    }
+    if (hasSubagent) {
+      conditions.push(
+        sql`${schema.sessions.id} IN (SELECT parent_id FROM sessions WHERE parent_id IS NOT NULL)`,
+      );
+    }
+    for (const kind of requiredHas) {
+      if (kind === "thinking") {
+        conditions.push(
+          sql`EXISTS (SELECT 1 FROM parts p3 WHERE p3.session_id = ${schema.sessions.id} AND p3.type IN ('reasoning','thinking'))`,
+        );
+      } else if (kind === "tools") {
+        conditions.push(
+          sql`EXISTS (SELECT 1 FROM parts p4 INNER JOIN messages m4 ON m4.id = p4.message_id WHERE p4.session_id = ${schema.sessions.id} AND (p4.type IN ('tool','tool_result','tool-result','tool-output') OR m4.role IN ('tool','toolResult','tool_result')))`,
+        );
+      }
     }
 
     const page = Math.max(1, Math.floor(Number(req.page ?? 1)) || 1);

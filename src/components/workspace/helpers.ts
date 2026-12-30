@@ -25,6 +25,7 @@ export interface LivePartCounts {
   thinking: number;
   tool_call: number;
   tool_output: number;
+  subagents: number;
 }
 
 export function getLivePartCounts(chat: Chat): LivePartCounts {
@@ -32,8 +33,13 @@ export function getLivePartCounts(chat: Chat): LivePartCounts {
     thinking: 0,
     tool_call: 0,
     tool_output: 0,
+    subagents: 0,
   };
   for (const m of chat.messages) {
+    if (m.subagent) {
+      counts.subagents += 1;
+      continue;
+    }
     for (const p of m.parts) {
       if (p.state !== 'live') continue;
       if (p.class === 'thinking') counts.thinking += 1;
@@ -275,7 +281,8 @@ export function buildWorkspaceResults(args: {
       false,
       tagMatchMode,
       searchScope,
-      searchRole
+      searchRole,
+      nonTrashed
     );
     if (m.matched) {
       list.push({

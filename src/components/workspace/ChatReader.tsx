@@ -44,6 +44,8 @@ import {
 import { InlineMetaRow } from '../ui/Primitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
+import { TooltipHint } from '../ui/tooltip';
+import { useDebouncedValue } from '../../utils/debounce';
 import {
   Marker,
   MarkerContent,
@@ -78,10 +80,13 @@ import {
 import { MessageRow } from './MessageRow';
 import { ReaderInspector } from './ReaderInspector';
 import { ScrollMarkers } from './ScrollMarkers';
+import { SubagentDialog } from './SubagentDialog';
+import { decodeChatId } from '../../state/vault';
 import type { ScrollMarkerEntry } from './ScrollMarkers';
 import type {
   ListReferenceItem,
   PruneClass,
+  SubagentTarget,
 } from './types';
 import type { ReaderState } from './useReaderState';
 
@@ -230,6 +235,8 @@ export function ChatReader({
   const [localHighlightId, setLocalHighlightId] = useState<string | null>(null);
   const [findMatchIndex, setFindMatchIndex] = useState(0);
   const [comments, setComments] = useState<MessageComment[]>(() => loadComments());
+  const [subagentHistory, setSubagentHistory] = useState<SubagentTarget[]>([]);
+  const subagentTarget = subagentHistory[subagentHistory.length - 1] ?? null;
 
   const displayMessages = useMemo(
     () =>
@@ -239,9 +246,11 @@ export function ChatReader({
     [selectedChat.messages, showThinking, showTools]
   );
 
+  const debouncedFindQueryValue = useDebouncedValue(findQuery, 200);
+  const activeFindQuery = findQuery.trim() ? debouncedFindQueryValue : '';
   const findMatches = useMemo(
-    () => computeFindMatches(displayMessages, findQuery, showThinking, showTools),
-    [displayMessages, findQuery, showThinking, showTools]
+    () => computeFindMatches(displayMessages, activeFindQuery, showThinking, showTools),
+    [displayMessages, activeFindQuery, showThinking, showTools]
   );
 
   const shouldVirtualize = displayMessages.length > VIRTUALIZE_THRESHOLD;
@@ -269,6 +278,7 @@ export function ChatReader({
     setExpandedBlocks({});
     setEditingPartId(null);
     setLocalHighlightId(null);
+    setSubagentHistory([]);
   }, [selectedChat.chat_id, setEditingPartId, setExpandedBlocks]);
 
   useEffect(() => {
@@ -358,13 +368,13 @@ export function ChatReader({
   );
 
   useEffect(() => {
-    if (!findQuery.trim()) {
+    if (!activeFindQuery.trim()) {
       setFindMatchIndex(0);
       return;
     }
     if (findMatches.length === 0) return;
     jumpToMatch(0);
-  }, [findQuery, showThinking, showTools, selectedChat.chat_id, findMatches, jumpToMatch]);
+  }, [activeFindQuery, showThinking, showTools, selectedChat.chat_id, findMatches, jumpToMatch]);
 
   useEffect(() => {
     if (openInspectorToken && openInspectorToken > 0) {
@@ -614,6 +624,14 @@ export function ChatReader({
     }));
   };
 
+  const openSubagent = useCallback((target: SubagentTarget) => {
+    setSubagentHistory((prev) => {
+      const current = prev[prev.length - 1];
+      if (current && current.sessionId === target.sessionId) return prev;
+      return [...prev, target];
+    });
+  }, []);
+
   const totals = getChatByteTotals(selectedChat);
   const liveChatCounts = getLivePartCounts(selectedChat);
   const activeHighlightId = localHighlightId ?? highlightMessageId;
@@ -714,7 +732,7 @@ export function ChatReader({
       source={selectedChat.source}
       alignRight={chatLayout === 'aligned' && msg.role === 'user'}
       highlightMessageId={activeHighlightId}
-      findQuery={findQuery}
+      findQuery={activeFindQuery}
       showThinking={showThinking}
       showTools={showTools}
       savedLists={savedLists}
@@ -749,6 +767,7 @@ export function ChatReader({
       onDeleteMessage={onDeleteMessage}
       comments={resolvedComments}
       onAddComment={handleAddComment}
+      onOpenSubagent={openSubagent}
     />
   );
 
@@ -798,13 +817,13 @@ export function ChatReader({
                 className="h-8 w-auto min-w-0 max-w-full [field-sizing:content] rounded-md border-transparent bg-transparent px-1.5 font-display text-base font-semibold text-foreground shadow-none outline-none hover:bg-muted/40 focus-visible:border-transparent focus-visible:bg-muted/40 focus-visible:ring-0"
               />
             ) : (
+              <TooltipHint content="Click to edit title">
               <Button
                 type="button"
                 onClick={() => {
                   setTitleDraft(selectedChat.title);
                   setEditingTitle(true);
                 }}
-                title="Click to edit title"
                 data-testid="reader-title-btn"
                 variant="ghost"
                 size="xs"
@@ -819,16 +838,17 @@ export function ChatReader({
                 </h1>
                 <Pencil className="h-3 w-3 shrink-0 text-muted-foreground/70 opacity-60 group-hover/title:text-primary group-hover/title:opacity-100" />
               </Button>
+              </TooltipHint>
             )}
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            <TooltipHint content={showThinking ? 'Hide thinking ( H )' : 'Show thinking ( H )'}>
             <Button
               type="button"
               onClick={() => setShowThinking((v) => !v)}
               aria-label={showThinking ? 'Hide thinking' : 'Show thinking'}
               aria-pressed={showThinking}
-              title={showThinking ? 'Hide thinking ( H )' : 'Show thinking ( H )'}
               data-testid="reader-toggle-thinking"
               variant="ghost"
               size="icon-sm"
@@ -840,12 +860,13 @@ export function ChatReader({
             >
               <Brain className="h-4 w-4" />
             </Button>
+            </TooltipHint>
+            <TooltipHint content={showTools ? 'Hide tools ( T )' : 'Show tools ( T )'}>
             <Button
               type="button"
               onClick={() => setShowTools((v) => !v)}
               aria-label={showTools ? 'Hide tools' : 'Show tools'}
               aria-pressed={showTools}
-              title={showTools ? 'Hide tools ( T )' : 'Show tools ( T )'}
               data-testid="reader-toggle-tools"
               variant="ghost"
               size="icon-sm"
@@ -857,6 +878,8 @@ export function ChatReader({
             >
               <Wrench className="h-4 w-4" />
             </Button>
+            </TooltipHint>
+            <TooltipHint content="Search in chat ( / or ⌘F )">
             <Button
               type="button"
               onClick={() => {
@@ -864,7 +887,6 @@ export function ChatReader({
                 if (showFindBar) setFindQuery('');
               }}
               aria-label="Search in chat"
-              title="Search in chat ( / or ⌘F )"
               data-testid="reader-find-toggle"
               variant="ghost"
               size="icon-sm"
@@ -876,12 +898,13 @@ export function ChatReader({
             >
               <Search className="h-4 w-4" />
             </Button>
+            </TooltipHint>
 
+            <TooltipHint content="Info, Thinking & Tools ( I )">
             <Button
               type="button"
               onClick={() => setShowInspector((v) => !v)}
               aria-label="Chat info and controls"
-              title="Info, Thinking & Tools ( I )"
               data-testid="reader-details-toggle"
               variant="ghost"
               size="icon-sm"
@@ -893,13 +916,14 @@ export function ChatReader({
             >
               <Info className="h-4 w-4" />
             </Button>
+            </TooltipHint>
           </div>
         </div>
       </div>
 
       {/* Inline In-Chat Find Bar */}
       {showFindBar && (() => {
-        const q = findQuery.trim();
+        const q = activeFindQuery.trim();
         return (
           <div className="border-b border-border bg-muted/50 px-6 py-2">
             <div className="mx-auto flex w-full max-w-[1220px] items-center gap-2">
@@ -931,10 +955,10 @@ export function ChatReader({
                       ? '0 matches'
                       : `${safeFindIndex + 1} / ${findMatches.length}`}
                   </span>
+                  <TooltipHint content="Previous match (Shift+Enter)">
                   <Button
                     type="button"
                     aria-label="Previous match"
-                    title="Previous match (Shift+Enter)"
                     disabled={findMatches.length === 0}
                     onClick={() => jumpToMatch(safeFindIndex - 1)}
                     variant="ghost"
@@ -943,10 +967,11 @@ export function ChatReader({
                   >
                     <ChevronUp className="h-3.5 w-3.5" />
                   </Button>
+                  </TooltipHint>
+                  <TooltipHint content="Next match (Enter)">
                   <Button
                     type="button"
                     aria-label="Next match"
-                    title="Next match (Enter)"
                     disabled={findMatches.length === 0}
                     onClick={() => jumpToMatch(safeFindIndex + 1)}
                     variant="ghost"
@@ -955,6 +980,7 @@ export function ChatReader({
                   >
                     <ChevronDown className="h-3.5 w-3.5" />
                   </Button>
+                  </TooltipHint>
                 </>
               )}
               <Button
@@ -1005,6 +1031,10 @@ export function ChatReader({
                             />
                             {SOURCE_LABELS[selectedChat.source]}
                           </span>,
+                          <TooltipHint
+                            key="project"
+                            content={`Copy path: ${selectedChat.workspace_path || selectedChat.project_name}`}
+                          >
                           <Button
                             key="project"
                             type="button"
@@ -1017,12 +1047,12 @@ export function ChatReader({
                                 'Copied path'
                               )
                             }
-                            title={`Copy path: ${selectedChat.workspace_path || selectedChat.project_name}`}
                             data-testid="reader-project-path-copy"
                             className="-my-0.5 h-auto cursor-pointer px-1 py-0.5 text-xs font-normal text-muted-foreground hover:text-foreground"
                           >
                             {selectedChat.project_name}
-                          </Button>,
+                          </Button>
+                          </TooltipHint>,
                           formatShortDate(selectedChat.created_at),
                         ]}
                       />
@@ -1044,19 +1074,20 @@ export function ChatReader({
                           key={tag}
                           className="group/tag inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground"
                         >
+                          <TooltipHint content={`Filter all chats tagged "${tag}"`}>
                           <Button
                             type="button"
                             onClick={() => {
                               onChangeTokens([{ key: 'tag', value: tag }]);
                               onBackToList();
                             }}
-                            title={`Filter all chats tagged "${tag}"`}
                             variant="ghost"
                             size="xs"
                             className="hover:text-primary hover:underline"
                           >
                             {tag}
                           </Button>
+                          </TooltipHint>
                           <Button
                             type="button"
                             onClick={() =>
@@ -1142,6 +1173,7 @@ export function ChatReader({
                       virtualItems.map((virtualItem) => {
                         const msg = displayMessages[virtualItem.index];
                         if (!msg) return null;
+                        const menuOpen = openMenuMsgId === msg.message_id;
                         return (
                           <MessageScrollerItem
                             key={msg.message_id}
@@ -1151,13 +1183,16 @@ export function ChatReader({
                             data-index={virtualItem.index}
                             messageId={msg.message_id}
                             scrollAnchor={msg.role === 'user'}
-                            className="pb-6 [content-visibility:visible] [contain-intrinsic-size:none]"
+                            className={`pb-6 [content-visibility:visible] [contain-intrinsic-size:none] ${
+                              menuOpen ? 'relative z-40' : ''
+                            }`}
                             style={{
                               position: 'absolute',
                               top: 0,
                               left: 0,
                               width: '100%',
                               transform: `translateY(${virtualItem.start - scrollMargin}px)`,
+                              ...(menuOpen ? { zIndex: 40 } : {}),
                             }}
                           >
                             {renderMessageRow(msg)}
@@ -1174,6 +1209,11 @@ export function ChatReader({
                               key={msg.message_id}
                               messageId={msg.message_id}
                               scrollAnchor={msg.role === 'user'}
+                              className={
+                                openMenuMsgId === msg.message_id
+                                  ? 'relative z-40 [content-visibility:visible]'
+                                  : undefined
+                              }
                             >
                               {renderMessageRow(msg)}
                             </MessageScrollerItem>
@@ -1188,6 +1228,11 @@ export function ChatReader({
                       key={msg.message_id}
                       messageId={msg.message_id}
                       scrollAnchor={msg.role === 'user'}
+                      className={
+                        openMenuMsgId === msg.message_id
+                          ? 'relative z-40 [content-visibility:visible]'
+                          : undefined
+                      }
                     >
                       {renderMessageRow(msg)}
                     </MessageScrollerItem>
@@ -1243,6 +1288,21 @@ export function ChatReader({
           />
         )}
       </div>
+      {subagentTarget ? (
+        <SubagentDialog
+          target={subagentTarget}
+          sourceId={decodeChatId(selectedChat.chat_id).sourceId}
+          source={selectedChat.source}
+          history={subagentHistory}
+          onOpenNested={openSubagent}
+          onBack={() =>
+            setSubagentHistory((prev) =>
+              prev.length > 1 ? prev.slice(0, -1) : prev
+            )
+          }
+          onClose={() => setSubagentHistory([])}
+        />
+      ) : null}
     </div>
   );
 }

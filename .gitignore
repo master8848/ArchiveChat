@@ -6,3 +6,7 @@ node_modules/
 media/
 
 reference/
+
+public/assets/
+public/standalone/
+public/index.html

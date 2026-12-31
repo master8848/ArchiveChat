@@ -69,8 +69,8 @@ import {
   FOLDER_ICON_DEFS,
   FolderIcon,
   folderBasename,
-  loadFolderPrefs,
   saveFolderPrefs,
+  useFolderPrefs,
   type FolderPref,
 } from './folder-icons';
 import { ChatActionMenu } from './ChatActionMenu';
@@ -226,8 +226,7 @@ export function SidebarBrowser({
   const [renameValue, setRenameValue] = useState('');
   const [openFolderMenu, setOpenFolderMenu] = useState<string | null>(null);
   const [customizeKey, setCustomizeKey] = useState<string | null>(null);
-  const [folderPrefs, setFolderPrefs] =
-    useState<Record<string, FolderPref>>(loadFolderPrefs);
+  const folderPrefs = useFolderPrefs();
   const [dragChatId, setDragChatId] = useState<string | null>(null);
   const [dragFromTag, setDragFromTag] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
@@ -245,30 +244,24 @@ export function SidebarBrowser({
   };
 
   const updateFolderPref = (key: string, patch: Partial<FolderPref>) => {
-    setFolderPrefs((prev) => {
-      const current = prev[key] ?? {};
-      const next: FolderPref = { ...current, ...patch };
-      if (!next.icon) delete next.icon;
-      if (!next.color) delete next.color;
-      const updated = { ...prev };
-      if (next.icon || next.color) {
-        updated[key] = next;
-      } else {
-        delete updated[key];
-      }
-      saveFolderPrefs(updated);
-      return updated;
-    });
+    const current = folderPrefs[key] ?? {};
+    const next: FolderPref = { ...current, ...patch };
+    if (!next.icon) delete next.icon;
+    if (!next.color) delete next.color;
+    const updated = { ...folderPrefs };
+    if (next.icon || next.color) {
+      updated[key] = next;
+    } else {
+      delete updated[key];
+    }
+    saveFolderPrefs(updated);
   };
 
   const resetFolderPref = (key: string) => {
-    setFolderPrefs((prev) => {
-      if (!(key in prev)) return prev;
-      const updated = { ...prev };
-      delete updated[key];
-      saveFolderPrefs(updated);
-      return updated;
-    });
+    if (!(key in folderPrefs)) return;
+    const updated = { ...folderPrefs };
+    delete updated[key];
+    saveFolderPrefs(updated);
   };
 
   const nonTrashedChats = useMemo(
@@ -481,7 +474,7 @@ export function SidebarBrowser({
         placeholder="Project name"
         aria-label="New project name"
         data-testid="sidebar-new-project-input"
-        className="h-7 w-full bg-background px-2 py-1 text-xs"
+        className="h-7 w-full bg-background px-2 py-1 text-xs text-foreground"
       />
     </div>
   );
@@ -548,7 +541,7 @@ export function SidebarBrowser({
   ) => (
     <div className="grid shrink-0 items-center justify-items-end">
       <span
-        className={`col-start-1 row-start-1 font-mono text-[10px] tabular-nums text-muted-foreground/70 ${
+        className={`col-start-1 row-start-1 font-mono text-[10px] tabular-nums text-sidebar-foreground/60 ${
           menuOpen ? 'invisible' : 'group-hover/folder:invisible'
         }`}
       >
@@ -642,7 +635,7 @@ export function SidebarBrowser({
           setDragChatId(null);
           setDropTarget(null);
         }}
-        className={`rounded-md ${isDropping ? 'bg-accent/70' : ''}`}
+        className={`rounded-md ${isDropping ? 'bg-sidebar-active/25' : ''}`}
       >
         {renamingKey === projKey ? (
           <Input
@@ -658,10 +651,10 @@ export function SidebarBrowser({
               if (e.key === 'Escape') setRenamingKey(null);
             }}
             aria-label="Rename workspace folder"
-            className="my-0.5 h-8 w-full bg-background px-2 py-1 text-xs"
+            className="my-0.5 h-8 w-full bg-background px-2 py-1 text-xs text-foreground"
           />
         ) : (
-          <div className="group/folder flex items-center justify-between gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-foreground">
+          <div className="group/folder flex items-center justify-between gap-1 rounded-md px-2 py-1 text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground">
             <Button
               type="button"
               variant="ghost"
@@ -675,18 +668,18 @@ export function SidebarBrowser({
                   className="h-3.5 w-3.5 shrink-0"
                   style={
                     iconStyle ?? {
-                      color: projOpen ? 'var(--primary)' : undefined,
+                      color: projOpen ? 'var(--sidebar-foreground)' : undefined,
                     }
                   }
                 />
               ) : projOpen ? (
                 <FolderOpen
-                  className="h-3.5 w-3.5 shrink-0 text-primary"
+                  className="h-3.5 w-3.5 shrink-0 text-sidebar-foreground"
                   style={iconStyle}
                 />
               ) : (
                 <Folder
-                  className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                  className="h-3.5 w-3.5 shrink-0 text-sidebar-foreground/65"
                   style={iconStyle}
                 />
               )}
@@ -795,10 +788,7 @@ export function SidebarBrowser({
       label: 'Lists',
       title: 'Lists and pinned searches',
       icon: Bookmark,
-      onClick: () => {
-        onChangeSidebarTab('lists');
-        onSelectScreen('lists');
-      },
+      onClick: () => onSelectScreen('lists'),
       testId: 'ribbon-lists',
     },
     {
@@ -825,7 +815,7 @@ export function SidebarBrowser({
       collapsible="icon"
       aria-label="Primary navigation"
       data-testid={showExpanded ? 'sidebar-browser' : 'sidebar-rail'}
-      className="border-sidebar-border"
+      className="border-sidebar-divider"
     >
       {!showExpanded ? (
         <>
@@ -859,7 +849,7 @@ export function SidebarBrowser({
                       onClick={item.onClick}
                       aria-label={item.label}
                       tooltip={item.title}
-                      className="justify-center px-0 data-[active=true]:bg-accent data-[active=true]:text-accent-foreground"
+                      className="justify-center px-0 data-[active=true]:bg-sidebar-active data-[active=true]:text-sidebar-active-foreground data-[active=true]:hover:bg-sidebar-active data-[active=true]:hover:text-sidebar-active-foreground"
                     >
                       <Icon />
                     </SidebarMenuButton>
@@ -890,7 +880,7 @@ export function SidebarBrowser({
                   onClick={() => onSelectScreen('settings')}
                   aria-label="Settings"
                   tooltip="Settings"
-                  className="justify-center px-0 data-[active=true]:bg-accent data-[active=true]:text-accent-foreground"
+                  className="justify-center px-0 data-[active=true]:bg-sidebar-active data-[active=true]:text-sidebar-active-foreground data-[active=true]:hover:bg-sidebar-active data-[active=true]:hover:text-sidebar-active-foreground"
                 >
                   <Settings />
                 </SidebarMenuButton>
@@ -907,7 +897,7 @@ export function SidebarBrowser({
               variant="ghost"
               size="xs"
               onClick={onOpenAllChats}
-              className="h-auto px-0 font-display text-base font-bold tracking-tight text-sidebar-foreground hover:bg-transparent hover:text-sidebar-primary"
+              className="h-auto px-0 font-display text-base font-bold tracking-tight text-sidebar-foreground hover:bg-transparent hover:text-sidebar-foreground hover:opacity-80"
             >
               ChatVault
             </Button>
@@ -917,7 +907,7 @@ export function SidebarBrowser({
               size="icon-sm"
               onClick={handleToggleDrawer}
               aria-label={collapseLabel}
-              className="text-muted-foreground hover:text-foreground"
+              className="text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground"
             >
               {railSide === 'left' ? (
                 <PanelLeft className="h-3.5 w-3.5" />
@@ -949,7 +939,7 @@ export function SidebarBrowser({
                 aria-label={item.label}
                 className={`relative h-11 w-full flex-col gap-0.5 rounded-none px-1 py-0 ${
                   isSelected
-                    ? 'bg-sidebar text-sidebar-primary'
+                    ? 'bg-sidebar-active text-sidebar-active-foreground hover:bg-sidebar-active hover:text-sidebar-active-foreground'
                     : 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
                 }`}
               >
@@ -963,7 +953,7 @@ export function SidebarBrowser({
                 {isSelected && (
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-0 bottom-0 h-0.5 bg-sidebar-primary"
+                    className="absolute inset-x-0 bottom-0 h-0.5 bg-sidebar-active-foreground"
                   />
                 )}
               </Button>
@@ -1014,8 +1004,8 @@ export function SidebarBrowser({
                       onClick={() => onSwitchSource(source.id)}
                       className={`h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs font-normal ${
                         active
-                          ? 'bg-accent text-accent-foreground'
-                          : 'text-muted-foreground hover:bg-sidebar-accent hover:text-foreground'
+                          ? 'bg-sidebar-active text-sidebar-active-foreground hover:bg-sidebar-active hover:text-sidebar-active-foreground'
+                          : 'text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground'
                       }`}
                     >
                       <span className="flex min-w-0 items-center gap-1.5">
@@ -1025,7 +1015,13 @@ export function SidebarBrowser({
                         />
                         <span className="truncate font-medium">{label}</span>
                       </span>
-                      <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-muted-foreground/70">
+                      <span
+                        className={`flex shrink-0 items-center gap-1 font-mono text-[10px] ${
+                          active
+                            ? 'text-sidebar-active-foreground/70'
+                            : 'text-sidebar-foreground/60'
+                        }`}
+                      >
                         {source.available === false ? 'offline' : active ? visibleChats.length : kindLabel}
                       </span>
                     </Button>
@@ -1041,7 +1037,7 @@ export function SidebarBrowser({
 
                 return (
                   <div key={prov.source}>
-                    <div className="group/folder flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-foreground">
+                    <div className="group/folder flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground">
                       <Button
                         type="button"
                         variant="ghost"
@@ -1077,7 +1073,7 @@ export function SidebarBrowser({
                     </div>
 
                     {provOpen && (
-                      <div className="ml-3 space-y-0.5 border-l border-border pl-[7px]">
+                      <div className="ml-3 space-y-0.5 border-l border-sidebar-border pl-[7px]">
                         {creatingProject?.parentKey === provKey &&
                           renderCreateProjectInput()}
                         {prov.projects.map((proj) =>
@@ -1136,10 +1132,10 @@ export function SidebarBrowser({
                       setDropTarget(null);
                     }}
                     className={`rounded-md ${
-                      isDropping ? 'bg-accent/70' : ''
+                      isDropping ? 'bg-sidebar-active/25' : ''
                     }`}
                   >
-                    <div className="group/folder flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-foreground">
+                    <div className="group/folder flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground">
                       <Button
                         type="button"
                         variant="ghost"
@@ -1152,7 +1148,7 @@ export function SidebarBrowser({
                         ) : (
                           <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                         )}
-                        <Hash className="h-3 w-3 shrink-0 text-primary" />
+                        <Hash className="h-3 w-3 shrink-0 text-sidebar-foreground" />
                         <span className="truncate font-mono">{group.tag}</span>
                       </Button>
                       <div className="flex items-center gap-1">
@@ -1161,7 +1157,7 @@ export function SidebarBrowser({
                           variant="ghost"
                           size="xs"
                           onClick={() => onFilterByTag(group.tag)}
-                          className="h-auto rounded px-1 py-0 text-[10px] font-normal text-primary opacity-0 hover:bg-transparent hover:underline group-hover/folder:opacity-100"
+                          className="h-auto rounded px-1 py-0 text-[10px] font-normal text-sidebar-foreground opacity-0 hover:bg-transparent hover:underline group-hover/folder:opacity-100"
                         >
                           Filter
                         </Button>
@@ -1178,7 +1174,7 @@ export function SidebarBrowser({
                     </div>
 
                     {tagOpen && (
-                      <div className="ml-4 space-y-0.5 border-l border-border pl-2">
+                      <div className="ml-4 space-y-0.5 border-l border-sidebar-border pl-2">
                         {group.chats.map((chat) => (
                           <SidebarChatRow
                             {...chatRowCommon}
@@ -1213,13 +1209,13 @@ export function SidebarBrowser({
                       size="xs"
                       onClick={() => onApplySmartList(list)}
                       data-testid={`pinned-smart-${list.smart_id}`}
-                      className="h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium text-foreground hover:bg-sidebar-accent"
+                      className="h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                     >
                       <span className="flex min-w-0 items-center gap-2">
-                        <Filter className="h-3.5 w-3.5 shrink-0 text-primary" />
+                        <Filter className="h-3.5 w-3.5 shrink-0 text-sidebar-foreground" />
                         <span className="truncate">{list.name}</span>
                       </span>
-                      <span className="font-mono text-[10px] tabular-nums text-muted-foreground/70">
+                      <span className="font-mono text-[10px] tabular-nums text-sidebar-foreground/60">
                         {count}
                       </span>
                     </Button>
@@ -1248,7 +1244,7 @@ export function SidebarBrowser({
                         variant="ghost"
                         size="xs"
                         onClick={() => toggleCollapse(listKey)}
-                        className="h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+                        className="h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
                           {listOpen ? (
@@ -1257,21 +1253,21 @@ export function SidebarBrowser({
                             <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                           )}
                           {list.pinned ? (
-                            <Pin className="h-3 w-3 shrink-0 text-primary" />
+                            <Pin className="h-3 w-3 shrink-0 text-sidebar-foreground" />
                           ) : (
                             <Bookmark className="h-3 w-3 shrink-0" />
                           )}
                           <span className="truncate">{list.name}</span>
                         </span>
-                        <span className="font-mono text-[10px] tabular-nums text-muted-foreground/70">
+                        <span className="font-mono text-[10px] tabular-nums text-sidebar-foreground/60">
                           {list.items.length}
                         </span>
                       </Button>
 
                       {listOpen && (
-                        <div className="ml-4 space-y-0.5 border-l border-border pl-2">
+                        <div className="ml-4 space-y-0.5 border-l border-sidebar-border pl-2">
                           {list.items.length === 0 ? (
-                            <div className="px-2 py-1 text-[11px] text-muted-foreground/70">
+                            <div className="px-2 py-1 text-[11px] text-sidebar-foreground/60">
                               Empty list
                             </div>
                           ) : (
@@ -1284,12 +1280,12 @@ export function SidebarBrowser({
                                 onClick={() =>
                                   onOpenChat(item.chat_id, item.message_id)
                                 }
-                                className="h-auto w-full justify-start gap-2 rounded-md px-2 py-1 text-left text-xs font-normal text-foreground hover:bg-sidebar-accent"
+                                className="h-auto w-full justify-start gap-2 rounded-md px-2 py-1 text-left text-xs font-normal text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                               >
                                 {item.kind === 'message' ? (
-                                  <MessageSquare className="h-3 w-3 shrink-0 text-primary" />
+                                  <MessageSquare className="h-3 w-3 shrink-0 text-sidebar-foreground" />
                                 ) : (
-                                  <Circle className="h-2 w-2 shrink-0 text-muted-foreground/70" />
+                                  <Circle className="h-2 w-2 shrink-0 text-sidebar-foreground/60" />
                                 )}
                                 <span className="truncate">{item.label}</span>
                               </Button>
@@ -1316,7 +1312,7 @@ export function SidebarBrowser({
           data-testid="nav-settings"
           className={`h-auto flex-1 justify-start gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium ${
             activeScreen === 'settings'
-              ? 'bg-accent text-accent-foreground'
+              ? 'bg-sidebar-active text-sidebar-active-foreground hover:bg-sidebar-active hover:text-sidebar-active-foreground'
               : 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
           }`}
         >
@@ -1330,7 +1326,7 @@ export function SidebarBrowser({
           onClick={onOpenCommandPalette}
           data-testid="nav-command-palette"
           aria-label="Open command palette"
-          className="h-8 gap-1 px-2 font-mono text-[10px] text-sidebar-foreground/60"
+          className="h-8 gap-1 border-sidebar-border bg-transparent px-2 font-mono text-[10px] text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground"
         >
           <Command className="h-3 w-3" />
           <span>K</span>

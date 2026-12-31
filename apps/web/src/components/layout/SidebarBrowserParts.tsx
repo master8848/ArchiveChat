@@ -94,7 +94,7 @@ export function SectionActionsMenu({
 }) {
   const [open, setOpen] = useState(false);
   const itemClass =
-    'h-auto w-full justify-start gap-2 whitespace-normal rounded-lg px-2.5 py-1.5 text-left text-xs font-normal leading-snug text-foreground hover:bg-sidebar-accent';
+    'h-auto w-full justify-start gap-2 whitespace-normal rounded-lg px-2.5 py-1.5 text-left text-xs font-normal leading-snug text-foreground hover:bg-accent';
   return (
     <div className="flex shrink-0 items-center gap-0.5">
       <Button
@@ -107,7 +107,7 @@ export function SectionActionsMenu({
         }}
         aria-label={`Collapse all in ${label}`}
         data-testid="sidebar-collapse-all"
-        className="h-5 w-5 rounded p-0 text-muted-foreground/70 hover:bg-muted hover:text-foreground"
+        className="h-5 w-5 rounded p-0 text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground"
       >
         <ChevronsDownUp className="h-3.5 w-3.5" />
       </Button>
@@ -120,8 +120,8 @@ export function SectionActionsMenu({
               size="icon-xs"
               aria-label={`Section actions for ${label}`}
               data-testid="sidebar-section-actions"
-              className={`h-5 w-5 rounded p-0 text-muted-foreground/70 hover:bg-muted hover:text-foreground ${
-                open ? 'bg-muted opacity-100' : ''
+              className={`h-5 w-5 rounded p-0 text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground ${
+                open ? 'bg-sidebar-accent opacity-100' : ''
               }`}
             />
           }
@@ -346,8 +346,8 @@ export function SidebarChatRow(props: {
         }}
         className={`group/chat flex w-full items-center gap-1 rounded-md pr-1 transition-colors ${
           active
-            ? 'bg-accent text-accent-foreground font-medium'
-            : 'text-foreground hover:bg-sidebar-accent'
+            ? 'bg-sidebar-active text-sidebar-active-foreground font-medium'
+            : 'text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
         }`}
       >
         {isRenaming ? (
@@ -363,7 +363,7 @@ export function SidebarChatRow(props: {
             }}
             aria-label="Rename chat"
             data-testid="sidebar-chat-rename-input"
-            className="my-0.5 h-7 w-full bg-background px-2 py-1 text-[13px]"
+            className="my-0.5 h-7 w-full bg-background px-2 py-1 text-[13px] text-foreground"
           />
         ) : (
           <>
@@ -398,7 +398,7 @@ export function SidebarChatRow(props: {
                 aria-label={`Actions for ${chat.title}`}
                 aria-haspopup="menu"
                 data-testid="sidebar-chat-actions"
-                className={`rounded p-1 text-current hover:bg-muted/60 ${
+                className={`rounded p-1 text-current hover:bg-sidebar-accent ${
                   menuOpen
                     ? 'opacity-100'
                     : 'opacity-60 group-hover/chat:opacity-100'
@@ -474,7 +474,7 @@ export function FolderActionsMenu(props: {
       />
     );
     const menuItemClass =
-      'h-auto w-full justify-start gap-2 whitespace-normal break-words rounded-lg px-2.5 py-1.5 text-left text-xs font-normal leading-snug text-foreground hover:bg-sidebar-accent';
+      'h-auto w-full justify-start gap-2 whitespace-normal break-words rounded-lg px-2.5 py-1.5 text-left text-xs font-normal leading-snug text-foreground hover:bg-accent';
     return (
       <Popover
         open={isOpen}
@@ -496,9 +496,9 @@ export function FolderActionsMenu(props: {
               size="icon-xs"
               onClick={(e) => e.stopPropagation()}
               aria-label={`Folder actions for ${scope.label}`}
-              className={`h-5 w-5 rounded p-0 text-muted-foreground/70 hover:bg-muted hover:text-foreground ${
+              className={`h-5 w-5 rounded p-0 text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground ${
                 isOpen
-                  ? 'bg-muted opacity-100'
+                  ? 'bg-sidebar-accent opacity-100'
                   : 'opacity-0 group-hover/folder:opacity-100'
               }`}
             />
@@ -531,7 +531,7 @@ export function FolderActionsMenu(props: {
                     variant="ghost"
                     size="xs"
                     onClick={() => setCustomizeKey(null)}
-                    className="h-auto shrink-0 rounded px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+                    className="h-auto shrink-0 rounded px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
                     Back
                   </Button>
@@ -554,7 +554,7 @@ export function FolderActionsMenu(props: {
                           className={`flex h-8 w-8 items-center justify-center rounded-md border transition-colors ${
                             selected
                               ? 'border-primary bg-accent text-accent-foreground'
-                              : 'border-border text-muted-foreground hover:bg-sidebar-accent hover:text-foreground'
+                              : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground'
                           }`}
                         >
                           <FolderIcon name={iconDef.id} className="h-4 w-4" />
@@ -606,7 +606,7 @@ export function FolderActionsMenu(props: {
                       variant="ghost"
                       size="xs"
                       onClick={() => resetFolderPref(folderKey)}
-                      className="h-auto rounded px-2 py-1 text-[10px] font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+                      className="h-auto rounded px-2 py-1 text-[10px] font-normal text-muted-foreground hover:bg-accent hover:text-foreground"
                     >
                       Reset
                     </Button>

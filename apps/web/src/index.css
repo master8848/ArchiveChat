@@ -33,14 +33,17 @@
   --border: var(--cv-border);
   --input: var(--cv-border-strong);
   --ring: var(--cv-accent);
-  --sidebar: var(--cv-sidebar);
-  --sidebar-foreground: var(--cv-ink);
-  --sidebar-primary: var(--cv-accent);
-  --sidebar-primary-foreground: var(--cv-on-accent);
-  --sidebar-accent: var(--cv-surface-tonal);
-  --sidebar-accent-foreground: var(--cv-ink);
-  --sidebar-border: var(--cv-sidebar-border);
-  --sidebar-ring: var(--cv-accent);
+  --sidebar: var(--cv-accent);
+  --sidebar-foreground: var(--cv-on-accent);
+  --sidebar-primary: var(--cv-on-accent);
+  --sidebar-primary-foreground: var(--cv-accent);
+  --sidebar-accent: color-mix(in srgb, var(--cv-accent) 88%, var(--cv-on-accent));
+  --sidebar-accent-foreground: var(--cv-on-accent);
+  --sidebar-active: var(--cv-on-accent);
+  --sidebar-active-foreground: var(--cv-accent);
+  --sidebar-border: color-mix(in srgb, var(--cv-on-accent) 20%, transparent);
+  --sidebar-divider: var(--cv-accent-hover);
+  --sidebar-ring: var(--cv-on-accent);
 
   /* Theme layer: Slate (GitHub) light. Neutral surfaces only. */
   --cv-canvas: #f6f8fa;
@@ -388,10 +391,13 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-active-foreground: var(--sidebar-active-foreground);
+  --color-sidebar-active: var(--sidebar-active);
   --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar: var(--sidebar);
+  --color-sidebar-divider: var(--sidebar-divider);
 }
 
 @layer base {

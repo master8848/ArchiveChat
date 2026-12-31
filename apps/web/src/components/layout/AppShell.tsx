@@ -32,7 +32,7 @@ export function AppShell() {
         activeScreen={c.activeScreen}
         selectedChatId={c.selectedChatId}
         sidebarTab={c.sidebarTab}
-        onChangeSidebarTab={c.setSidebarTab}
+        onChangeSidebarTab={c.handleChangeSidebarTab}
         drawerExpanded={c.drawerExpanded}
         onToggleDrawer={() => c.setDrawerExpanded((v: boolean) => !v)}
         railSide={c.railSide}

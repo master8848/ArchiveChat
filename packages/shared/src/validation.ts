@@ -30,10 +30,43 @@ export const settingsTabSchema = Type.Union([
   Type.Literal("storage"),
   Type.Literal("export"),
 ]);
+export const workspaceSidebarTabValues = ["sources", "tags", "lists"] as const;
+export const workspaceSidebarTabSchema = Type.Union([
+  Type.Literal("sources"),
+  Type.Literal("tags"),
+  Type.Literal("lists"),
+]);
 export const settingsSearchSchema = Type.Object({
   tab: Type.Optional(settingsTabSchema),
+  sidebarTab: Type.Optional(workspaceSidebarTabSchema),
 });
 export type SettingsSearch = Static<typeof settingsSearchSchema>;
+
+export const workspaceSearchSchema = Type.Object({
+  tab: Type.Optional(Type.String({ minLength: 1 })),
+  q: Type.Optional(Type.String()),
+  filters: Type.Optional(Type.String()),
+  match: Type.Optional(
+    Type.Union([Type.Literal("all"), Type.Literal("any")]),
+  ),
+  scope: Type.Optional(
+    Type.Union([Type.Literal("title"), Type.Literal("all")]),
+  ),
+  role: Type.Optional(
+    Type.Union([
+      Type.Literal("all"),
+      Type.Literal("user"),
+      Type.Literal("assistant"),
+      Type.Literal("tools"),
+    ]),
+  ),
+});
+export type WorkspaceSearch = Static<typeof workspaceSearchSchema>;
+
+export const workspaceChatSearchSchema = Type.Object({
+  message: Type.Optional(Type.String({ minLength: 1 })),
+});
+export type WorkspaceChatSearch = Static<typeof workspaceChatSearchSchema>;
 
 export const importTabValues = ["import", "jobs"] as const;
 export const importTabSchema = Type.Union([

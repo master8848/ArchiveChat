@@ -9,8 +9,8 @@
  *   ordering (lists/import/search), the resolved active search tab and its
  *   filter setters, and the search focus counter.
  * - Builds the derived `openTabs` list and `activeTabId`, keeps lists/import
- *   page tabs present when those screens are active, and ensures a search tab
- *   exists when viewing chats.
+ *   page tabs present when those screens are active, and synchronizes the
+ *   active search tab/filter state with the workspace URL.
  * - Navigation helpers: ensure/open chat tab, open all chats/search, activate
  *   or duplicate tabs, close one/many/other/left/right tabs with sensible
  *   fallback activation, and the global workspace-tab keyboard shortcut
@@ -29,8 +29,10 @@ import type {
   SearchRole,
   SearchScope,
   SearchTabState,
+  SidebarTabId,
   TagMatchMode,
   WorkspaceTab,
+  WorkspaceViewer,
 } from '../types/vault';
 import {
   resolveWorkspaceTabShortcut,
@@ -47,45 +49,188 @@ import {
   readStoredOpenTabs,
   type SearchTabEntry,
 } from './app-controller-helpers';
+import {
+  SEARCH_DEBOUNCE_MS,
+} from '../utils/debounce';
+import {
+  buildWorkspaceSearch,
+  parseWorkspaceSearchRouteKey,
+  searchTabSequence,
+  searchTabTitle,
+  workspaceSearchRouteKey,
+  workspaceSearchStateKey,
+} from '../routes/workspace';
 
 export function useWorkspaceTabs({
   activeScreen,
+  sidebarTab,
+  viewer,
   selectedChatId,
+  routeSearchKey,
   chats,
   vaultLoading,
 }: {
   activeScreen: ScreenId;
+  sidebarTab: SidebarTabId;
+  viewer: WorkspaceViewer | null;
   selectedChatId: string | null;
+  routeSearchKey: string | null;
   chats: Chat[];
   vaultLoading: boolean;
 }) {
   const navigate = useNavigate();
 
+  const parsedRouteSearch = useMemo(
+    () => parseWorkspaceSearchRouteKey(routeSearchKey, SEARCH_TAB_ID),
+    [routeSearchKey],
+  );
+  const routeTabId = parsedRouteSearch.tabId;
+  const routeSearchState = parsedRouteSearch.state;
+
+  const initialRouteRef = useRef<{ tabId: string; state: SearchTabState } | null>(
+    null,
+  );
+  if (initialRouteRef.current === null) {
+    initialRouteRef.current =
+      viewer === 'search'
+        ? { tabId: routeTabId, state: cloneSearchState(routeSearchState) }
+        : { tabId: SEARCH_TAB_ID, state: createDefaultSearchState() };
+  }
+  const initialRoute = initialRouteRef.current;
+
   const [openTabIds, setOpenTabIds] = useState<string[]>(readStoredOpenTabs);
 
   // Workspace page tabs: each Search tab owns an independent filter state.
-  const [searchTabs, setSearchTabs] = useState<Record<string, SearchTabEntry>>(() => ({
-    [SEARCH_TAB_ID]: {
-      id: SEARCH_TAB_ID,
-      title: 'Search',
-      state: createDefaultSearchState(),
-    },
-  }));
-  const [pageTabOrder, setPageTabOrder] = useState<string[]>([SEARCH_TAB_ID]);
-  const [activeSearchTabId, setActiveSearchTabId] = useState<string>(SEARCH_TAB_ID);
-  const searchTabSeqRef = useRef(2);
+  const [searchTabs, setSearchTabs] = useState<Record<string, SearchTabEntry>>(() => {
+    const base: Record<string, SearchTabEntry> = {
+      [SEARCH_TAB_ID]: {
+        id: SEARCH_TAB_ID,
+        title: 'Search',
+        state:
+          initialRoute.tabId === SEARCH_TAB_ID
+            ? cloneSearchState(initialRoute.state)
+            : createDefaultSearchState(),
+      },
+    };
+    if (initialRoute.tabId !== SEARCH_TAB_ID) {
+      base[initialRoute.tabId] = {
+        id: initialRoute.tabId,
+        title: searchTabTitle(initialRoute.tabId, SEARCH_TAB_ID),
+        state: cloneSearchState(initialRoute.state),
+      };
+    }
+    return base;
+  });
+  const [pageTabOrder, setPageTabOrder] = useState<string[]>(() =>
+    initialRoute.tabId !== SEARCH_TAB_ID
+      ? [SEARCH_TAB_ID, initialRoute.tabId]
+      : [SEARCH_TAB_ID],
+  );
+  const [activeSearchTabId, setActiveSearchTabId] = useState<string>(
+    initialRoute.tabId,
+  );
+  const searchTabSeqRef = useRef(
+    Math.max(2, (searchTabSequence(initialRoute.tabId) ?? 1) + 1),
+  );
+  const searchUrlTimerRef = useRef<number | null>(null);
   const searchTabIdsInOrder = pageTabOrder.filter((id) => Boolean(searchTabs[id]));
-  const resolvedActiveSearchTabId = searchTabs[activeSearchTabId]
+  const fallbackActiveSearchTabId = searchTabs[activeSearchTabId]
     ? activeSearchTabId
-    : searchTabIdsInOrder[0] ?? null;
-  const activeSearchState = resolvedActiveSearchTabId
-    ? searchTabs[resolvedActiveSearchTabId]?.state ?? EMPTY_SEARCH_STATE
-    : EMPTY_SEARCH_STATE;
+    : (searchTabIdsInOrder[0] ?? null);
+  const resolvedActiveSearchTabId =
+    viewer === 'search' ? routeTabId : fallbackActiveSearchTabId;
+  const activeSearchEntry = resolvedActiveSearchTabId
+    ? searchTabs[resolvedActiveSearchTabId]
+    : null;
+  const activeSearchState =
+    activeSearchEntry?.state ??
+    (viewer === 'search' ? routeSearchState : EMPTY_SEARCH_STATE);
   const filterTokens = activeSearchState.tokens;
   const filterFreeText = activeSearchState.freeText;
   const filterTagMatchMode = activeSearchState.tagMatchMode;
   const searchScope = activeSearchState.searchScope;
   const searchRole = activeSearchState.searchRole;
+
+  const cancelPendingSearchUrlSync = () => {
+    if (searchUrlTimerRef.current !== null) {
+      window.clearTimeout(searchUrlTimerRef.current);
+      searchUrlTimerRef.current = null;
+    }
+  };
+
+  // URL -> tab state. The URL is the source of truth for the active search
+  // tab and its committed filter snapshot. Deep links and history navigation
+  // restore the matching search tab before any UI reads it.
+  useEffect(() => {
+    if (viewer !== 'search') return;
+    const id = routeTabId;
+    setActiveSearchTabId(id);
+    const seq = searchTabSequence(id);
+    if (seq !== null && seq >= searchTabSeqRef.current) {
+      searchTabSeqRef.current = seq + 1;
+    }
+    setSearchTabs((prev) => {
+      const existing = prev[id];
+      if (existing) {
+        if (
+          workspaceSearchStateKey(existing.state) ===
+          workspaceSearchStateKey(routeSearchState)
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [id]: { ...existing, state: cloneSearchState(routeSearchState) },
+        };
+      }
+      return {
+        ...prev,
+        [id]: {
+          id,
+          title: searchTabTitle(id, SEARCH_TAB_ID),
+          state: cloneSearchState(routeSearchState),
+        },
+      };
+    });
+    setPageTabOrder((prev) => (prev.includes(id) ? prev : [...prev, id]));
+  }, [viewer, routeTabId, routeSearchKey, routeSearchState]);
+
+  // Tab state -> URL. Debounced so typing in the filter box does not trigger
+  // a router transition per keystroke, and cleanup cancels pending writes when
+  // the user leaves the search viewer.
+  useEffect(() => {
+    cancelPendingSearchUrlSync();
+    if (viewer !== 'search') return;
+    const tabId = resolvedActiveSearchTabId ?? SEARCH_TAB_ID;
+    const desiredKey = workspaceSearchRouteKey(
+      tabId === SEARCH_TAB_ID ? null : tabId,
+      activeSearchState,
+    );
+    if (routeSearchKey === desiredKey) return;
+    const timer = window.setTimeout(() => {
+      searchUrlTimerRef.current = null;
+      void navigate({
+        to: '/app/$sidebarTab/viewer/search',
+        params: { sidebarTab },
+        search: buildWorkspaceSearch(tabId, activeSearchState, SEARCH_TAB_ID),
+        replace: true,
+      });
+    }, SEARCH_DEBOUNCE_MS);
+    searchUrlTimerRef.current = timer;
+    return () => {
+      if (searchUrlTimerRef.current === timer) {
+        window.clearTimeout(timer);
+        searchUrlTimerRef.current = null;
+      }
+    };
+  }, [
+    viewer,
+    sidebarTab,
+    resolvedActiveSearchTabId,
+    routeSearchKey,
+    activeSearchState,
+    navigate,
+  ]);
 
   const updateActiveSearchState = (patch: Partial<SearchTabState>) => {
     const targetId = resolvedActiveSearchTabId ?? SEARCH_TAB_ID;
@@ -96,25 +241,36 @@ export function useWorkspaceTabs({
           ...prev,
           [targetId]: {
             id: targetId,
-            title: 'Search',
-            state: { ...createDefaultSearchState(), ...patch },
+            title: searchTabTitle(targetId, SEARCH_TAB_ID),
+            state: {
+              ...(viewer === 'search'
+                ? routeSearchState
+                : createDefaultSearchState()),
+              ...patch,
+            },
           },
         };
       }
       return {
         ...prev,
-        [targetId]: { ...existing, state: { ...existing.state, ...patch } },
+        [targetId]: {
+          ...existing,
+          state: { ...existing.state, ...patch },
+        },
       };
     });
-    if (!resolvedActiveSearchTabId) {
-      setPageTabOrder((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
+    if (!searchTabs[targetId]) {
+      setPageTabOrder((prev) =>
+        prev.includes(targetId) ? prev : [...prev, targetId],
+      );
       setActiveSearchTabId(targetId);
     }
   };
 
   const setFilterTokens = (next: ParsedFilterToken[]) =>
     updateActiveSearchState({ tokens: next });
-  const setFilterFreeText = (next: string) => updateActiveSearchState({ freeText: next });
+  const setFilterFreeText = (next: string) =>
+    updateActiveSearchState({ freeText: next });
   const setFilterTagMatchMode = (next: TagMatchMode) =>
     updateActiveSearchState({ tagMatchMode: next });
   const setSearchScope = (next: SearchScope) =>
@@ -180,11 +336,12 @@ export function useWorkspaceTabs({
   }, [pageTabOrder, searchTabs, openTabIds, chats]);
 
   const activeTabId = useMemo<string | null>(() => {
-    if (activeScreen === 'lists') return LISTS_TAB_ID;
-    if (activeScreen === 'import') return IMPORT_TAB_ID;
-    if (activeScreen === 'chats') return selectedChatId ?? resolvedActiveSearchTabId;
+    if (viewer === 'lists') return LISTS_TAB_ID;
+    if (viewer === 'import') return IMPORT_TAB_ID;
+    if (viewer === 'search') return resolvedActiveSearchTabId;
+    if (viewer === 'chat') return selectedChatId;
     return null;
-  }, [activeScreen, selectedChatId, resolvedActiveSearchTabId]);
+  }, [viewer, selectedChatId, resolvedActiveSearchTabId]);
 
   useEffect(() => {
     if (activeScreen === 'lists') {
@@ -198,23 +355,6 @@ export function useWorkspaceTabs({
     }
   }, [activeScreen]);
 
-  useEffect(() => {
-    if (activeScreen !== 'chats' || selectedChatId) return;
-    if (resolvedActiveSearchTabId) return;
-    setSearchTabs((prev) => ({
-      ...prev,
-      [SEARCH_TAB_ID]: {
-        id: SEARCH_TAB_ID,
-        title: 'Search',
-        state: createDefaultSearchState(),
-      },
-    }));
-    setPageTabOrder((prev) =>
-      prev.includes(SEARCH_TAB_ID) ? prev : [SEARCH_TAB_ID, ...prev]
-    );
-    setActiveSearchTabId(SEARCH_TAB_ID);
-  }, [activeScreen, selectedChatId, resolvedActiveSearchTabId]);
-
   const ensureTabOpen = (chatId: string) => {
     setOpenTabIds((prev) =>
       prev.includes(chatId) ? prev : [...prev, chatId]
@@ -222,71 +362,93 @@ export function useWorkspaceTabs({
   };
 
   const openChatInReader = (chatId: string, messageId?: string) => {
+    cancelPendingSearchUrlSync();
     ensureTabOpen(chatId);
     void navigate({
-      to: '/chats/$chatId',
-      params: { chatId },
+      to: '/app/$sidebarTab/viewer/chat/$chatId',
+      params: { sidebarTab, chatId },
       search: messageId ? { message: messageId } : {},
     });
   };
 
-
   const openAllChats = (focusSearch = false) => {
-    if (resolvedActiveSearchTabId) {
-      setActiveSearchTabId(resolvedActiveSearchTabId);
-    } else {
+    cancelPendingSearchUrlSync();
+    const tabId = resolvedActiveSearchTabId ?? SEARCH_TAB_ID;
+    const state = activeSearchEntry?.state ?? activeSearchState;
+    if (!searchTabs[tabId]) {
       setSearchTabs((prev) => ({
         ...prev,
-        [SEARCH_TAB_ID]: {
-          id: SEARCH_TAB_ID,
-          title: 'Search',
-          state: createDefaultSearchState(),
+        [tabId]: {
+          id: tabId,
+          title: searchTabTitle(tabId, SEARCH_TAB_ID),
+          state: cloneSearchState(state),
         },
       }));
-      setPageTabOrder((prev) =>
-        prev.includes(SEARCH_TAB_ID) ? prev : [SEARCH_TAB_ID, ...prev]
-      );
-      setActiveSearchTabId(SEARCH_TAB_ID);
     }
-    void navigate({ to: '/chats', search: {} });
+    setPageTabOrder((prev) =>
+      prev.includes(tabId) ? prev : [SEARCH_TAB_ID, ...prev.filter((id) => id !== tabId)]
+    );
+    setActiveSearchTabId(tabId);
+    void navigate({
+      to: '/app/$sidebarTab/viewer/search',
+      params: { sidebarTab },
+      search: buildWorkspaceSearch(tabId, state, SEARCH_TAB_ID),
+    });
     if (focusSearch) setFocusSearchToken((t) => t + 1);
   };
 
   const handleActivateTab = (tabId: string) => {
     if (tabId === activeTabId) return;
+    cancelPendingSearchUrlSync();
     if (tabId === LISTS_TAB_ID) {
       setPageTabOrder((prev) =>
         prev.includes(LISTS_TAB_ID) ? prev : [...prev, LISTS_TAB_ID]
       );
-      void navigate({ to: '/lists' });
+      void navigate({
+        to: '/app/$sidebarTab/viewer/lists',
+        params: { sidebarTab },
+      });
       return;
     }
     if (tabId === IMPORT_TAB_ID) {
       setPageTabOrder((prev) =>
         prev.includes(IMPORT_TAB_ID) ? prev : [...prev, IMPORT_TAB_ID]
       );
-      void navigate({ to: '/import' });
+      void navigate({
+        to: '/app/$sidebarTab/viewer/import',
+        params: { sidebarTab },
+      });
       return;
     }
     if (searchTabs[tabId]) {
       setActiveSearchTabId(tabId);
-      void navigate({ to: '/chats', search: {} });
+      const state = searchTabs[tabId]?.state ?? createDefaultSearchState();
+      void navigate({
+        to: '/app/$sidebarTab/viewer/search',
+        params: { sidebarTab },
+        search: buildWorkspaceSearch(tabId, state, SEARCH_TAB_ID),
+      });
       return;
     }
-    void navigate({ to: '/chats/$chatId', params: { chatId: tabId }, search: {} });
+    void navigate({
+      to: '/app/$sidebarTab/viewer/chat/$chatId',
+      params: { sidebarTab, chatId: tabId },
+    });
   };
 
   const handleDuplicateTab = (tabId: string) => {
     const entry = searchTabs[tabId];
     if (!entry) return;
+    cancelPendingSearchUrlSync();
     const seq = searchTabSeqRef.current++;
     const newId = `${SEARCH_TAB_ID}-${seq}`;
+    const newState = cloneSearchState(entry.state);
     setSearchTabs((prev) => ({
       ...prev,
       [newId]: {
         id: newId,
-        title: `Search ${seq}`,
-        state: cloneSearchState(entry.state),
+        title: searchTabTitle(newId, SEARCH_TAB_ID),
+        state: newState,
       },
     }));
     setPageTabOrder((prev) => {
@@ -295,7 +457,11 @@ export function useWorkspaceTabs({
       return [...prev.slice(0, sourceIndex + 1), newId, ...prev.slice(sourceIndex + 1)];
     });
     setActiveSearchTabId(newId);
-    void navigate({ to: '/chats', search: {} });
+    void navigate({
+      to: '/app/$sidebarTab/viewer/search',
+      params: { sidebarTab },
+      search: buildWorkspaceSearch(newId, newState, SEARCH_TAB_ID),
+    });
   };
 
   const closeTabs = (tabIds: string[], fallbackTabId?: string | null) => {
@@ -329,7 +495,14 @@ export function useWorkspaceTabs({
       setOpenTabIds((prev) => prev.filter((id) => !closeSet.has(id)));
     }
 
-    if (!activeTabId || !closeSet.has(activeTabId)) return;
+    if (!activeTabId || !closeSet.has(activeTabId)) {
+      if (activeSearchTabId && closeSet.has(activeSearchTabId)) {
+        const remainingSearchId =
+          Object.keys(searchTabs).find((id) => !closeSet.has(id)) ?? null;
+        setActiveSearchTabId(remainingSearchId ?? SEARCH_TAB_ID);
+      }
+      return;
+    }
 
     const remaining = tabs.filter((tab) => !closeSet.has(workspaceTabId(tab)));
     const index = tabs.findIndex((tab) => workspaceTabId(tab) === activeTabId);
@@ -346,22 +519,28 @@ export function useWorkspaceTabs({
     const remainingSearchId =
       Object.keys(searchTabs).find((id) => !closeSet.has(id)) ?? null;
     if (!remainingSearchId) {
+      const defaultState = createDefaultSearchState();
       setSearchTabs((prev) => ({
         ...prev,
         [SEARCH_TAB_ID]: {
           id: SEARCH_TAB_ID,
           title: 'Search',
-          state: createDefaultSearchState(),
+          state: defaultState,
         },
       }));
       setPageTabOrder((prev) =>
         prev.includes(SEARCH_TAB_ID) ? prev : [SEARCH_TAB_ID, ...prev]
       );
       setActiveSearchTabId(SEARCH_TAB_ID);
-    } else {
-      setActiveSearchTabId(remainingSearchId);
+      cancelPendingSearchUrlSync();
+      void navigate({
+        to: '/app/$sidebarTab/viewer/search',
+        params: { sidebarTab },
+        search: {},
+      });
+      return;
     }
-    void navigate({ to: '/chats', search: {} });
+    handleActivateTab(remainingSearchId);
   };
 
   const closeTab = (tabId: string) => {

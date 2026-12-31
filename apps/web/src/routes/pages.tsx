@@ -1,5 +1,5 @@
 import { AlertTriangle, Loader2 } from 'lucide-react';
-import { useNavigate, useSearch } from '@tanstack/react-router';
+import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { ChatsWorkspaceScreen } from '../components/screens/ChatsWorkspaceScreen';
 import { ListsScreen } from '../components/screens/ListsScreen';
 import { ImportScreen } from '../components/screens/ImportScreen';
@@ -154,13 +154,15 @@ export function ListsPage() {
 export function ImportPage() {
   const c = useAppController();
   const navigate = useNavigate();
-  const search = useSearch({ from: '/import' });
+  const { sidebarTab } = useParams({ from: '/app/$sidebarTab/viewer/import' });
+  const search = useSearch({ from: '/app/$sidebarTab/viewer/import' });
   return (
     <ImportScreen
       tab={search.tab ?? 'import'}
       onTabChange={(tab) =>
         void navigate({
-          to: '/import',
+          to: '/app/$sidebarTab/viewer/import',
+          params: { sidebarTab },
           search: tab === 'import' ? {} : { tab },
           replace: true,
         })

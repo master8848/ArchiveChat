@@ -4,6 +4,7 @@ export type { AccentColor, ThemePreset };
 
 export type ScreenId = 'chats' | 'lists' | 'import' | 'storage' | 'settings';
 export type SettingsTabId = 'general' | 'storage' | 'export';
+export type WorkspaceViewer = 'chat' | 'search' | 'import' | 'lists';
 export type SidebarGroupMode = 'provider' | 'tag';
 export type SidebarTabId = 'sources' | 'tags' | 'lists';
 export type SearchScope = 'title' | 'all';

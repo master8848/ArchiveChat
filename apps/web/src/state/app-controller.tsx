@@ -86,12 +86,22 @@ import {
   type CleanupClass,
   screenForPathname,
   SETTINGS_TABS,
+  SEARCH_TAB_ID,
   cleanupClassForPart,
   pruneClassesForClass,
   pruneClassLabel,
   LISTS_TAB_ID,
   IMPORT_TAB_ID,
 } from './app-controller-helpers';
+import {
+  buildWorkspaceSearch,
+  DEFAULT_SIDEBAR_TAB,
+  isSidebarTabId,
+  sidebarTabForPathname,
+  workspaceSearchKeyFromRoute,
+  workspaceViewerForPathname,
+} from '../routes/workspace';
+import type { WorkspaceSearch } from '../routes/search';
 import { useAppPreferences } from './useAppPreferences';
 import { useWorkspaceTabs } from './useWorkspaceTabs';
 import { useAppFeedback } from './useAppFeedback';
@@ -100,7 +110,7 @@ function useAppControllerState() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const location = useRouterState({ select: (s) => s.location });
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
   const selectedChatId = useRouterState({
     select: (s) => {
       const last = s.matches[s.matches.length - 1];
@@ -118,6 +128,7 @@ function useAppControllerState() {
   });
   const routeSettingsTab = useRouterState({
     select: (s) => {
+      if (s.location.pathname !== '/settings') return null;
       const last = s.matches[s.matches.length - 1];
       const tab = (last?.search as { tab?: unknown } | undefined)?.tab;
       return typeof tab === 'string' && (SETTINGS_TABS as string[]).includes(tab)
@@ -126,7 +137,42 @@ function useAppControllerState() {
     },
   });
 
-  const activeScreen = screenForPathname(location.pathname);
+  const sidebarTab = useRouterState({
+    select: (s) => {
+      const path = s.location.pathname;
+      const pathTab = sidebarTabForPathname(path);
+      if (pathTab) return pathTab;
+      if (path === '/settings') {
+        const last = s.matches[s.matches.length - 1];
+        const tab = (last?.search as { sidebarTab?: unknown } | undefined)?.sidebarTab;
+        if (isSidebarTabId(tab)) return tab;
+      }
+      return DEFAULT_SIDEBAR_TAB;
+    },
+  });
+  const routeSearchKey = useRouterState({
+    select: (s) => {
+      if (workspaceViewerForPathname(s.location.pathname) !== 'search') {
+        return null;
+      }
+      const last = s.matches[s.matches.length - 1];
+      const search = (last?.search ?? {}) as WorkspaceSearch;
+      return workspaceSearchKeyFromRoute(search);
+    },
+  });
+  const routeImportTab = useRouterState({
+    select: (s) => {
+      if (workspaceViewerForPathname(s.location.pathname) !== 'import') {
+        return null;
+      }
+      const last = s.matches[s.matches.length - 1];
+      const tab = (last?.search as { tab?: unknown } | undefined)?.tab;
+      return tab === 'jobs' || tab === 'import' ? tab : null;
+    },
+  });
+
+  const viewer = workspaceViewerForPathname(pathname);
+  const activeScreen = screenForPathname(pathname);
   const settingsTab: SettingsTabId = routeSettingsTab ?? 'general';
 
   const {
@@ -144,7 +190,6 @@ function useAppControllerState() {
     setChatLayout,
   } = useAppPreferences();
   const [drawerExpanded, setDrawerExpanded] = useState(true);
-  const [sidebarTab, setSidebarTab] = useState<SidebarTabId>('sources');
   const [openInspectorToken, setOpenInspectorToken] = useState(0);
   const [commandOpen, setCommandOpen] = useState(false);
 
@@ -220,6 +265,8 @@ function useAppControllerState() {
     setFilterTagMatchMode,
     setSearchScope,
     setSearchRole,
+    activeSearchState,
+    resolvedActiveSearchTabId,
     focusSearchToken,
     setFocusSearchToken,
     openTabs,
@@ -235,7 +282,10 @@ function useAppControllerState() {
     handleCloseOtherTabs,
   } = useWorkspaceTabs({
     activeScreen,
+    sidebarTab,
+    viewer,
     selectedChatId,
+    routeSearchKey,
     chats,
     vaultLoading: vault.loading,
   });
@@ -345,7 +395,12 @@ function useAppControllerState() {
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         setCommandOpen(false);
-        void navigate({ to: '/chats', search: {} });
+        const tabId = resolvedActiveSearchTabId ?? SEARCH_TAB_ID;
+        void navigate({
+          to: '/app/$sidebarTab/viewer/search',
+          params: { sidebarTab },
+          search: buildWorkspaceSearch(tabId, activeSearchState, SEARCH_TAB_ID),
+        });
         setFocusSearchToken((t) => t + 1);
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -354,11 +409,15 @@ function useAppControllerState() {
     };
     window.addEventListener('keydown', onGlobalKey);
     return () => window.removeEventListener('keydown', onGlobalKey);
-  }, [navigate]);
+  }, [navigate, sidebarTab, resolvedActiveSearchTabId, activeSearchState]);
 
   const handleOpenChatWithDetails = (chatId: string) => {
     ensureTabOpen(chatId);
-    void navigate({ to: '/chats/$chatId', params: { chatId }, search: {} });
+    void navigate({
+      to: '/app/$sidebarTab/viewer/chat/$chatId',
+      params: { sidebarTab, chatId },
+      search: {},
+    });
     setOpenInspectorToken((t) => t + 1);
   };
 
@@ -367,14 +426,24 @@ function useAppControllerState() {
     vault.setActiveSourceId(sourceId);
     setDetailCache({});
     setOpenTabIds([]);
-    if (selectedChatId) void navigate({ to: '/chats', search: {} });
+    if (selectedChatId) openAllChats(false);
     showSnackbar('Switched source');
   };
 
   const handleFilterByTag = (tag: string) => {
-    setFilterTokens([{ key: 'tag', value: tag }]);
+    const nextTokens = [{ key: 'tag' as const, value: tag }];
+    setFilterTokens(nextTokens);
     setFilterFreeText('');
-    void navigate({ to: '/chats', search: {} });
+    const tabId = resolvedActiveSearchTabId ?? SEARCH_TAB_ID;
+    void navigate({
+      to: '/app/$sidebarTab/viewer/search',
+      params: { sidebarTab },
+      search: buildWorkspaceSearch(
+        tabId,
+        { ...activeSearchState, tokens: nextTokens, freeText: '' },
+        SEARCH_TAB_ID,
+      ),
+    });
     setFocusSearchToken((t) => t + 1);
   };
 
@@ -465,7 +534,23 @@ function useAppControllerState() {
     setFilterTagMatchMode(list.tagMatchMode);
     setSearchScope('all');
     setSearchRole('all');
-    void navigate({ to: '/chats', search: {} });
+    const tabId = resolvedActiveSearchTabId ?? SEARCH_TAB_ID;
+    void navigate({
+      to: '/app/$sidebarTab/viewer/search',
+      params: { sidebarTab },
+      search: buildWorkspaceSearch(
+        tabId,
+        {
+          ...activeSearchState,
+          tokens: list.tokens,
+          freeText: list.freeText,
+          tagMatchMode: list.tagMatchMode,
+          searchScope: 'all',
+          searchRole: 'all',
+        },
+        SEARCH_TAB_ID,
+      ),
+    });
     setFocusSearchToken((t) => t + 1);
   };
 
@@ -496,33 +581,88 @@ function useAppControllerState() {
   };
 
   const setSettingsTab = (tab: SettingsTabId) => {
-    void navigate({ to: '/settings', search: { tab } });
+    void navigate({ to: '/settings', search: { tab, sidebarTab } });
   };
 
   const handleSelectScreen = (screen: ScreenId) => {
     if (screen === 'storage') {
-      void navigate({ to: '/settings', search: { tab: 'storage' } });
+      void navigate({ to: '/settings', search: { tab: 'storage', sidebarTab } });
       return;
     }
     if (screen === 'settings') {
-      void navigate({ to: '/settings', search: { tab: settingsTab } });
+      void navigate({ to: '/settings', search: { tab: settingsTab, sidebarTab } });
       return;
     }
     if (screen === 'lists') {
       setPageTabOrder((prev) =>
         prev.includes(LISTS_TAB_ID) ? prev : [...prev, LISTS_TAB_ID]
       );
-      void navigate({ to: '/lists' });
+      void navigate({
+        to: '/app/$sidebarTab/viewer/lists',
+        params: { sidebarTab: 'lists' },
+      });
       return;
     }
     if (screen === 'import') {
       setPageTabOrder((prev) =>
         prev.includes(IMPORT_TAB_ID) ? prev : [...prev, IMPORT_TAB_ID]
       );
-      void navigate({ to: '/import' });
+      void navigate({
+        to: '/app/$sidebarTab/viewer/import',
+        params: { sidebarTab },
+        search: {},
+      });
       return;
     }
     openAllChats(false);
+  };
+
+  const handleChangeSidebarTab = (nextTab: SidebarTabId) => {
+    if (nextTab === sidebarTab) return;
+    if (activeScreen === 'settings') {
+      void navigate({
+        to: '/settings',
+        search: { tab: settingsTab, sidebarTab: nextTab },
+        replace: true,
+      });
+      return;
+    }
+    if (viewer === 'chat' && selectedChatId) {
+      void navigate({
+        to: '/app/$sidebarTab/viewer/chat/$chatId',
+        params: { sidebarTab: nextTab, chatId: selectedChatId },
+        search: highlightMessageId ? { message: highlightMessageId } : {},
+        replace: true,
+      });
+      return;
+    }
+    if (viewer === 'import') {
+      void navigate({
+        to: '/app/$sidebarTab/viewer/import',
+        params: { sidebarTab: nextTab },
+        search: routeImportTab ? { tab: routeImportTab } : {},
+        replace: true,
+      });
+      return;
+    }
+    if (viewer === 'lists') {
+      void navigate({
+        to: '/app/$sidebarTab/viewer/lists',
+        params: { sidebarTab: nextTab },
+        replace: true,
+      });
+      return;
+    }
+    void navigate({
+      to: '/app/$sidebarTab/viewer/search',
+      params: { sidebarTab: nextTab },
+      search: buildWorkspaceSearch(
+        resolvedActiveSearchTabId ?? SEARCH_TAB_ID,
+        activeSearchState,
+        SEARCH_TAB_ID,
+      ),
+      replace: true,
+    });
   };
 
   const handleEditPartContent = (
@@ -1397,7 +1537,7 @@ function useAppControllerState() {
     drawerExpanded,
     setDrawerExpanded,
     sidebarTab,
-    setSidebarTab,
+    handleChangeSidebarTab,
     openInspectorToken,
     openTabs,
     activeTabId,

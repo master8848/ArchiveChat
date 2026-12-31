@@ -36,6 +36,12 @@ import {
   DEFAULT_THEME_PRESET,
   THEME_PRESET_VALUES,
 } from '@archive-chat/shared/appearance';
+import {
+  createDefaultSearchState,
+  workspaceViewerForPathname,
+} from '../routes/workspace';
+
+export { createDefaultSearchState };
 
 export type CleanupClass =
   | 'thinking'
@@ -73,6 +79,12 @@ export function pruneClassLabel(classes: LibraryPruneClass[]): string {
 }
 
 export function screenForPathname(pathname: string): ScreenId {
+  if (pathname === '/app' || pathname.startsWith('/app/')) {
+    const viewer = workspaceViewerForPathname(pathname);
+    if (viewer === 'lists') return 'lists';
+    if (viewer === 'import') return 'import';
+    return 'chats';
+  }
   if (pathname === '/lists' || pathname.startsWith('/lists/')) return 'lists';
   if (pathname === '/import' || pathname.startsWith('/import/')) return 'import';
   if (pathname === '/storage' || pathname.startsWith('/storage/')) return 'storage';
@@ -97,16 +109,6 @@ export interface SearchTabEntry {
   id: string;
   title: string;
   state: SearchTabState;
-}
-
-export function createDefaultSearchState(): SearchTabState {
-  return {
-    tokens: [],
-    freeText: '',
-    tagMatchMode: 'all',
-    searchScope: 'all',
-    searchRole: 'all',
-  };
 }
 
 export function cloneSearchState(state: SearchTabState): SearchTabState {

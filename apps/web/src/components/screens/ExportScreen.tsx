@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Download, FileArchive, FileText, Share } from 'lucide-react';
+import { toast } from 'sonner';
 import {
   downloadBlob,
   exportLibraryArchive,
@@ -18,7 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../ui/select';
-import { errorMessage, NONE_VALUE, Notice } from '../library/shared';
+import { errorMessage, NONE_VALUE } from '../library/shared';
 import { SettingsGroup, SettingsPageHeader, SettingsRow } from './SettingsLayout';
 
 type ExportScope = 'library' | 'single';
@@ -36,7 +37,6 @@ export function ExportScreen({
   const [scope, setScope] = useState<ExportScope>('library');
   const [singleFormat, setSingleFormat] = useState<SingleFormat>('html');
   const [selectedChatId, setSelectedChatId] = useState('');
-  const [error, setError] = useState<string | null>(null);
 
   const selectedChat = useMemo(
     () =>
@@ -71,14 +71,11 @@ export function ExportScreen({
           `Exported "${title}" to ${filename} (${formatBytes(size)})`,
       };
     },
-    onMutate: () => {
-      setError(null);
-    },
     onSuccess: ({ result, summary }) => {
       downloadBlob(result.blob, result.filename, result.blob.type);
       onTriggerExport(summary(result.filename, result.blob.size));
     },
-    onError: (err) => setError(errorMessage(err)),
+    onError: (err) => toast.error(errorMessage(err)),
   });
 
   const canExport = scope === 'library' || selectedChat !== null;
@@ -190,8 +187,6 @@ export function ExportScreen({
           </>
         )}
       </SettingsGroup>
-
-      {error && <Notice>{error}</Notice>}
 
       <Button
         variant="default"

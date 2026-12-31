@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
+import { toast } from 'sonner';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
   Select,
@@ -11,6 +12,13 @@ import type { CleanupRules } from '../../types';
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+export function useErrorToast(error: unknown) {
+  const message = error ? errorMessage(error) : null;
+  useEffect(() => {
+    if (message) toast.error(message);
+  }, [message]);
 }
 
 export interface RuleState {

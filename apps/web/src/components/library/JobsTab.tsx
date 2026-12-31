@@ -7,7 +7,7 @@ import { formatShortDate } from '../../utils/format';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAppController } from '../../state/app-controller';
-import { errorMessage, Notice, SectionCard } from './shared';
+import { Notice, SectionCard, useErrorToast } from './shared';
 
 const RETRYABLE_JOB_TYPES = new Set([
   'import-vendor',
@@ -363,6 +363,11 @@ export function JobsTab() {
     },
   });
 
+  useErrorToast(jobsQuery.error);
+  useErrorToast(cancelMutation.error);
+  useErrorToast(retryMutation.error);
+  useErrorToast(settleMutation.error);
+
   const jobs = jobsQuery.data ?? [];
   const busy =
     cancelMutation.isPending || retryMutation.isPending || settleMutation.isPending;
@@ -406,10 +411,6 @@ export function JobsTab() {
         }
       >
         {jobsQuery.isLoading && <Notice kind="info">Loading jobs…</Notice>}
-        {jobsQuery.error && <Notice>{errorMessage(jobsQuery.error)}</Notice>}
-        {cancelMutation.error && <Notice>{errorMessage(cancelMutation.error)}</Notice>}
-        {retryMutation.error && <Notice>{errorMessage(retryMutation.error)}</Notice>}
-        {settleMutation.error && <Notice>{errorMessage(settleMutation.error)}</Notice>}
 
         {!jobsQuery.isLoading && jobs.length === 0 && (
           <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--cv-border-strong)] px-6 py-10 text-center">

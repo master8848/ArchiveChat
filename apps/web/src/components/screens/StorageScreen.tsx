@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Database, Scissors } from 'lucide-react';
+import { toast } from 'sonner';
 import { getLibraryStats, pruneLibraryParts, waitForJobResult } from '../../api/library';
 import { useAppController } from '../../state/app-controller';
 import type { LibraryPruneClass, LibraryPruneResult } from '../../types/library';
 import { formatBytes } from '../../utils/format';
-import { errorMessage, Notice } from '../library/shared';
+import { errorMessage, Notice, useErrorToast } from '../library/shared';
 import { Button } from '../ui/button';
 import { SettingsGroup, SettingsPageHeader, SettingsRow } from './SettingsLayout';
 
@@ -30,14 +31,14 @@ const STAT_KEYS = [
 export function StorageScreen(_props: StorageScreenProps = {}) {
   const queryClient = useQueryClient();
   const { confirm } = useAppController();
-  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(
-    null,
-  );
+  const [notice, setNotice] = useState<string | null>(null);
 
   const statsQuery = useQuery({
     queryKey: ['library-stats'],
     queryFn: getLibraryStats,
   });
+
+  useErrorToast(statsQuery.error);
 
   const pruneMutation = useMutation({
     mutationFn: async (classes: LibraryPruneClass[]): Promise<LibraryPruneResult> => {
@@ -73,13 +74,12 @@ export function StorageScreen(_props: StorageScreenProps = {}) {
         void queryClient.invalidateQueries({ queryKey: [key] });
       }
       const label = classes.includes('thinking') ? 'thinking blocks' : 'tool output';
-      setNotice({
-        kind: 'success',
-        text: `Pruned ${result.prunedParts} ${label} across ${result.affectedSessions} sessions.`,
-      });
+      setNotice(
+        `Pruned ${result.prunedParts} ${label} across ${result.affectedSessions} sessions.`,
+      );
     },
     onError: (error) => {
-      setNotice({ kind: 'error', text: errorMessage(error) });
+      toast.error(errorMessage(error));
     },
   });
 
@@ -119,7 +119,6 @@ export function StorageScreen(_props: StorageScreenProps = {}) {
             </span>
           </div>
 
-          {statsQuery.error && <Notice>{errorMessage(statsQuery.error)}</Notice>}
           {statsQuery.isLoading && <Notice kind="info">Loading library stats…</Notice>}
 
           {stats && (
@@ -204,7 +203,7 @@ export function StorageScreen(_props: StorageScreenProps = {}) {
       </SettingsGroup>
 
       {notice && (
-        <Notice kind={notice.kind}>{notice.text}</Notice>
+        <Notice kind="success">{notice}</Notice>
       )}
     </div>
   );

@@ -142,7 +142,9 @@ export function AppShell() {
       <SnackbarHost item={c.snackbar} onDismiss={() => c.setSnackbar(null)} />
       <Toaster
         theme={c.theme}
-        position="bottom-center"
+        position="top-right"
+        offset={16}
+        mobileOffset={12}
         toastOptions={{ closeButtonAriaLabel: 'Dismiss notification' }}
       />
     </SidebarProvider>

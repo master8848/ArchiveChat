@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useDropzone } from 'react-dropzone';
+import { toast } from 'sonner';
 import { ArrowLeft, CheckCircle2, FileArchive, Upload } from 'lucide-react';
 import { importArchive, previewArchive } from '../../api/client';
 import { Button } from '@/components/ui/button';
@@ -43,25 +44,22 @@ export function ArchiveImportPanel({
   const [path, setPath] = useState('');
   const [preview, setPreview] = useState<any | null>(null);
   const [result, setResult] = useState<any | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   const previewMutation = useMutation({
     mutationFn: (input: { file?: File; path?: string }) =>
       previewArchive({ ...input, validationMode }),
     onMutate: () => {
-      setError(null);
       setPreview(null);
       setResult(null);
     },
     onSuccess: (payload) => setPreview(payload),
-    onError: (err) => setError(errorMessage(err)),
+    onError: (err) => toast.error(errorMessage(err)),
   });
 
   const importMutation = useMutation({
     mutationFn: (input: { file?: File; path?: string }) =>
       importArchive({ ...input, validationMode }),
     onMutate: () => {
-      setError(null);
       setResult(null);
     },
     onSuccess: async (payload, input) => {
@@ -76,7 +74,7 @@ export function ArchiveImportPanel({
         ),
       );
     },
-    onError: (err) => setError(errorMessage(err)),
+    onError: (err) => toast.error(errorMessage(err)),
   });
 
   const startFile = (next: File | undefined) => {
@@ -116,7 +114,6 @@ export function ArchiveImportPanel({
               setPath('');
               setPreview(null);
               setResult(null);
-              setError(null);
               onClearInitial?.();
             }}
           >
@@ -207,7 +204,6 @@ export function ArchiveImportPanel({
         </div>
       )}
 
-      {error && <Notice>{error}</Notice>}
       {previewMutation.isPending && (
         <Notice kind="info">Inspecting archive…</Notice>
       )}

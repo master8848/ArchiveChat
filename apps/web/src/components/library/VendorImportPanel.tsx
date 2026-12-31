@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useDropzone } from 'react-dropzone';
+import { toast } from 'sonner';
 import {
   ArrowLeft,
   Check,
@@ -52,6 +53,7 @@ import {
   JsonBlock,
   Notice,
   SectionCard,
+  useErrorToast,
 } from './shared';
 import { ArchiveImportPanel } from './ArchiveImportPanel';
 
@@ -160,8 +162,9 @@ export function VendorImportPanel({
   const [asyncMode, setAsyncMode] = useState(true);
   const [preview, setPreview] = useState<any | null>(null);
   const [result, setResult] = useState<any | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
+
+  useErrorToast(configQuery.error);
 
   const vendorSources = (configQuery.data?.sources ?? []).filter((source) => {
     const vendor = sourceVendor(source);
@@ -214,7 +217,6 @@ export function VendorImportPanel({
     if (next.beforeValue !== undefined) setBeforeValue(next.beforeValue);
     if (next.timeBasis !== undefined) setTimeBasis(next.timeBasis);
     setResult(null);
-    setError(null);
     if (preview) {
       setCheckedIds(eligibleIdsFor(allEntries, nextBasis, nextAfter, nextBefore));
     }
@@ -248,7 +250,6 @@ export function VendorImportPanel({
   const previewMutation = useMutation({
     mutationFn: () => previewVendorImport({ ...buildBody(true), dryRun: true, async: false }),
     onMutate: () => {
-      setError(null);
       setPreview(null);
       setResult(null);
       setCheckedIds([]);
@@ -262,13 +263,12 @@ export function VendorImportPanel({
         eligibleIdsFor(entries, timeBasis, afterMs, beforeMs),
       );
     },
-    onError: (err) => setError(errorMessage(err)),
+    onError: (err) => toast.error(errorMessage(err)),
   });
 
   const runMutation = useMutation({
     mutationFn: (body: ImportSelectionBody) => startVendorImport(body),
     onMutate: () => {
-      setError(null);
       setResult(null);
     },
     onSuccess: async (payload) => {
@@ -282,7 +282,7 @@ export function VendorImportPanel({
         ),
       );
     },
-    onError: (err) => setError(errorMessage(err)),
+    onError: (err) => toast.error(errorMessage(err)),
   });
 
   const pickSource = (source: SourceRegistration) => {
@@ -294,7 +294,6 @@ export function VendorImportPanel({
     setSkipOpen(false);
     setPreview(null);
     setResult(null);
-    setError(null);
     setCheckedIds([]);
   };
 
@@ -307,17 +306,15 @@ export function VendorImportPanel({
     setSkipOpen(false);
     setPreview(null);
     setResult(null);
-    setError(null);
     setCheckedIds([]);
   };
 
   const openSourceFolder = async () => {
     if (!selectedSource?.path) return;
-    setError(null);
     try {
       await revealSourceFolder(selectedSource.id);
     } catch (err) {
-      setError(errorMessage(err));
+      toast.error(errorMessage(err));
     }
   };
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
@@ -355,8 +352,6 @@ export function VendorImportPanel({
       </div>
 
       {configQuery.isLoading && <Notice kind="info">Loading sources…</Notice>}
-      {configQuery.error && <Notice>{errorMessage(configQuery.error)}</Notice>}
-      {error && <Notice>{error}</Notice>}
 
       {configQuery.data && vendorSources.length === 0 && (
         <Notice kind="info">

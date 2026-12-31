@@ -1,3 +1,21 @@
+/**
+ * app-controller.tsx
+ *
+ * What is in this file:
+ * - `useAppControllerState`: the root React hook that composes the app's
+ *   client state: router-derived screen/chat/selection info, vault/lists
+ *   queries, library search, chats with detail metadata merged in, all
+ *   confirmation/snackbar UI state, and every user action handler (rename,
+ *   metadata/tags, smart lists, saved-list operations, project/folder
+ *   create/move/delete, chat/message delete and prune, exports, source
+ *   switching, navigation and screen selection).
+ * - It composes `useWorkspaceTabs` (workspace/search tabs and filters) and
+ *   `useAppPreferences` (theme/preferences), plus helper mappings from
+ *   app-controller-helpers.ts.
+ * - `AppControllerProvider` and `useAppController`: context provider and
+ *   consumer hook exposing the controller object to the UI.
+ */
+
 import {
   createContext,
   useCallback,
@@ -11,15 +29,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import type { FolderCleanupScope } from '../components/layout/SidebarBrowser';
 import {
-  resolveWorkspaceTabShortcut,
-  workspaceTabId,
-} from '../components/workspace/WorkspaceTabBar';
-import {
   downloadBlob,
   exportSessionFile,
-  getUiPreferences,
   jobsEventsUrl,
-  saveUiPreferences,
 } from '../api/client';
 import {
   createLibraryProject,
@@ -46,30 +58,16 @@ import {
   vaultKeys,
 } from './vault';
 import type {
-  AccentColor,
   Chat,
-  ChatLayoutMode,
   ConfirmOptions,
   ConfirmDialogConfig,
-  ParsedFilterToken,
   Part,
-  PartClass,
-  RailSide,
-  SavedList,
   ScreenId,
-  SearchRole,
-  SearchScope,
-  SearchTabState,
   SettingsTabId,
   SidebarTabId,
   SmartList,
   SnackbarItem,
   SourcePlatform,
-  TagMatchMode,
-  ThemeMode,
-  ThemePreset,
-  ThemeRadius,
-  WorkspaceTab,
 } from '../types/vault';
 import type { LibraryPruneClass, LibraryPruneScope } from '../types/library';
 import {
@@ -84,178 +82,19 @@ import {
   DEFAULT_THEME_PRESET,
   THEME_PRESET_VALUES,
 } from '@archive-chat/shared/appearance';
-
-type CleanupClass =
-  | 'thinking'
-  | 'tool_call'
-  | 'tool_output'
-  | 'all_tools'
-  | 'subagent_detail'
-  | 'subagent_clear';
-
-function cleanupClassForPart(partClass: PartClass): CleanupClass | null {
-  if (partClass === 'thinking') return 'thinking';
-  if (partClass === 'tool_call') return 'tool_call';
-  if (partClass === 'tool_output') return 'tool_output';
-  return null;
-}
-
-function pruneClassesForClass(targetClass: CleanupClass): LibraryPruneClass[] {
-  if (targetClass === 'thinking') return ['thinking'];
-  if (targetClass === 'tool_call') return ['tool_call'];
-  if (targetClass === 'tool_output') return ['tool_output'];
-  if (targetClass === 'subagent_detail') return ['subagent_detail'];
-  if (targetClass === 'subagent_clear') return ['subagent_clear'];
-  return ['tool_call', 'tool_output'];
-}
-
-function pruneClassLabel(classes: LibraryPruneClass[]): string {
-  if (classes.includes('subagent_clear')) return 'subagent contents';
-  if (classes.includes('subagent_detail')) return 'subagent tools & thinking';
-  if (classes.length === 1) {
-    if (classes[0] === 'thinking') return 'thinking blocks';
-    if (classes[0] === 'tool_call') return 'tool calls';
-    return 'tool outputs';
-  }
-  return 'tool blocks';
-}
-
-function screenForPathname(pathname: string): ScreenId {
-  if (pathname === '/lists' || pathname.startsWith('/lists/')) return 'lists';
-  if (pathname === '/import' || pathname.startsWith('/import/')) return 'import';
-  if (pathname === '/storage' || pathname.startsWith('/storage/')) return 'storage';
-  if (pathname === '/settings' || pathname.startsWith('/settings/')) return 'settings';
-  return 'chats';
-}
-
-const SETTINGS_TABS: SettingsTabId[] = ['general', 'storage', 'export'];
-const THEME_MODE_STORAGE_KEY = 'ocv.theme';
-const THEME_PRESET_STORAGE_KEY = 'ocv.themePreset';
-const ACCENT_STORAGE_KEY = 'ocv.accent';
-const THEME_RADIUS_STORAGE_KEY = 'ocv.themeRadius';
-const RAIL_SIDE_STORAGE_KEY = 'ocv.railSide';
-const CHAT_LAYOUT_STORAGE_KEY = 'ocv.chatLayout';
-const CHAT_LAYOUT_FLIPPED_KEY = 'ocv.chatLayout.alignedDefault';
-const OPEN_TABS_STORAGE_KEY = 'cv.workspaceTabs';
-const SEARCH_TAB_ID = 'page:search';
-const LISTS_TAB_ID = 'page:lists';
-const IMPORT_TAB_ID = 'page:import';
-
-interface SearchTabEntry {
-  id: string;
-  title: string;
-  state: SearchTabState;
-}
-
-function createDefaultSearchState(): SearchTabState {
-  return {
-    tokens: [],
-    freeText: '',
-    tagMatchMode: 'all',
-    searchScope: 'all',
-    searchRole: 'all',
-  };
-}
-
-function cloneSearchState(state: SearchTabState): SearchTabState {
-  return {
-    ...state,
-    tokens: state.tokens.map((token) => ({ ...token })),
-  };
-}
-
-const EMPTY_SEARCH_STATE: SearchTabState = createDefaultSearchState();
-const THEME_RADIUS_VALUES: Record<ThemeRadius, string> = {
-  sharp: '0rem',
-  small: '0.45rem',
-  medium: '0.625rem',
-  large: '0.8rem',
-};
-
-function readStoredThemeMode(): ThemeMode {
-  try {
-    const stored = window.localStorage.getItem(THEME_MODE_STORAGE_KEY);
-    return stored === 'light' || stored === 'dark' ? stored : 'dark';
-  } catch {
-    return 'dark';
-  }
-}
-
-function readStoredThemePreset(): ThemePreset {
-  try {
-    const stored = window.localStorage.getItem(THEME_PRESET_STORAGE_KEY);
-    return stored && (THEME_PRESET_VALUES as readonly string[]).includes(stored)
-      ? (stored as ThemePreset)
-      : DEFAULT_THEME_PRESET;
-  } catch {
-    return DEFAULT_THEME_PRESET;
-  }
-}
-
-function readStoredAccent(): AccentColor {
-  try {
-    const stored = window.localStorage.getItem(ACCENT_STORAGE_KEY);
-    return stored && (ACCENT_COLOR_VALUES as readonly string[]).includes(stored)
-      ? (stored as AccentColor)
-      : DEFAULT_ACCENT_COLOR;
-  } catch {
-    return DEFAULT_ACCENT_COLOR;
-  }
-}
-
-function readStoredThemeRadius(): ThemeRadius {
-  try {
-    const stored = window.localStorage.getItem(THEME_RADIUS_STORAGE_KEY);
-    return stored && stored in THEME_RADIUS_VALUES
-      ? (stored as ThemeRadius)
-      : 'small';
-  } catch {
-    return 'small';
-  }
-}
-
-function readStoredRailSide(): RailSide {
-  try {
-    return window.localStorage.getItem(RAIL_SIDE_STORAGE_KEY) === 'right'
-      ? 'right'
-      : 'left';
-  } catch {
-    return 'left';
-  }
-}
-
-let flippedChatLayoutOnRead = false;
-
-function readStoredChatLayout(): ChatLayoutMode {
-  try {
-    const stored = window.localStorage.getItem(CHAT_LAYOUT_STORAGE_KEY);
-    if (window.localStorage.getItem(CHAT_LAYOUT_FLIPPED_KEY) !== '1') {
-      // Older builds persisted the previous "stacked" default automatically.
-      // Flip existing sessions to the right-aligned default once; after this,
-      // explicit choices in Settings are respected.
-      flippedChatLayoutOnRead = true;
-      window.localStorage.setItem(CHAT_LAYOUT_FLIPPED_KEY, '1');
-      window.localStorage.setItem(CHAT_LAYOUT_STORAGE_KEY, 'aligned');
-      return 'aligned';
-    }
-    return stored === 'stacked' ? 'stacked' : 'aligned';
-  } catch {
-    return 'aligned';
-  }
-}
-
-function readStoredOpenTabs(): string[] {
-  try {
-    const raw = window.localStorage.getItem(OPEN_TABS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((value): value is string => typeof value === 'string')
-      : [];
-  } catch {
-    return [];
-  }
-}
+import {
+  type CleanupClass,
+  screenForPathname,
+  SETTINGS_TABS,
+  cleanupClassForPart,
+  pruneClassesForClass,
+  pruneClassLabel,
+  LISTS_TAB_ID,
+  IMPORT_TAB_ID,
+} from './app-controller-helpers';
+import { useAppPreferences } from './useAppPreferences';
+import { useWorkspaceTabs } from './useWorkspaceTabs';
+import { useAppFeedback } from './useAppFeedback';
 
 function useAppControllerState() {
   const navigate = useNavigate();
@@ -290,136 +129,35 @@ function useAppControllerState() {
   const activeScreen = screenForPathname(location.pathname);
   const settingsTab: SettingsTabId = routeSettingsTab ?? 'general';
 
-  const [theme, setTheme] = useState<ThemeMode>(readStoredThemeMode);
-  const [themePreset, setThemePreset] = useState<ThemePreset>(readStoredThemePreset);
-  const [accent, setAccent] = useState<AccentColor>(readStoredAccent);
-  const [themeRadius, setThemeRadius] = useState<ThemeRadius>(readStoredThemeRadius);
-  const [railSide, setRailSide] = useState<RailSide>(readStoredRailSide);
-  const [chatLayout, setChatLayout] = useState<ChatLayoutMode>(readStoredChatLayout);
-  const [prefsHydrated, setPrefsHydrated] = useState(false);
+  const {
+    theme,
+    setTheme,
+    themePreset,
+    setThemePreset,
+    accent,
+    setAccent,
+    themeRadius,
+    setThemeRadius,
+    railSide,
+    setRailSide,
+    chatLayout,
+    setChatLayout,
+  } = useAppPreferences();
   const [drawerExpanded, setDrawerExpanded] = useState(true);
   const [sidebarTab, setSidebarTab] = useState<SidebarTabId>('sources');
   const [openInspectorToken, setOpenInspectorToken] = useState(0);
-  const [openTabIds, setOpenTabIds] = useState<string[]>(readStoredOpenTabs);
-
-  // Workspace page tabs: each Search tab owns an independent filter state.
-  const [searchTabs, setSearchTabs] = useState<Record<string, SearchTabEntry>>(() => ({
-    [SEARCH_TAB_ID]: {
-      id: SEARCH_TAB_ID,
-      title: 'Search',
-      state: createDefaultSearchState(),
-    },
-  }));
-  const [pageTabOrder, setPageTabOrder] = useState<string[]>([SEARCH_TAB_ID]);
-  const [activeSearchTabId, setActiveSearchTabId] = useState<string>(SEARCH_TAB_ID);
-  const searchTabSeqRef = useRef(2);
-  const searchTabIdsInOrder = pageTabOrder.filter((id) => Boolean(searchTabs[id]));
-  const resolvedActiveSearchTabId = searchTabs[activeSearchTabId]
-    ? activeSearchTabId
-    : searchTabIdsInOrder[0] ?? null;
-  const activeSearchState = resolvedActiveSearchTabId
-    ? searchTabs[resolvedActiveSearchTabId]?.state ?? EMPTY_SEARCH_STATE
-    : EMPTY_SEARCH_STATE;
-  const filterTokens = activeSearchState.tokens;
-  const filterFreeText = activeSearchState.freeText;
-  const filterTagMatchMode = activeSearchState.tagMatchMode;
-  const searchScope = activeSearchState.searchScope;
-  const searchRole = activeSearchState.searchRole;
-
-  const updateActiveSearchState = (patch: Partial<SearchTabState>) => {
-    const targetId = resolvedActiveSearchTabId ?? SEARCH_TAB_ID;
-    setSearchTabs((prev) => {
-      const existing = prev[targetId];
-      if (!existing) {
-        return {
-          ...prev,
-          [targetId]: {
-            id: targetId,
-            title: 'Search',
-            state: { ...createDefaultSearchState(), ...patch },
-          },
-        };
-      }
-      return {
-        ...prev,
-        [targetId]: { ...existing, state: { ...existing.state, ...patch } },
-      };
-    });
-    if (!resolvedActiveSearchTabId) {
-      setPageTabOrder((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
-      setActiveSearchTabId(targetId);
-    }
-  };
-
-  const setFilterTokens = (next: ParsedFilterToken[]) =>
-    updateActiveSearchState({ tokens: next });
-  const setFilterFreeText = (next: string) => updateActiveSearchState({ freeText: next });
-  const setFilterTagMatchMode = (next: TagMatchMode) =>
-    updateActiveSearchState({ tagMatchMode: next });
-  const setSearchScope = (next: SearchScope) =>
-    updateActiveSearchState({ searchScope: next });
-  const setSearchRole = (next: SearchRole) =>
-    updateActiveSearchState({ searchRole: next });
-
-  const [focusSearchToken, setFocusSearchToken] = useState(0);
   const [commandOpen, setCommandOpen] = useState(false);
 
-  const [confirmConfig, setConfirmConfig] = useState<ConfirmDialogConfig | null>(null);
-  const confirmResolverRef = useRef<((confirmed: boolean) => void) | null>(null);
-  const [snackbar, setSnackbar] = useState<SnackbarItem | null>(null);
-  const snackTimerRef = useRef<number | null>(null);
+  const {
+    confirmConfig,
+    setConfirmConfig,
+    snackbar,
+    setSnackbar,
+    cancelConfirm,
+    confirm,
+    showSnackbar,
+  } = useAppFeedback();
 
-  const cancelConfirm = useCallback(() => {
-    const resolve = confirmResolverRef.current;
-    confirmResolverRef.current = null;
-    setConfirmConfig(null);
-    resolve?.(false);
-  }, []);
-
-  const confirm = useCallback((options: ConfirmOptions): Promise<boolean> => {
-    return new Promise((resolve) => {
-      confirmResolverRef.current?.(false);
-      confirmResolverRef.current = resolve;
-      setConfirmConfig({
-        title: options.title,
-        description: options.description,
-        detailNote: options.detailNote,
-        confirmLabel: options.confirmLabel ?? 'Confirm',
-        destructive: options.destructive,
-        onConfirm: () => {
-          const pending = confirmResolverRef.current;
-          confirmResolverRef.current = null;
-          pending?.(true);
-        },
-      });
-    });
-  }, []);
-
-  const showSnackbar = useCallback(
-    (message: string, actionLabel?: string, onAction?: () => void) => {
-      if (snackTimerRef.current) {
-        window.clearTimeout(snackTimerRef.current);
-      }
-      setSnackbar({
-        id: String(Date.now()),
-        message,
-        actionLabel,
-        onAction,
-      });
-      snackTimerRef.current = window.setTimeout(() => {
-        setSnackbar(null);
-      }, 4500);
-    },
-    []
-  );
-
-  useEffect(() => {
-    return () => {
-      if (snackTimerRef.current) {
-        window.clearTimeout(snackTimerRef.current);
-      }
-    };
-  }, []);
 
   const vault = useVault();
   const actions = useVaultActions();
@@ -469,96 +207,38 @@ function useAppControllerState() {
     [vault.chats, selectedChatId, metadataQuery.data, detailCache]
   );
 
-  useEffect(() => {
-    if (!selectedChatId) return;
-    setOpenTabIds((prev) =>
-      prev.includes(selectedChatId) ? prev : [...prev, selectedChatId]
-    );
-  }, [selectedChatId]);
-
-  useEffect(() => {
-    if (vault.loading) return;
-    const known = new Set(vault.chats.map((chat) => chat.chat_id));
-    setOpenTabIds((prev) => {
-      const next = prev.filter((id) => known.has(id));
-      return next.length === prev.length ? prev : next;
-    });
-  }, [vault.loading, vault.chats]);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(OPEN_TABS_STORAGE_KEY, JSON.stringify(openTabIds));
-    } catch {
-      /* localStorage unavailable */
-    }
-  }, [openTabIds]);
-
-  const openTabs = useMemo<WorkspaceTab[]>(() => {
-    const tabs: WorkspaceTab[] = [];
-    for (const tabId of pageTabOrder) {
-      if (tabId === LISTS_TAB_ID) {
-        tabs.push({ chatId: tabId, id: tabId, kind: 'lists', title: 'Lists' });
-        continue;
-      }
-      if (tabId === IMPORT_TAB_ID) {
-        tabs.push({ chatId: tabId, id: tabId, kind: 'import', title: 'Import' });
-        continue;
-      }
-      const entry = searchTabs[tabId];
-      if (entry) {
-        tabs.push({
-          chatId: tabId,
-          id: tabId,
-          kind: 'search',
-          title: entry.title,
-          searchState: entry.state,
-        });
-      }
-    }
-    const byId = new Map(chats.map((chat) => [chat.chat_id, chat]));
-    for (const chatId of openTabIds) {
-      const chat = byId.get(chatId);
-      if (!chat || chat.trashed) continue;
-      tabs.push({ chatId: chat.chat_id, title: chat.title, source: chat.source });
-    }
-    return tabs;
-  }, [pageTabOrder, searchTabs, openTabIds, chats]);
-
-  const activeTabId = useMemo<string | null>(() => {
-    if (activeScreen === 'lists') return LISTS_TAB_ID;
-    if (activeScreen === 'import') return IMPORT_TAB_ID;
-    if (activeScreen === 'chats') return selectedChatId ?? resolvedActiveSearchTabId;
-    return null;
-  }, [activeScreen, selectedChatId, resolvedActiveSearchTabId]);
-
-  useEffect(() => {
-    if (activeScreen === 'lists') {
-      setPageTabOrder((prev) =>
-        prev.includes(LISTS_TAB_ID) ? prev : [...prev, LISTS_TAB_ID]
-      );
-    } else if (activeScreen === 'import') {
-      setPageTabOrder((prev) =>
-        prev.includes(IMPORT_TAB_ID) ? prev : [...prev, IMPORT_TAB_ID]
-      );
-    }
-  }, [activeScreen]);
-
-  useEffect(() => {
-    if (activeScreen !== 'chats' || selectedChatId) return;
-    if (resolvedActiveSearchTabId) return;
-    setSearchTabs((prev) => ({
-      ...prev,
-      [SEARCH_TAB_ID]: {
-        id: SEARCH_TAB_ID,
-        title: 'Search',
-        state: createDefaultSearchState(),
-      },
-    }));
-    setPageTabOrder((prev) =>
-      prev.includes(SEARCH_TAB_ID) ? prev : [SEARCH_TAB_ID, ...prev]
-    );
-    setActiveSearchTabId(SEARCH_TAB_ID);
-  }, [activeScreen, selectedChatId, resolvedActiveSearchTabId]);
+  const {
+    setOpenTabIds,
+    setPageTabOrder,
+    filterTokens,
+    filterFreeText,
+    filterTagMatchMode,
+    searchScope,
+    searchRole,
+    setFilterTokens,
+    setFilterFreeText,
+    setFilterTagMatchMode,
+    setSearchScope,
+    setSearchRole,
+    focusSearchToken,
+    setFocusSearchToken,
+    openTabs,
+    activeTabId,
+    ensureTabOpen,
+    openChatInReader,
+    openAllChats,
+    handleActivateTab,
+    handleDuplicateTab,
+    closeTab,
+    handleCloseTabsToRight,
+    handleCloseTabsToLeft,
+    handleCloseOtherTabs,
+  } = useWorkspaceTabs({
+    activeScreen,
+    selectedChatId,
+    chats,
+    vaultLoading: vault.loading,
+  });
 
   const librarySearch = useLibrarySearch({
     sourceId: vault.activeSourceId,
@@ -643,84 +323,6 @@ function useAppControllerState() {
     return Array.from(ids);
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    void getUiPreferences()
-      .then((prefs) => {
-        if (cancelled || !prefs) return;
-        if (prefs.theme === 'light' || prefs.theme === 'dark') {
-          setTheme(prefs.theme);
-        }
-        if (
-          typeof prefs.themePreset === 'string' &&
-          (THEME_PRESET_VALUES as readonly string[]).includes(prefs.themePreset)
-        ) {
-          setThemePreset(prefs.themePreset);
-        }
-        if (
-          typeof prefs.accent === 'string' &&
-          (ACCENT_COLOR_VALUES as readonly string[]).includes(prefs.accent)
-        ) {
-          setAccent(prefs.accent);
-        }
-        if (
-          typeof prefs.themeRadius === 'string' &&
-          prefs.themeRadius in THEME_RADIUS_VALUES
-        ) {
-          setThemeRadius(prefs.themeRadius);
-        }
-        if (prefs.railSide === 'left' || prefs.railSide === 'right') {
-          setRailSide(prefs.railSide);
-        }
-        if (prefs.chatLayout === 'stacked' || prefs.chatLayout === 'aligned') {
-          if (!(flippedChatLayoutOnRead && prefs.chatLayout === 'stacked')) {
-            setChatLayout(prefs.chatLayout);
-          }
-        }
-      })
-      .catch(() => {
-        /* preferences endpoint unavailable; fall back to local storage */
-      })
-      .finally(() => {
-        if (!cancelled) setPrefsHydrated(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    root.classList.toggle('dark', theme === 'dark');
-    root.dataset.themePreset = themePreset;
-    root.dataset.accent = accent;
-    root.style.colorScheme = theme;
-    root.style.setProperty('--radius', THEME_RADIUS_VALUES[themeRadius]);
-    try {
-      window.localStorage.setItem(THEME_MODE_STORAGE_KEY, theme);
-      window.localStorage.setItem(THEME_PRESET_STORAGE_KEY, themePreset);
-      window.localStorage.setItem(ACCENT_STORAGE_KEY, accent);
-      window.localStorage.setItem(THEME_RADIUS_STORAGE_KEY, themeRadius);
-      window.localStorage.setItem(RAIL_SIDE_STORAGE_KEY, railSide);
-      window.localStorage.setItem(CHAT_LAYOUT_STORAGE_KEY, chatLayout);
-    } catch {
-      /* localStorage unavailable */
-    }
-  }, [theme, themePreset, accent, themeRadius, railSide, chatLayout]);
-
-  useEffect(() => {
-    if (!prefsHydrated) return;
-    void saveUiPreferences({
-      theme,
-      themePreset,
-      accent,
-      themeRadius,
-      railSide,
-      chatLayout,
-    }).catch(() => {
-      /* keep local storage already updated */
-    });
-  }, [prefsHydrated, theme, themePreset, accent, themeRadius, railSide, chatLayout]);
 
   useEffect(() => {
     if (vault.error) {
@@ -754,206 +356,11 @@ function useAppControllerState() {
     return () => window.removeEventListener('keydown', onGlobalKey);
   }, [navigate]);
 
-  const ensureTabOpen = (chatId: string) => {
-    setOpenTabIds((prev) =>
-      prev.includes(chatId) ? prev : [...prev, chatId]
-    );
-  };
-
-  const openChatInReader = (chatId: string, messageId?: string) => {
-    ensureTabOpen(chatId);
-    void navigate({
-      to: '/chats/$chatId',
-      params: { chatId },
-      search: messageId ? { message: messageId } : {},
-    });
-  };
-
   const handleOpenChatWithDetails = (chatId: string) => {
     ensureTabOpen(chatId);
     void navigate({ to: '/chats/$chatId', params: { chatId }, search: {} });
     setOpenInspectorToken((t) => t + 1);
   };
-
-  const openAllChats = (focusSearch = false) => {
-    if (resolvedActiveSearchTabId) {
-      setActiveSearchTabId(resolvedActiveSearchTabId);
-    } else {
-      setSearchTabs((prev) => ({
-        ...prev,
-        [SEARCH_TAB_ID]: {
-          id: SEARCH_TAB_ID,
-          title: 'Search',
-          state: createDefaultSearchState(),
-        },
-      }));
-      setPageTabOrder((prev) =>
-        prev.includes(SEARCH_TAB_ID) ? prev : [SEARCH_TAB_ID, ...prev]
-      );
-      setActiveSearchTabId(SEARCH_TAB_ID);
-    }
-    void navigate({ to: '/chats', search: {} });
-    if (focusSearch) setFocusSearchToken((t) => t + 1);
-  };
-
-  const handleActivateTab = (tabId: string) => {
-    if (tabId === activeTabId) return;
-    if (tabId === LISTS_TAB_ID) {
-      setPageTabOrder((prev) =>
-        prev.includes(LISTS_TAB_ID) ? prev : [...prev, LISTS_TAB_ID]
-      );
-      void navigate({ to: '/lists' });
-      return;
-    }
-    if (tabId === IMPORT_TAB_ID) {
-      setPageTabOrder((prev) =>
-        prev.includes(IMPORT_TAB_ID) ? prev : [...prev, IMPORT_TAB_ID]
-      );
-      void navigate({ to: '/import' });
-      return;
-    }
-    if (searchTabs[tabId]) {
-      setActiveSearchTabId(tabId);
-      void navigate({ to: '/chats', search: {} });
-      return;
-    }
-    void navigate({ to: '/chats/$chatId', params: { chatId: tabId }, search: {} });
-  };
-
-  const handleDuplicateTab = (tabId: string) => {
-    const entry = searchTabs[tabId];
-    if (!entry) return;
-    const seq = searchTabSeqRef.current++;
-    const newId = `${SEARCH_TAB_ID}-${seq}`;
-    setSearchTabs((prev) => ({
-      ...prev,
-      [newId]: {
-        id: newId,
-        title: `Search ${seq}`,
-        state: cloneSearchState(entry.state),
-      },
-    }));
-    setPageTabOrder((prev) => {
-      const sourceIndex = prev.indexOf(tabId);
-      if (sourceIndex === -1) return [...prev, newId];
-      return [...prev.slice(0, sourceIndex + 1), newId, ...prev.slice(sourceIndex + 1)];
-    });
-    setActiveSearchTabId(newId);
-    void navigate({ to: '/chats', search: {} });
-  };
-
-  const closeTabs = (tabIds: string[], fallbackTabId?: string | null) => {
-    const closeSet = new Set(tabIds);
-    if (closeSet.size === 0) return;
-    const tabs = openTabs;
-    if (!tabs.some((tab) => closeSet.has(workspaceTabId(tab)))) return;
-
-    const isPageTab = (id: string) =>
-      id === LISTS_TAB_ID || id === IMPORT_TAB_ID || Boolean(searchTabs[id]);
-    const closedPageIds = [...closeSet].filter(isPageTab);
-    const closedChatIds = [...closeSet].filter((id) => !isPageTab(id));
-
-    if (closedPageIds.length > 0) {
-      setPageTabOrder((prev) => prev.filter((id) => !closeSet.has(id)));
-      if (closedPageIds.some((id) => searchTabs[id])) {
-        setSearchTabs((prev) => {
-          const next = { ...prev };
-          let changed = false;
-          for (const id of closedPageIds) {
-            if (next[id]) {
-              delete next[id];
-              changed = true;
-            }
-          }
-          return changed ? next : prev;
-        });
-      }
-    }
-    if (closedChatIds.length > 0) {
-      setOpenTabIds((prev) => prev.filter((id) => !closeSet.has(id)));
-    }
-
-    if (!activeTabId || !closeSet.has(activeTabId)) return;
-
-    const remaining = tabs.filter((tab) => !closeSet.has(workspaceTabId(tab)));
-    const index = tabs.findIndex((tab) => workspaceTabId(tab) === activeTabId);
-    const fallbackIndex = index < 0 ? 0 : Math.min(index, remaining.length - 1);
-    const fallback =
-      remaining.find((tab) => workspaceTabId(tab) === fallbackTabId) ??
-      remaining[fallbackIndex] ??
-      null;
-    if (fallback) {
-      handleActivateTab(workspaceTabId(fallback));
-      return;
-    }
-
-    const remainingSearchId =
-      Object.keys(searchTabs).find((id) => !closeSet.has(id)) ?? null;
-    if (!remainingSearchId) {
-      setSearchTabs((prev) => ({
-        ...prev,
-        [SEARCH_TAB_ID]: {
-          id: SEARCH_TAB_ID,
-          title: 'Search',
-          state: createDefaultSearchState(),
-        },
-      }));
-      setPageTabOrder((prev) =>
-        prev.includes(SEARCH_TAB_ID) ? prev : [SEARCH_TAB_ID, ...prev]
-      );
-      setActiveSearchTabId(SEARCH_TAB_ID);
-    } else {
-      setActiveSearchTabId(remainingSearchId);
-    }
-    void navigate({ to: '/chats', search: {} });
-  };
-
-  const closeTab = (tabId: string) => {
-    closeTabs([tabId]);
-  };
-
-  const handleCloseTabsToRight = (anchorTabId: string) => {
-    const index = openTabs.findIndex((tab) => workspaceTabId(tab) === anchorTabId);
-    if (index === -1) return;
-    closeTabs(
-      openTabs.slice(index + 1).map((tab) => workspaceTabId(tab)),
-      anchorTabId
-    );
-  };
-
-  const handleCloseTabsToLeft = (anchorTabId: string) => {
-    const index = openTabs.findIndex((tab) => workspaceTabId(tab) === anchorTabId);
-    if (index === -1) return;
-    closeTabs(
-      openTabs.slice(0, index).map((tab) => workspaceTabId(tab)),
-      anchorTabId
-    );
-  };
-
-  const handleCloseOtherTabs = (keepTabId: string) => {
-    closeTabs(
-      openTabs
-        .filter((tab) => workspaceTabId(tab) !== keepTabId)
-        .map((tab) => workspaceTabId(tab)),
-      keepTabId
-    );
-  };
-
-  useEffect(() => {
-    const onWorkspaceShortcut = (event: KeyboardEvent) => {
-      const shortcut = resolveWorkspaceTabShortcut(event, openTabs, activeTabId);
-      if (!shortcut) return;
-      if (shortcut.type === 'close') {
-        event.preventDefault();
-        closeTab(shortcut.tabId);
-        return;
-      }
-      event.preventDefault();
-      handleActivateTab(shortcut.tabId);
-    };
-    window.addEventListener('keydown', onWorkspaceShortcut);
-    return () => window.removeEventListener('keydown', onWorkspaceShortcut);
-  });
 
   const handleSwitchSource = (sourceId: string) => {
     if (sourceId === vault.activeSourceId) return;

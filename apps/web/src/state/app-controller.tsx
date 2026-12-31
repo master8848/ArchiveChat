@@ -639,6 +639,10 @@ function useAppControllerState(prefs: ReturnType<typeof useAppPreferences>) {
       void navigate({ to: '/control' });
       return;
     }
+    if (screen === 'analytics') {
+      void navigate({ to: '/analytics' });
+      return;
+    }
     if (screen === 'storage') {
       void navigate({ to: '/settings', search: { tab: 'storage', sidebarTab } });
       return;

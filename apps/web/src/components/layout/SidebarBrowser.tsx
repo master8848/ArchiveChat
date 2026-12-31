@@ -20,6 +20,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  BarChart3,
   Bookmark,
   ChevronDown,
   ChevronRight,
@@ -105,7 +106,7 @@ import {
 export type { FolderCleanupScope } from './SidebarBrowserParts';
 
 
-export type RibbonItemId = 'sources' | 'search' | 'control' | 'import';
+export type RibbonItemId = 'sources' | 'search' | 'control' | 'analytics' | 'import';
 
 type ExplorerMode = 'providers' | 'lists';
 
@@ -134,6 +135,7 @@ export function resolveActiveRibbonId(
 ): RibbonItemId {
   if (activeScreen === 'import') return 'import';
   if (activeScreen === 'control') return 'control';
+  if (activeScreen === 'analytics') return 'analytics';
   if (activeScreen === 'chats' && !selectedChatId) return 'search';
   return 'sources';
 }
@@ -840,6 +842,14 @@ export function SidebarBrowser({
       testId: 'ribbon-control',
     },
     {
+      id: 'analytics',
+      label: 'Analytics',
+      title: 'Analytics: usage and activity',
+      icon: BarChart3,
+      onClick: () => onSelectScreen('analytics'),
+      testId: 'ribbon-analytics',
+    },
+    {
       id: 'import',
       label: 'Import',
       title: 'Import chats from provider or file',
@@ -1039,7 +1049,7 @@ export function SidebarBrowser({
         <nav
           aria-label="Sidebar views"
           data-testid="sidebar-ribbon"
-          className="grid w-full shrink-0 grid-cols-4"
+          className="grid w-full shrink-0 grid-cols-5"
         >
         {ribbonItems.map((item, index) => {
           const Icon = item.icon;

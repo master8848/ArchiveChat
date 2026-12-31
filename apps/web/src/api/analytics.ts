@@ -47,6 +47,15 @@ export interface AnalyticsModelProvider {
   messages: number;
   words: number;
   tokens: number;
+  rawProviders: string[];
+  vendors: AnalyticsVendorBreakdown[];
+}
+
+export interface AnalyticsVendorBreakdown {
+  vendor: string;
+  messages: number;
+  words: number;
+  tokens: number;
 }
 
 export interface AnalyticsModel {
@@ -57,6 +66,7 @@ export interface AnalyticsModel {
   tokens: number;
   rawModels: string[];
   providers: AnalyticsModelProvider[];
+  vendors: AnalyticsVendorBreakdown[];
 }
 
 export interface AnalyticsProvider {
@@ -64,6 +74,13 @@ export interface AnalyticsProvider {
   messages: number;
   words: number;
   tokens: number;
+  rawProviders: string[];
+  vendors: AnalyticsVendorBreakdown[];
+}
+
+export interface AnalyticsProviderGroup {
+  name: string;
+  providers: string[];
 }
 
 export interface LibraryAnalytics {
@@ -73,6 +90,8 @@ export interface LibraryAnalytics {
   totals: AnalyticsTotals;
   models: AnalyticsModel[];
   providers: AnalyticsProvider[];
+  vendors: AnalyticsVendorBreakdown[];
+  providerGroups: AnalyticsProviderGroup[];
   activity: AnalyticsActivityDay[];
   generatedAt: string;
 }
@@ -142,6 +161,22 @@ function normalizeModelProvider(raw: unknown): AnalyticsModelProvider {
     messages: toNumber(value.messages),
     words: toNumber(value.words),
     tokens: toNumber(value.tokens),
+    rawProviders: Array.isArray(value.rawProviders)
+      ? value.rawProviders.filter((item): item is string => typeof item === 'string')
+      : [],
+    vendors: Array.isArray(value.vendors)
+      ? value.vendors.map(normalizeVendorBreakdown)
+      : [],
+  };
+}
+
+function normalizeVendorBreakdown(raw: unknown): AnalyticsVendorBreakdown {
+  const value = (raw ?? {}) as Record<string, unknown>;
+  return {
+    vendor: typeof value.vendor === 'string' ? value.vendor : 'unknown',
+    messages: toNumber(value.messages),
+    words: toNumber(value.words),
+    tokens: toNumber(value.tokens),
   };
 }
 
@@ -162,6 +197,9 @@ function normalizeModel(raw: unknown): AnalyticsModel {
     providers: Array.isArray(value.providers)
       ? value.providers.map(normalizeModelProvider)
       : [],
+    vendors: Array.isArray(value.vendors)
+      ? value.vendors.map(normalizeVendorBreakdown)
+      : [],
   };
 }
 
@@ -172,6 +210,22 @@ function normalizeProvider(raw: unknown): AnalyticsProvider {
     messages: toNumber(value.messages),
     words: toNumber(value.words),
     tokens: toNumber(value.tokens),
+    rawProviders: Array.isArray(value.rawProviders)
+      ? value.rawProviders.filter((item): item is string => typeof item === 'string')
+      : [],
+    vendors: Array.isArray(value.vendors)
+      ? value.vendors.map(normalizeVendorBreakdown)
+      : [],
+  };
+}
+
+function normalizeProviderGroup(raw: unknown): AnalyticsProviderGroup {
+  const value = (raw ?? {}) as Record<string, unknown>;
+  return {
+    name: typeof value.name === 'string' ? value.name : '',
+    providers: Array.isArray(value.providers)
+      ? value.providers.filter((item): item is string => typeof item === 'string')
+      : [],
   };
 }
 
@@ -185,6 +239,12 @@ export function normalizeAnalytics(raw: unknown): LibraryAnalytics {
     models: Array.isArray(payload.models) ? payload.models.map(normalizeModel) : [],
     providers: Array.isArray(payload.providers)
       ? payload.providers.map(normalizeProvider)
+      : [],
+    vendors: Array.isArray(payload.vendors)
+      ? payload.vendors.map(normalizeVendorBreakdown)
+      : [],
+    providerGroups: Array.isArray(payload.providerGroups)
+      ? payload.providerGroups.map(normalizeProviderGroup)
       : [],
     activity: Array.isArray(payload.activity)
       ? payload.activity
@@ -202,4 +262,32 @@ export async function fetchAnalytics(from?: string, to?: string): Promise<Librar
   const suffix = params.toString() ? `?${params.toString()}` : '';
   const payload = await fetchJson(`/api/library/analytics${suffix}`);
   return normalizeAnalytics(payload);
+}
+
+export async function mergeAnalyticsProviders(
+  providers: string[],
+  name?: string,
+): Promise<AnalyticsProviderGroup[]> {
+  const payload = await fetchJson('/api/library/analytics/providers/merge', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ providers, ...(name ? { name } : {}) }),
+  });
+  return Array.isArray(payload?.providerGroups)
+    ? payload.providerGroups.map(normalizeProviderGroup)
+    : [];
+}
+
+export async function unmergeAnalyticsProviders(options: {
+  providers?: string[];
+  name?: string;
+}): Promise<AnalyticsProviderGroup[]> {
+  const payload = await fetchJson('/api/library/analytics/providers/unmerge', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(options),
+  });
+  return Array.isArray(payload?.providerGroups)
+    ? payload.providerGroups.map(normalizeProviderGroup)
+    : [];
 }

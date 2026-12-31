@@ -113,7 +113,9 @@ export function AppShell() {
                 ? 'Library & Import'
                 : c.activeScreen === 'control'
                   ? 'Control'
-                  : c.activeScreen}
+                  : c.activeScreen === 'analytics'
+                    ? 'Analytics'
+                    : c.activeScreen}
             </h1>
           </header>
         )}

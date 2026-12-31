@@ -6,6 +6,7 @@ import { ImportScreen } from '../components/screens/ImportScreen';
 import { StorageScreen } from '../components/screens/StorageScreen';
 import { SettingsScreen } from '../components/screens/SettingsScreen';
 import { ControlScreen } from '../components/screens/ControlScreen';
+import { AnalyticsPanel } from '../components/screens/AnalyticsPanel';
 import { EmptyState } from '../components/ui/Primitives';
 import { useAppController } from '../state/app-controller';
 
@@ -221,5 +222,15 @@ export function ControlPage() {
       onSetArchiveMark={c.handleSetArchiveMark}
       onToggleChatHidden={c.handleToggleHidden}
     />
+  );
+}
+
+export function AnalyticsPage() {
+  return (
+    <div className="min-h-full bg-[var(--cv-canvas)] px-6 py-8">
+      <div className="mx-auto w-full max-w-6xl">
+        <AnalyticsPanel />
+      </div>
+    </div>
   );
 }

@@ -8,6 +8,7 @@ import {
 } from '@tanstack/react-router';
 import { AppShell } from './components/layout/AppShell';
 import {
+  AnalyticsPage,
   ChatsPage,
   ControlPage,
   ImportPage,
@@ -130,6 +131,12 @@ const controlRoute = createRoute({
   component: ControlPage,
 });
 
+const analyticsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/analytics',
+  component: AnalyticsPage,
+});
+
 // Legacy routes kept as redirects so existing bookmarks and open browser tabs
 // continue to resolve after the workspace route migration.
 const legacyChatsRoute = createRoute({
@@ -209,6 +216,7 @@ export const routeTree = rootRoute.addChildren([
   ]),
   settingsRoute,
   controlRoute,
+  analyticsRoute,
   legacyChatsRoute,
   legacyChatDetailRoute,
   legacyListsRoute,

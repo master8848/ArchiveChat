@@ -2,7 +2,14 @@ import type { AccentColor, ThemePreset } from '@archive-chat/shared/appearance';
 
 export type { AccentColor, ThemePreset };
 
-export type ScreenId = 'chats' | 'lists' | 'import' | 'storage' | 'settings' | 'control';
+export type ScreenId =
+  | 'chats'
+  | 'lists'
+  | 'import'
+  | 'storage'
+  | 'settings'
+  | 'control'
+  | 'analytics';
 export type SettingsTabId = 'general' | 'shortcuts' | 'storage' | 'export';
 export type WorkspaceViewer = 'chat' | 'search' | 'import' | 'lists';
 export type SidebarGroupMode = 'provider' | 'tag';

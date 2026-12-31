@@ -17,7 +17,6 @@ import {
 import { SOURCE_LABELS } from '../../utils/format';
 import { SourceIcon } from '../ui/source-icon';
 import { Button } from '../ui/button';
-import { AnalyticsPanel } from './AnalyticsPanel';
 
 export interface ControlScreenProps {
   chats: Chat[];
@@ -396,12 +395,6 @@ export function ControlScreen({
           </div>
         </SectionCard>
 
-        <section
-          data-testid="control-section-analytics"
-          className="rounded-xl border border-border bg-card p-4 shadow-xs"
-        >
-          <AnalyticsPanel />
-        </section>
       </div>
     </div>
   );

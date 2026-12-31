@@ -1300,7 +1300,7 @@ export function SidebarBrowser({
           />
         ) : (
           <div className="group/folder flex items-center justify-between gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-foreground">
-            <TooltipHint content={proj.path ? `Original path: ${proj.path}` : proj.name}>
+            <TooltipHint content="Project">
             <Button
               type="button"
               variant="ghost"

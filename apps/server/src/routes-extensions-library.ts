@@ -206,6 +206,17 @@ export async function handleTagRoutes(
     if (req.method === "PUT" || req.method === "POST" || req.method === "PATCH") {
       const body = (await readJson(req)) ?? {};
       const preferences: Record<string, unknown> = {};
+      const existingRaw = await ctx.library.getSetting("ui.preferences");
+      if (existingRaw) {
+        try {
+          const parsed = JSON.parse(existingRaw) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            Object.assign(preferences, parsed as Record<string, unknown>);
+          }
+        } catch {
+          /* ignore corrupt stored preferences */
+        }
+      }
       if (body.theme === "light" || body.theme === "dark") {
         preferences.theme = body.theme;
       }
@@ -244,16 +255,24 @@ export async function handleTagRoutes(
       if (typeof body.displayName === "string") {
         const name = body.displayName.trim().slice(0, 80);
         if (name) preferences.displayName = name;
+        else delete preferences.displayName;
       }
       const isAvatarDataUrl = (value: unknown): value is string =>
         typeof value === "string" &&
         value.length <= 400_000 &&
         /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(value);
-      if (isAvatarDataUrl(body.avatarDataUrl)) {
+      if (body.avatarDataUrl === null || body.avatarDataUrl === "") {
+        delete preferences.avatarDataUrl;
+      } else if (isAvatarDataUrl(body.avatarDataUrl)) {
         preferences.avatarDataUrl = body.avatarDataUrl;
       }
-      if (isAvatarDataUrl(body.assistantAvatarDataUrl)) {
+      if (body.assistantAvatarDataUrl === null || body.assistantAvatarDataUrl === "") {
+        delete preferences.assistantAvatarDataUrl;
+      } else if (isAvatarDataUrl(body.assistantAvatarDataUrl)) {
         preferences.assistantAvatarDataUrl = body.assistantAvatarDataUrl;
+      }
+      if (body.providerLogos === null) {
+        delete preferences.providerLogos;
       }
       if (
         body.providerLogos &&

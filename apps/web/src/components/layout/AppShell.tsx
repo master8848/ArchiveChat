@@ -105,7 +105,7 @@ export function AppShell() {
         {c.showSlimPageTitle && (
           <header className="flex h-12 shrink-0 items-center border-b border-border bg-card px-6">
             <h1 className="font-display text-sm font-semibold text-foreground capitalize">
-              {c.activeScreen}
+              {c.activeScreen === 'import' ? 'Library & Import' : c.activeScreen}
             </h1>
           </header>
         )}

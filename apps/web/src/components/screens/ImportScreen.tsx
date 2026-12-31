@@ -34,12 +34,6 @@ export function ImportScreen({
 
   return (
     <div className="mx-auto w-full max-w-[980px] space-y-5 p-6">
-      <div className="space-y-1">
-        <h2 className="font-display text-lg font-semibold text-[var(--cv-ink)]">
-          Library &amp; Import
-        </h2>
-      </div>
-
       <div
         role="tablist"
         aria-label="Library sections"

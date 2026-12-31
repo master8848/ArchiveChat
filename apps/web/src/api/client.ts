@@ -22,6 +22,7 @@ import type {
   SourceRegistration,
 } from "../types";
 import type { UiPreferences } from "../types/vault";
+import type { SavedListItemKind } from "@archive-chat/shared/archive";
 
 export async function fetchJson<T = any>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, options);
@@ -179,6 +180,11 @@ export async function getSavedLists(): Promise<SavedListRecord[]> {
   return Array.isArray(payload?.lists) ? payload.lists : [];
 }
 
+export async function getSavedList(id: string): Promise<SavedListRecord | null> {
+  const payload = await fetchJson(`/api/lists/${encodeURIComponent(id)}`);
+  return payload?.list ?? null;
+}
+
 export async function createSavedList(input: {
   name: string;
   pinned?: boolean;
@@ -206,7 +212,12 @@ export async function deleteSavedList(
 
 export async function addSavedListItem(
   listId: string,
-  input: { kind: "chat" | "message"; chatId: string; messageId?: string; label: string },
+  input: {
+    kind: SavedListItemKind;
+    chatId: string;
+    messageId?: string;
+    label: string;
+  },
 ): Promise<SavedListItemRecord> {
   const payload = await fetchJson(
     `/api/lists/${encodeURIComponent(listId)}/items`,

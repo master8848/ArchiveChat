@@ -382,6 +382,7 @@ export class LibraryStoreLists extends LibraryStoreSessions {
       label: string;
     },
   ): Promise<SavedListItemRecord | null> {
+    if (isArchiveListId(listId)) this.ensureArchiveListRow();
     const list = this.db
       .select()
       .from(schema.savedLists)

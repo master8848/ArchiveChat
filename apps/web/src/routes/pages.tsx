@@ -218,9 +218,11 @@ export function ControlPage() {
     <ControlScreen
       chats={c.chats}
       projects={c.vault.projects}
-      archiveMarks={c.archiveMarks}
-      onSetArchiveMark={c.handleSetArchiveMark}
-      onToggleChatHidden={c.handleToggleHidden}
+      archiveList={c.archiveList}
+      archiveListLoading={c.archiveListLoading}
+      onUnarchiveItem={c.handleUnarchiveArchiveItem}
+      onUnarchiveChat={c.handleToggleHidden}
+      onOpenChat={(chatId, messageId) => c.openChatInReader(chatId, messageId)}
     />
   );
 }

@@ -1,6 +1,7 @@
 import type { AccentColor, ThemePreset } from '@archive-chat/shared/appearance';
+import type { SavedListItemKind } from '@archive-chat/shared/archive';
 
-export type { AccentColor, ThemePreset };
+export type { AccentColor, ThemePreset, SavedListItemKind };
 
 export type ScreenId =
   | 'chats'
@@ -287,7 +288,7 @@ export interface ParsedFilterToken {
 
 export interface SavedListItem {
   id: string;
-  kind: 'chat' | 'message';
+  kind: SavedListItemKind;
   chat_id: string;
   message_id?: string;
   label: string;

@@ -88,6 +88,7 @@ function buildPayload() {
         tokens: 100,
         rawModels: ['claude-sonnet-4-20250514'],
         providers: [{ provider: 'anthropic', messages: 5, words: 50, tokens: 100 }],
+        vendors: [{ vendor: 'opencode', messages: 5, words: 50, tokens: 100 }],
       },
       {
         key: 'gpt-4o',
@@ -97,12 +98,18 @@ function buildPayload() {
         tokens: 40,
         rawModels: [],
         providers: [{ provider: 'openai', messages: 2, words: 20, tokens: 40 }],
+        vendors: [{ vendor: 'claude-code', messages: 2, words: 20, tokens: 40 }],
       },
     ],
     providers: [
       { provider: 'anthropic', messages: 5, words: 50, tokens: 100 },
       { provider: 'openai', messages: 2, words: 20, tokens: 40 },
     ],
+    vendors: [
+      { vendor: 'opencode', messages: 5, words: 50, tokens: 100 },
+      { vendor: 'claude-code', messages: 2, words: 20, tokens: 40 },
+    ],
+    providerGroups: [],
     activity,
     generatedAt: new Date().toISOString(),
   };
@@ -187,5 +194,78 @@ describe('AnalyticsPanel', () => {
     expect(screen.getByText('No model usage recorded yet.')).toBeTruthy();
     expect(screen.getByText('No provider usage recorded yet.')).toBeTruthy();
     expect(screen.queryByTestId('analytics-activity-chart')).toBeNull();
+  });
+
+  test('groups by vendor when multiple vendors exist', async () => {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/library/analytics')) {
+        return new Response(JSON.stringify(buildPayload()), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as typeof fetch;
+
+    renderPanel();
+    await screen.findByTestId('analytics-stat-total-chats');
+
+    const user = userEvent.setup();
+    expect(screen.getByTestId('analytics-models-group-tabs')).toBeTruthy();
+    await user.click(screen.getAllByRole('tab', { name: 'By vendor' })[0]!);
+    expect(
+      await screen.findByTestId('analytics-model-row-claude-sonnet-4-opencode'),
+    ).toBeTruthy();
+    expect(screen.getByTestId('analytics-model-row-gpt-4o-claude-code')).toBeTruthy();
+
+    await user.click(screen.getAllByRole('tab', { name: 'By vendor' })[1]!);
+    expect(screen.getByTestId('analytics-vendor-opencode')).toBeTruthy();
+    expect(screen.getByTestId('analytics-vendor-claude-code')).toBeTruthy();
+  });
+
+  test('combines provider labels through the merge API', async () => {
+    const calls: Array<{ url: string; body?: string }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, body: typeof init?.body === 'string' ? init.body : undefined });
+      if (url === '/api/library/analytics/providers/merge') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            providerGroups: [{ name: 'anthropic', providers: ['anthropic', 'openai'] }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.startsWith('/api/library/analytics')) {
+        return new Response(JSON.stringify(buildPayload()), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as typeof fetch;
+
+    renderPanel();
+    await screen.findByTestId('analytics-stat-total-chats');
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId('analytics-combine-open'));
+    expect(screen.getByTestId('analytics-combine-panel')).toBeTruthy();
+    await user.click(screen.getByTestId('analytics-combine-option-anthropic'));
+    await user.click(screen.getByTestId('analytics-combine-option-openai'));
+    await user.type(screen.getByTestId('analytics-combine-name'), 'anthropic');
+    await user.click(screen.getByTestId('analytics-combine-submit'));
+
+    await waitFor(() => {
+      const mergeCall = calls.find(
+        (call) => call.url === '/api/library/analytics/providers/merge',
+      );
+      expect(mergeCall).toBeTruthy();
+      expect(JSON.parse(mergeCall!.body ?? '{}')).toEqual({
+        providers: ['anthropic', 'openai'],
+        name: 'anthropic',
+      });
+    });
   });
 });

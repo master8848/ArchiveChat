@@ -90,6 +90,13 @@ describe('workspace route helpers', () => {
     expect(resolveActiveRibbonId('lists', 'chat-1', 'lists')).toBe('sources');
     expect(screenForPathname('/settings')).toBe('settings');
   });
+
+  test('resolves the analytics route and ribbon item', async () => {
+    const analytics = await loadRoute('/analytics');
+    expect(analytics.state.location.pathname).toBe('/analytics');
+    expect(screenForPathname('/analytics')).toBe('analytics');
+    expect(resolveActiveRibbonId('analytics', null, 'sources')).toBe('analytics');
+  });
 });
 
 describe('workspace router', () => {

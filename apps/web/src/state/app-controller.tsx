@@ -85,6 +85,7 @@ import {
   DEFAULT_THEME_PRESET,
   THEME_PRESET_VALUES,
 } from '@archive-chat/shared/appearance';
+import { ARCHIVE_LIST_ID } from '@archive-chat/shared/archive';
 import {
   type CleanupClass,
   screenForPathname,
@@ -233,6 +234,8 @@ function useAppControllerState(prefs: ReturnType<typeof useAppPreferences>) {
     try {
       const marks = await setArchiveMark(kind, ref, archived);
       queryClient.setQueryData(['vault', 'archive-marks'], marks);
+      void queryClient.invalidateQueries({ queryKey: ['vault', 'archive-list'] });
+      void queryClient.invalidateQueries({ queryKey: ['vault', 'saved-lists'] });
       showSnackbar(
         archived
           ? `Archived ${kind} "${ref}"`
@@ -480,6 +483,8 @@ function useAppControllerState(prefs: ReturnType<typeof useAppPreferences>) {
     const nextHidden = !chat.hidden;
     try {
       await actions.updateMetadata(chatId, { hidden: nextHidden });
+      void queryClient.invalidateQueries({ queryKey: ['vault', 'archive-list'] });
+      void queryClient.invalidateQueries({ queryKey: ['vault', 'saved-lists'] });
       showSnackbar(
         nextHidden
           ? 'Chat archived (use is:archived to view)'
@@ -1095,6 +1100,16 @@ function useAppControllerState(prefs: ReturnType<typeof useAppPreferences>) {
     }
   };
 
+  const handleUnarchiveArchiveItem = async (itemId: string) => {
+    try {
+      await lists.removeItem(ARCHIVE_LIST_ID, itemId);
+      await queryClient.invalidateQueries({ queryKey: ['vault'] });
+      showSnackbar('Unarchived');
+    } catch (error) {
+      showSnackbar(`Could not unarchive item: ${(error as Error).message}`);
+    }
+  };
+
   const handleAddToList = async (
     listId: string,
     item: {
@@ -1576,6 +1591,8 @@ function useAppControllerState(prefs: ReturnType<typeof useAppPreferences>) {
     smartLists,
     archiveMarks,
     archiveMarksLoading: archiveMarksQuery.isLoading,
+    archiveList: lists.archiveList,
+    archiveListLoading: lists.archiveListLoading,
     chats,
     detailQuery,
     detailError,
@@ -1645,6 +1662,7 @@ function useAppControllerState(prefs: ReturnType<typeof useAppPreferences>) {
     handleTogglePinList,
     handleDeleteList,
     handleRemoveListItem,
+    handleUnarchiveArchiveItem,
     handleAddToList,
     handleCreateListAndAdd,
     handleDeleteMessage,

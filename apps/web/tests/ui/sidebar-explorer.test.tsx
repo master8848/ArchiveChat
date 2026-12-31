@@ -238,11 +238,12 @@ describe('sidebar explorer modes', () => {
     expect(onSelectScreen).toHaveBeenCalledWith('lists');
   });
 
-  test('ribbon exposes sources, search, control and import only', () => {
+  test('ribbon exposes sources, search, control, analytics and import only', () => {
     renderSidebar();
     expect(screen.getByTestId('ribbon-sources')).toBeTruthy();
     expect(screen.getByTestId('ribbon-search')).toBeTruthy();
     expect(screen.getByTestId('ribbon-control')).toBeTruthy();
+    expect(screen.getByTestId('ribbon-analytics')).toBeTruthy();
     expect(screen.getByTestId('ribbon-import')).toBeTruthy();
     expect(screen.queryByTestId('ribbon-tags')).toBeNull();
     expect(screen.queryByTestId('ribbon-lists')).toBeNull();

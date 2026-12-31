@@ -1,3 +1,5 @@
+import type { SavedListItemKind } from "@archive-chat/shared/archive";
+
 export type Json = Record<string, unknown>;
 
 export interface Capabilities {
@@ -158,7 +160,7 @@ export interface JobRecord {
 export interface SavedListItemRecord {
   id: string;
   listId: string;
-  kind: "chat" | "message";
+  kind: SavedListItemKind;
   chatId: string;
   messageId: string | null;
   label: string;

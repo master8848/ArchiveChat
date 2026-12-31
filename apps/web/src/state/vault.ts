@@ -9,6 +9,7 @@ import {
   fetchJson,
   getConfig,
   getProjects,
+  getSavedList,
   getSavedLists,
   getSessionDetail,
   getSessionMetadata,
@@ -24,6 +25,8 @@ import {
   updateSmartList,
 } from '../api/client';
 import { searchLibrary } from '../api/library';
+import { ARCHIVE_LIST_ID } from '@archive-chat/shared/archive';
+import type { SavedListItemKind } from '@archive-chat/shared/archive';
 import { SEARCH_DEBOUNCE_MS, useDebouncedValue } from '../utils/debounce';
 import {
   extractHasMore,
@@ -1360,11 +1363,18 @@ export function useLists() {
     staleTime: 30_000,
     retry: 0,
   });
+  const archiveQuery = useQuery({
+    queryKey: ['vault', 'archive-list'],
+    queryFn: () => getSavedList(ARCHIVE_LIST_ID),
+    staleTime: 30_000,
+    retry: 0,
+  });
 
   const invalidate = useCallback(async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['vault', 'saved-lists'] }),
       queryClient.invalidateQueries({ queryKey: ['vault', 'smart-lists'] }),
+      queryClient.invalidateQueries({ queryKey: ['vault', 'archive-list'] }),
     ]);
   }, [queryClient]);
 
@@ -1386,6 +1396,18 @@ export function useLists() {
       () => (smartQuery.data ?? []).map(recordToSmartList),
       [smartQuery.data],
     ),
+    archiveList: useMemo<SavedList>(() => {
+      const record = archiveQuery.data;
+      if (record) return recordToSavedList(record);
+      return {
+        list_id: ARCHIVE_LIST_ID,
+        name: 'Archived',
+        pinned: false,
+        parent_id: null,
+        items: [],
+      };
+    }, [archiveQuery.data]),
+    archiveListLoading: archiveQuery.isLoading,
     listsError:
       savedQuery.error instanceof Error
         ? savedQuery.error.message
@@ -1410,7 +1432,7 @@ export function useLists() {
       run(() => deleteSavedList(id, deleteChats)),
     addItem: (
       listId: string,
-      item: { kind: 'chat' | 'message'; chatId: string; messageId?: string; label: string },
+      item: { kind: SavedListItemKind; chatId: string; messageId?: string; label: string },
     ) => run(() => addSavedListItem(listId, item)),
     removeItem: (listId: string, itemId: string) =>
       run(() => removeSavedListItem(listId, itemId)),

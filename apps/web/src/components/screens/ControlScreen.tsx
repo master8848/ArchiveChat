@@ -252,24 +252,21 @@ function MarkCard({
   );
 }
 
-export function ControlScreen({
-  chats,
-  projects,
-  archiveList,
-  archiveListLoading = false,
-  onUnarchiveItem,
-  onUnarchiveChat,
-  onOpenChat,
-}: ControlScreenProps) {
-  const [query, setQuery] = useState('');
-  const normalizedQuery = normalizeQuery(query);
-  const chatLookup = useMemo(() => buildChatLookup(chats), [chats]);
-  const projectById = useMemo(
-    () => new Map(projects.map((project) => [project.id, project])),
-    [projects],
-  );
+interface MarkRowModel {
+  item: SavedListItem;
+  title: string;
+  subtitle: string;
+  icon: React.ReactNode;
+  testId: string;
+}
 
-  const fileRows = useMemo<FileRowModel[]>(() => {
+function useArchivedFileRows(
+  archiveList: SavedList,
+  chats: Chat[],
+  chatLookup: Map<string, Chat>,
+  normalizedQuery: string,
+): FileRowModel[] {
+  return useMemo<FileRowModel[]>(() => {
     const rows: FileRowModel[] = [];
     const seenChatIds = new Set<string>();
     for (const item of archiveList.items) {
@@ -286,13 +283,7 @@ export function ControlScreen({
             .filter(Boolean)
             .join(' · ')
         : '';
-      rows.push({
-        item,
-        chat,
-        title,
-        subtitle,
-        meta: '',
-      });
+      rows.push({ item, chat, title, subtitle, meta: '' });
     }
     // Legacy fallback: hidden chats not yet mirrored into the archive list.
     for (const chat of chats) {
@@ -328,15 +319,15 @@ export function ControlScreen({
       ),
     );
   }, [archiveList.items, chatLookup, chats, normalizedQuery]);
+}
 
-  const markRows = useMemo(() => {
-    const rows: Array<{
-      item: SavedListItem;
-      title: string;
-      subtitle: string;
-      icon: React.ReactNode;
-      testId: string;
-    }> = [];
+function useArchivedMarkRows(
+  archiveList: SavedList,
+  normalizedQuery: string,
+  projectById: Map<string, Project>,
+): MarkRowModel[] {
+  return useMemo(() => {
+    const rows: MarkRowModel[] = [];
     for (const item of archiveList.items) {
       if (item.kind !== 'provider' && item.kind !== 'folder' && item.kind !== 'project') {
         continue;
@@ -356,8 +347,7 @@ export function ControlScreen({
         continue;
       }
       if (item.kind === 'provider') {
-        const label =
-          SOURCE_LABELS[item.chat_id as SourcePlatform] ?? item.chat_id;
+        const label = SOURCE_LABELS[item.chat_id as SourcePlatform] ?? item.chat_id;
         if (!matchesQuery(normalizedQuery, label, item.chat_id, item.kind)) continue;
         rows.push({
           item,
@@ -384,6 +374,27 @@ export function ControlScreen({
     }
     return rows;
   }, [archiveList.items, normalizedQuery, projectById]);
+}
+
+export function ControlScreen({
+  chats,
+  projects,
+  archiveList,
+  archiveListLoading = false,
+  onUnarchiveItem,
+  onUnarchiveChat,
+  onOpenChat,
+}: ControlScreenProps) {
+  const [query, setQuery] = useState('');
+  const normalizedQuery = normalizeQuery(query);
+  const chatLookup = useMemo(() => buildChatLookup(chats), [chats]);
+  const projectById = useMemo(
+    () => new Map(projects.map((project) => [project.id, project])),
+    [projects],
+  );
+
+  const fileRows = useArchivedFileRows(archiveList, chats, chatLookup, normalizedQuery);
+  const markRows = useArchivedMarkRows(archiveList, normalizedQuery, projectById);
 
   const totalItems = archiveList.items.length;
   const totalMatches = fileRows.length + markRows.length;

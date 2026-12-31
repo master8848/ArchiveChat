@@ -184,21 +184,40 @@ function safeToolInput(input: unknown): unknown {
   return Object.keys(out).length ? out : undefined;
 }
 
-function transformToolPart(part: CanonicalPart, mode: CleanupToolMode | undefined, ops: Set<string>): { part: CanonicalPart; changed: boolean } {
+type OmittedCounts = { reasoning: number; toolCalls: number };
+
+function readOmittedCounts(vendorMeta: JsonObject | undefined): OmittedCounts {
+  const raw = vendorMeta?.cleanupOmitted;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { reasoning: 0, toolCalls: 0 };
+  }
+  const rec = raw as JsonObject;
+  return {
+    reasoning: typeof rec.reasoning === "number" && rec.reasoning > 0 ? rec.reasoning : 0,
+    toolCalls: typeof rec.toolCalls === "number" && rec.toolCalls > 0 ? rec.toolCalls : 0,
+  };
+}
+
+function addOmittedCounts(
+  vendorMeta: JsonObject | undefined,
+  added: OmittedCounts,
+): JsonObject | undefined {
+  if (added.reasoning <= 0 && added.toolCalls <= 0) return vendorMeta;
+  const previous = readOmittedCounts(vendorMeta);
+  const reasoning = previous.reasoning + added.reasoning;
+  const toolCalls = previous.toolCalls + added.toolCalls;
+  const cleanupOmitted: JsonObject = {};
+  if (reasoning > 0) cleanupOmitted.reasoning = reasoning;
+  if (toolCalls > 0) cleanupOmitted.toolCalls = toolCalls;
+  return { ...(vendorMeta ?? {}), cleanupOmitted };
+}
+
+function transformToolPart(part: CanonicalPart, mode: CleanupToolMode | undefined, ops: Set<string>): { part: CanonicalPart | null; changed: boolean } {
   if (!mode || mode === "keep_full") return { part, changed: false };
   const rec = part as JsonObject;
-  const name = typeof rec.name === "string" ? rec.name : "tool";
   if (mode === "drop") {
     ops.add("drop_tool_call");
-    return {
-      changed: true,
-      part: {
-        type: "text",
-        id: part.id,
-        text: `[tool call dropped: ${name}]`,
-        vendorMeta: { cleanup: "drop_tool_call", originalType: "tool", toolName: name },
-      },
-    };
+    return { changed: true, part: null };
   }
   const vendorMeta = { ...(rec.vendorMeta && typeof rec.vendorMeta === "object" ? (rec.vendorMeta as JsonObject) : {}) };
   if (mode === "drop_output") {
@@ -222,18 +241,6 @@ function transformToolPart(part: CanonicalPart, mode: CleanupToolMode | undefine
   return { part: next as CanonicalPart, changed: true };
 }
 
-function dropReasoningPart(part: CanonicalPart, ops: Set<string>): CanonicalPart {
-  ops.add("drop_reasoning");
-  const rec = part as JsonObject;
-  const originalBytes = new TextEncoder().encode(typeof rec.text === "string" ? rec.text : "").length;
-  return {
-    type: "text",
-    id: part.id,
-    text: "[reasoning omitted]",
-    vendorMeta: { cleanup: "drop_reasoning", originalBytes },
-  };
-}
-
 function transformParts(
   parts: CanonicalPart[],
   options: {
@@ -242,20 +249,25 @@ function transformParts(
     ops: Set<string>;
     counts: { toolCalls: number; reasoning: number };
   },
-): CanonicalPart[] {
+): { parts: CanonicalPart[]; omitted: OmittedCounts } {
   const out: CanonicalPart[] = [];
+  const omitted: OmittedCounts = { reasoning: 0, toolCalls: 0 };
   for (const part of parts) {
     const type = String(part?.type ?? "");
     if (type === "tool") {
       const transformed = transformToolPart(part, options.toolCalls, options.ops);
-      if (transformed.changed) options.counts.toolCalls += 1;
-      out.push(transformed.part);
+      if (transformed.changed) {
+        options.counts.toolCalls += 1;
+        if (!transformed.part) omitted.toolCalls += 1;
+      }
+      if (transformed.part) out.push(transformed.part);
       continue;
     }
     if (type === "reasoning") {
       if (options.reasoning === "drop") {
+        options.ops.add("drop_reasoning");
         options.counts.reasoning += 1;
-        out.push(dropReasoningPart(part, options.ops));
+        omitted.reasoning += 1;
       } else {
         out.push(part);
       }
@@ -263,7 +275,7 @@ function transformParts(
     }
     out.push(part);
   }
-  return out;
+  return { parts: out, omitted };
 }
 
 function sessionMatchesScope(
@@ -467,13 +479,15 @@ export function applyCleanupToPack(
     for (const msg of entry.messages) {
       const beforeLen = new TextEncoder().encode(JSON.stringify(msg.parts)).length;
       const originalPartCount = msg.parts.length;
-      const nextParts = transformParts(msg.parts, {
+      const transformed = transformParts(msg.parts, {
         reasoning: reasoningMode,
         toolCalls: toolMode,
         ops,
         counts,
       });
+      const nextParts = transformed.parts;
       msg.parts = nextParts;
+      msg.vendorMeta = addOmittedCounts(msg.vendorMeta, transformed.omitted);
       if (isSubagent) {
         const afterLen = new TextEncoder().encode(JSON.stringify(msg.parts)).length;
         if (afterLen !== beforeLen || nextParts.length !== originalPartCount) {
@@ -656,5 +670,4 @@ export async function repackDecodedPack(
     : `${requested}${MBSKSACC_EXT}`;
   return { bytes, manifest, filename };
 }
-
 

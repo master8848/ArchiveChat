@@ -483,7 +483,22 @@ function renderMessagesMarkdown(messages: Message[], lines: string[], level: num
     if (meta.length) lines.push(`*${meta.join(" · ")}*`);
     lines.push("");
     for (const part of message.parts) renderPartMarkdown(part, lines, Math.min(6, level + 1));
+    const omitted = omittedSummaryFor(message);
+    if (omitted) lines.push(`_${omitted}_`, "");
   }
+}
+
+function omittedSummaryFor(message: Message): string | null {
+  const meta = message.vendorMeta;
+  const raw = meta?.cleanupOmitted;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as JsonObject;
+  const thinking = typeof record.reasoning === "number" ? record.reasoning : 0;
+  const toolCalls = typeof record.toolCalls === "number" ? record.toolCalls : 0;
+  const pieces: string[] = [];
+  if (thinking > 0) pieces.push(`${thinking} thinking`);
+  if (toolCalls > 0) pieces.push(`${toolCalls} tool call${toolCalls === 1 ? "" : "s"}`);
+  return pieces.length > 0 ? `${pieces.join(" · ")} omitted` : null;
 }
 
 function renderSubagentsMarkdown(subagents: SubagentExport[], lines: string[], level: number): void {
@@ -544,7 +559,9 @@ function renderMessageHtml(message: Message): string {
   const role = String(message.role ?? "unknown");
   const parts = message.parts.map(renderPartHtml).join("\n");
   const model = message.modelId ? `<div class="meta">model: ${escapeHtml(message.modelId)}</div>` : "";
-  return `<article class="message role-${escapeHtml(role)}"><h2>${escapeHtml(role)}</h2>${model}${parts}</article>`;
+  const omitted = omittedSummaryFor(message);
+  const omittedHtml = omitted ? `<div class="meta omitted">${escapeHtml(omitted)}</div>` : "";
+  return `<article class="message role-${escapeHtml(role)}"><h2>${escapeHtml(role)}</h2>${model}${parts}${omittedHtml}</article>`;
 }
 
 function renderSubagentHtml(subagent: SubagentExport): string {

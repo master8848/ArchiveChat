@@ -128,6 +128,9 @@ export function hasVisibleMessageParts(
   showThinking: boolean,
   showTools: boolean
 ): boolean {
+  if (message.omitted && (message.omitted.thinking > 0 || message.omitted.toolCalls > 0)) {
+    return true;
+  }
   return message.parts.some((part) => isPartVisible(part, showThinking, showTools));
 }
 
@@ -199,6 +202,18 @@ export function summarizeActivity(parts: Part[]): string {
     pieces.push(`${attachments} attachment${attachments === 1 ? '' : 's'}`);
   }
   return pieces.join(' · ');
+}
+
+export function summarizeOmitted(omitted: Message['omitted']): string {
+  if (!omitted) return '';
+  const pieces: string[] = [];
+  if (omitted.thinking > 0) pieces.push(`${omitted.thinking} thinking`);
+  if (omitted.toolCalls > 0) {
+    pieces.push(
+      `${omitted.toolCalls} tool call${omitted.toolCalls === 1 ? '' : 's'}`
+    );
+  }
+  return pieces.length > 0 ? `${pieces.join(' · ')} omitted` : '';
 }
 
 export function getSearchScopeLabel(

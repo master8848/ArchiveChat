@@ -31,12 +31,14 @@ import {
   isActivityPart,
   messageMatchesId,
   summarizeActivity,
+  summarizeOmitted,
 } from './helpers';
 import { loadCommentAuthor, saveCommentAuthor } from './comments';
 import { MessagePart } from './MessagePart';
 import { SubagentCard } from './SubagentCard';
 import type { ListPickerMode, ListReferenceItem, SubagentTarget } from './types';
-import { Avatar, AvatarFallback } from '../ui/avatar';
+import { useProfilePreferences } from '../../state/profile-preferences';
+import { Avatar, AvatarFallback, AvatarImage } from '../ui/avatar';
 import { Bubble, BubbleContent } from '../ui/bubble';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -148,6 +150,7 @@ export function MessageRow({
   const [commentOpen, setCommentOpen] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [commentAuthor, setCommentAuthor] = useState(() => loadCommentAuthor());
+  const profile = useProfilePreferences();
 
   useEffect(() => {
     if (!menuOpen) {
@@ -168,8 +171,9 @@ export function MessageRow({
   const isHighlighted = messageMatchesId(msg, highlightMessageId) || matchesFind;
 
   const visibleParts = getVisibleParts(msg.parts, showThinking, showTools);
+  const omittedSummary = summarizeOmitted(msg.omitted);
 
-  if (visibleParts.length === 0) return null;
+  if (visibleParts.length === 0 && !omittedSummary) return null;
 
   if (msg.subagent) {
     const sessionId =
@@ -348,13 +352,27 @@ export function MessageRow({
     >
       <MessageAvatar>
         <Avatar size="sm">
-          <AvatarFallback>
-            {isUser ? (
-              <UserRound className="h-3.5 w-3.5" />
-            ) : (
-              <Bot className="h-3.5 w-3.5" />
-            )}
-          </AvatarFallback>
+          {isUser && profile.avatarDataUrl ? (
+            <AvatarImage
+              src={profile.avatarDataUrl}
+              alt={profile.displayName || 'You'}
+              data-testid="message-avatar-image"
+            />
+          ) : !isUser && profile.assistantAvatarDataUrl ? (
+            <AvatarImage
+              src={profile.assistantAvatarDataUrl}
+              alt={profile.displayName ? `${profile.displayName}'s assistant` : 'Assistant'}
+              data-testid="message-avatar-image"
+            />
+          ) : (
+            <AvatarFallback>
+              {isUser ? (
+                <UserRound className="h-3.5 w-3.5" />
+              ) : (
+                <Bot className="h-3.5 w-3.5" />
+              )}
+            </AvatarFallback>
+          )}
         </Avatar>
       </MessageAvatar>
 
@@ -365,10 +383,10 @@ export function MessageRow({
           ) : (
             source && <SourceIcon source={source} className="h-3.5 w-3.5" />
           )}
-          <span>{isUser ? 'You' : sourceLabel}</span>
+          <span>{isUser ? profile.displayName?.trim() || 'You' : sourceLabel}</span>
         </MessageHeader>
 
-        {visibleParts.length > 0 && (
+        {(visibleParts.length > 0 || omittedSummary) && (
           <Bubble
             variant={bubbleVariant}
             align={messageAlign}
@@ -423,6 +441,14 @@ export function MessageRow({
                   </div>
                 )}
                 {textParts.map(renderPart)}
+                {omittedSummary && (
+                  <div
+                    className="w-full font-mono text-xs text-muted-foreground"
+                    data-testid={`omitted-summary-${msg.message_id}`}
+                  >
+                    {omittedSummary}
+                  </div>
+                )}
               </div>
             </BubbleContent>
           </Bubble>

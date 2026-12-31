@@ -147,6 +147,7 @@ export function messageToApi(message: Message): JsonObject {
     tokens: message.tokens ?? null,
     parts: message.parts.map(partToApi),
   };
+  if (message.vendorMeta !== undefined) base.vendorMeta = message.vendorMeta;
   if (message.kind === "subagent") {
     base._type = "subagent";
     base.title = message.title ?? null;

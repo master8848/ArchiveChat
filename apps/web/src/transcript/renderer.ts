@@ -638,6 +638,42 @@
     return `<div class="branch-pills" aria-label="Branches"><span class="branch-pills-label">Branches</span>${pills}</div>`;
   }
 
+  function omittedCountsForMessage(message) {
+    const counts = { thinking: 0, toolCalls: 0 };
+    const vendorMeta = message?.vendorMeta && typeof message.vendorMeta === "object" ? message.vendorMeta : null;
+    const meta = vendorMeta?.cleanupOmitted && typeof vendorMeta.cleanupOmitted === "object"
+      ? vendorMeta.cleanupOmitted
+      : null;
+    if (meta) {
+      const thinking = Number(meta.reasoning ?? meta.thinking ?? 0);
+      const toolCalls = Number(meta.toolCalls ?? meta.tools ?? 0);
+      if (Number.isFinite(thinking) && thinking > 0) counts.thinking = thinking;
+      if (Number.isFinite(toolCalls) && toolCalls > 0) counts.toolCalls = toolCalls;
+    }
+    return counts;
+  }
+
+  function omittedPlaceholderKind(part) {
+    const type = String(part?.type ?? "text").toLowerCase();
+    const cleanup = part?.vendorMeta && typeof part.vendorMeta.cleanup === "string" ? part.vendorMeta.cleanup : "";
+    if (cleanup === "drop_reasoning") return "thinking";
+    if (cleanup === "drop_tool_call") return "toolCalls";
+    if (type !== "text") return null;
+    const text = typeof part?.text === "string" ? part.text.trim() : "";
+    if (text === "[reasoning omitted]") return "thinking";
+    if (/^\[tool call dropped: .*\]$/.test(text)) return "toolCalls";
+    return null;
+  }
+
+  function summarizeOmittedCounts(counts) {
+    const pieces = [];
+    if (counts.thinking > 0) pieces.push(`${counts.thinking} thinking`);
+    if (counts.toolCalls > 0) {
+      pieces.push(`${counts.toolCalls} tool call${counts.toolCalls === 1 ? "" : "s"}`);
+    }
+    return pieces.length > 0 ? `${pieces.join(" · ")} omitted` : "";
+  }
+
   function renderMessage(message, options) {
     if (message?._type === "subagent") return renderSubagentCard(message);
     if (message?._type === "event") return renderEvent(message, options);
@@ -662,9 +698,23 @@
       meta.push(`<span class="pill branch-tag">${escapeHtml(String(message.branch))}</span>`);
     }
 
-    const renderedParts = (Array.isArray(message?.parts) ? message.parts : [])
-      .map((part) => renderPart(part, options))
-      .filter(Boolean);
+    const omitted = omittedCountsForMessage(message);
+    const renderedParts = [];
+    for (const part of Array.isArray(message?.parts) ? message.parts : []) {
+      const placeholder = omittedPlaceholderKind(part);
+      if (placeholder) {
+        omitted[placeholder] += 1;
+        continue;
+      }
+      const html = renderPart(part, options);
+      if (html) renderedParts.push(html);
+    }
+    const omittedSummary = summarizeOmittedCounts(omitted);
+    if (omittedSummary) {
+      renderedParts.push(
+        `<div class="part tiny-muted" data-testid="omitted-summary">${escapeHtml(omittedSummary)}</div>`,
+      );
+    }
     const body = renderedParts.length
       ? renderedParts.join("")
       : `<div class="part tiny-muted">(no message content)</div>`;

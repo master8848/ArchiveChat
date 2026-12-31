@@ -46,6 +46,7 @@ import type {
   Chat,
   ChatTier,
   Message,
+  OmittedPartCounts,
   Part,
   PartClass,
   ParsedFilterToken,
@@ -264,12 +265,57 @@ function mapRawPartToDesignParts(
   return text ? [makePart(rawId, 'text', text)] : [];
 }
 
-function mapMessageParts(message: NormalizedMessage): Part[] {
+function emptyOmittedCounts(): OmittedPartCounts {
+  return { thinking: 0, toolCalls: 0 };
+}
+
+function readOmittedCounts(raw: Record<string, unknown>): OmittedPartCounts {
+  const omitted = emptyOmittedCounts();
+  const vendorMeta = isRecord(raw.vendorMeta) ? raw.vendorMeta : null;
+  const metaRecord =
+    vendorMeta && isRecord(vendorMeta.cleanupOmitted)
+      ? vendorMeta.cleanupOmitted
+      : isRecord(raw.cleanupOmitted)
+        ? raw.cleanupOmitted
+        : null;
+  if (!metaRecord) return omitted;
+  const thinking = Number(metaRecord.reasoning ?? metaRecord.thinking ?? 0);
+  const toolCalls = Number(metaRecord.toolCalls ?? metaRecord.tools ?? 0);
+  if (Number.isFinite(thinking) && thinking > 0) omitted.thinking = thinking;
+  if (Number.isFinite(toolCalls) && toolCalls > 0) omitted.toolCalls = toolCalls;
+  return omitted;
+}
+
+function omittedPlaceholderKind(
+  part: Record<string, unknown>,
+): keyof OmittedPartCounts | null {
+  const type = String(part.type ?? 'text').toLowerCase();
+  const vendorMeta = isRecord(part.vendorMeta) ? part.vendorMeta : null;
+  const cleanup = typeof vendorMeta?.cleanup === 'string' ? vendorMeta.cleanup : '';
+  if (cleanup === 'drop_reasoning') return 'thinking';
+  if (cleanup === 'drop_tool_call') return 'toolCalls';
+  if (type !== 'text') return null;
+  const text = typeof part.text === 'string' ? part.text.trim() : '';
+  if (text === '[reasoning omitted]') return 'thinking';
+  if (/^\[tool call dropped: .*\]$/.test(text)) return 'toolCalls';
+  return null;
+}
+
+function mapMessageParts(message: NormalizedMessage): {
+  parts: Part[];
+  omitted?: OmittedPartCounts;
+} {
   const parts: Part[] = [];
+  const omitted = readOmittedCounts(message.raw ?? {});
   message.parts.forEach((part, index) => {
     if (!isRecord(part)) {
       const text = contentToString(part);
       if (text) parts.push(makePart(`${message.id}:text-${index}`, 'text', text));
+      return;
+    }
+    const placeholder = omittedPlaceholderKind(part);
+    if (placeholder) {
+      omitted[placeholder] += 1;
       return;
     }
     parts.push(...mapRawPartToDesignParts(part, message.id, index));
@@ -279,12 +325,19 @@ function mapMessageParts(message: NormalizedMessage): Part[] {
     const fallback = contentToString(raw.text ?? raw.content ?? raw.summary);
     if (fallback) parts.push(makePart(`${message.id}:text`, 'text', fallback));
   }
-  return parts;
+  const hasOmitted = omitted.thinking > 0 || omitted.toolCalls > 0;
+  return { parts, ...(hasOmitted ? { omitted } : {}) };
+}
+
+function hasOmittedParts(message: Message): boolean {
+  return Boolean(
+    message.omitted && (message.omitted.thinking > 0 || message.omitted.toolCalls > 0),
+  );
 }
 
 function isActivityOnlyMessage(message: Message): boolean {
   if (message.role !== 'assistant' || message.system || message.subagent) return false;
-  if (message.parts.length === 0) return false;
+  if (message.parts.length === 0) return hasOmittedParts(message);
   return message.parts.every((part) => part.class !== 'text');
 }
 
@@ -305,6 +358,17 @@ function mergeActivityRun(run: Message[]): Message {
     parts,
     source_message_ids: run.map((message) => message.message_id),
     part_message_ids: partMessageIds,
+    ...(run.some((message) => hasOmittedParts(message))
+      ? {
+          omitted: run.reduce<OmittedPartCounts>(
+            (acc, message) => ({
+              thinking: acc.thinking + (message.omitted?.thinking ?? 0),
+              toolCalls: acc.toolCalls + (message.omitted?.toolCalls ?? 0),
+            }),
+            emptyOmittedCounts(),
+          ),
+        }
+      : {}),
   };
 }
 
@@ -333,7 +397,7 @@ export function groupConsecutiveActivityMessages(messages: Message[]): Message[]
         next.role !== 'assistant' ||
         next.system ||
         next.subagent ||
-        next.parts.length === 0
+        (next.parts.length === 0 && !hasOmittedParts(next))
       ) {
         break;
       }
@@ -389,8 +453,9 @@ export function mapSessionDetailToMessages(detail: SessionDetail | undefined | n
     const rawRole = String(item.role ?? '').toLowerCase();
     const isSystem = rawRole === 'system' || rawRole === 'developer';
     const role = rawRole === 'user' ? 'user' : 'assistant';
-    const parts = mapMessageParts(item);
-    if (parts.length === 0) continue;
+    const mapped = mapMessageParts(item);
+    const parts = mapped.parts;
+    if (parts.length === 0 && !mapped.omitted) continue;
     for (const part of parts) {
       sizeBytes += part.raw_bytes;
       if (part.class === 'text' || part.class === 'thinking') {
@@ -407,6 +472,7 @@ export function mapSessionDetailToMessages(detail: SessionDetail | undefined | n
       ...(isSystem ? { system: true } : {}),
       timestamp: toIso(item.timestamp ?? detail.updatedAt, fallbackTime),
       parts,
+      ...(mapped.omitted ? { omitted: mapped.omitted } : {}),
     });
   }
 
@@ -946,6 +1012,7 @@ export function buildLibrarySearchRequest(input: {
   const excludeTags: string[] = [];
   const providers: string[] = [];
   const projectIds: string[] = [];
+  const lists: string[] = [];
   const scopes = new Set<'user' | 'assistant' | 'tools' | 'thinking'>();
   const request: LibrarySearchRequest = {
     q: input.query.trim(),
@@ -964,6 +1031,7 @@ export function buildLibrarySearchRequest(input: {
     if (!value) continue;
     if (token.key === 'tag') tags.push(value);
     else if (token.key === 'excludeTag') excludeTags.push(value);
+    else if (token.key === 'list') lists.push(value);
     else if (token.key === 'import') {
       request.tokens = [...(request.tokens ?? []), { key: 'import', value }];
     } else if (token.key === 'provider') providers.push(value);
@@ -990,7 +1058,9 @@ export function buildLibrarySearchRequest(input: {
     } else if (token.key === 'is') {
       if (lower === 'pinned') request.pinned = true;
       else if (lower === 'ascii') request.ascii = true;
-      else if (lower === 'hidden') request.includeHidden = true;
+      else if (lower === 'hidden' || lower === 'archived') {
+        request.tokens = [...(request.tokens ?? []), { key: 'is', value: 'archived' }];
+      }
     } else if (token.key === 'has') {
       if (lower === 'thinking') scopes.add('thinking');
       else if (lower === 'tools' || lower === 'tool' || lower.startsWith('tool_')) {
@@ -1012,6 +1082,7 @@ export function buildLibrarySearchRequest(input: {
   if (excludeTags.length) request.excludeTags = Array.from(new Set(excludeTags));
   if (providers.length) request.provider = Array.from(new Set(providers));
   if (projectIds.length) request.projectIds = Array.from(new Set(projectIds));
+  if (lists.length) request.lists = Array.from(new Set(lists));
   return request;
 }
 
@@ -1055,7 +1126,10 @@ export function useLibrarySearch(options: {
   );
   const trimmed = debounced.trim();
   const tokenNeedsRemote = (token: ParsedFilterToken) =>
-    token.key === 'has' || (token.key === 'is' && token.value.toLowerCase() === 'stub');
+    token.key === 'has' ||
+    token.key === 'list' ||
+    (token.key === 'is' &&
+      ['stub', 'archived', 'hidden'].includes(token.value.toLowerCase()));
   // Single-character prefixes can match most of a large library and stall the
   // server while typing. Wait for two characters unless a remote-only token
   // filter is active on its own.
@@ -1230,6 +1304,7 @@ const FILTER_TOKEN_KEYS = new Set<ParsedFilterToken['key']>([
   'after',
   'excludeTag',
   'chatTitle',
+  'list',
 ]);
 
 function recordToSavedList(record: SavedListRecord): SavedList {

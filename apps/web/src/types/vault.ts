@@ -2,7 +2,7 @@ import type { AccentColor, ThemePreset } from '@archive-chat/shared/appearance';
 
 export type { AccentColor, ThemePreset };
 
-export type ScreenId = 'chats' | 'lists' | 'import' | 'storage' | 'settings';
+export type ScreenId = 'chats' | 'lists' | 'import' | 'storage' | 'settings' | 'control';
 export type SettingsTabId = 'general' | 'shortcuts' | 'storage' | 'export';
 export type WorkspaceViewer = 'chat' | 'search' | 'import' | 'lists';
 export type SidebarGroupMode = 'provider' | 'tag';
@@ -49,6 +49,11 @@ export interface Part {
   has_ascii?: boolean;
 }
 
+export interface OmittedPartCounts {
+  thinking: number;
+  toolCalls: number;
+}
+
 export interface Message {
   message_id: string;
   role: MessageRole;
@@ -68,6 +73,8 @@ export interface Message {
   source_message_ids?: string[];
   /** Maps each part id to the underlying message id that owns it in a grouped row */
   part_message_ids?: Record<string, string>;
+  /** Counts of dropped reasoning/tool-call parts represented on this message */
+  omitted?: OmittedPartCounts;
 }
 
 export interface MessageComment {
@@ -266,7 +273,8 @@ export interface ParsedFilterToken {
     | 'after'
     | 'excludeTag'
     | 'import'
-    | 'chatTitle';
+    | 'chatTitle'
+    | 'list';
   value: string;
 }
 

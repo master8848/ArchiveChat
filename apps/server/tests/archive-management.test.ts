@@ -6,11 +6,13 @@ import { OpenCodeV1Store } from "../src/adapters/opencode-v1";
 import { applyCleanupToPack } from "../src/cleanup";
 import { createHandler } from "../src/app";
 import type { DecodedPack } from "../src/core/ports";
+import { messageToApi } from "../src/core/serialize";
 import type {
   CanonicalMessage,
   CanonicalSession,
   CleanupRules,
   JsonObject,
+  Message,
 } from "../src/core/types";
 import { sha256Hex } from "../src/core/util";
 import { createExporter } from "../src/core/export";
@@ -159,10 +161,13 @@ describe("archive management", () => {
     const result = applyCleanupToPack(pack, rules, { presetId: "p-test", presetVersion: 2 });
     const rootMessages = result.pack.sessions.get("s-root")!.messages;
     const assistant = rootMessages.find((m) => m.id === "m2")!;
-    const reasoning = assistant.parts.find(
-      (p) => (p as JsonObject).text === "[reasoning omitted]",
-    ) as JsonObject;
-    expect(reasoning).toBeTruthy();
+    expect(assistant.parts.some((p) => p.type === "reasoning")).toBe(false);
+    expect(JSON.stringify(assistant.parts)).not.toContain("[reasoning omitted]");
+    expect(JSON.stringify(assistant.parts)).not.toContain("[tool call dropped");
+    expect(assistant.vendorMeta?.cleanupOmitted).toEqual({ reasoning: 1 });
+    expect(messageToApi(assistant as unknown as Message).vendorMeta).toEqual({
+      cleanupOmitted: { reasoning: 1 },
+    });
     const tool = assistant.parts.find((p) => p.type === "tool") as JsonObject;
     expect(tool.output).toBeUndefined();
     expect((tool.input as JsonObject).command).toBe("ls -la");
@@ -203,6 +208,10 @@ describe("archive management", () => {
     const decoded = await archive.importer.decodeBytes(repacked.bytes, undefined, { validationMode: "strict" });
     expect(decoded.sessions.size).toBe(2);
     expect(decoded.manifest.profile).toBe("compact");
+    const decodedMessage = decoded.sessions
+      .get("s-root")
+      ?.messages.find((message) => message.id === "m2");
+    expect(decodedMessage?.vendorMeta?.cleanupOmitted).toEqual({ reasoning: 1 });
   });
 
   test("import tolerates malformed JSONL and invalid parts, strict rejects", async () => {

@@ -617,6 +617,12 @@ describe("StreamImportService execute", () => {
     expect(parts.some((part) => part.type === "tool")).toBe(false);
     expect(JSON.stringify(parts)).not.toContain("private thoughts");
     expect(JSON.stringify(parts)).not.toContain("secret output");
+    expect(JSON.stringify(parts)).not.toContain("reasoning omitted");
+    expect(JSON.stringify(parts)).not.toContain("tool call dropped");
+    expect(appended?.input.messages[0]?.vendorMeta?.cleanupOmitted).toEqual({
+      reasoning: 1,
+      toolCalls: 1,
+    });
     expect(result.cleanup?.operations).toContain("drop_reasoning");
     expect(result.cleanup?.operations).toContain("drop_tool_call");
   });

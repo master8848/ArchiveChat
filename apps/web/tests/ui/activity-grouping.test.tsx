@@ -165,6 +165,112 @@ describe("consecutive activity grouping", () => {
     ]);
   });
 
+  test("aggregates cleanup omitted counts across grouped messages without placeholder parts", () => {
+    const detail = {
+      payload: {},
+      session: {},
+      title: "Cleaned chat",
+      updatedAt: 1_700_000_000_000,
+      events: [],
+      branches: [],
+      messages: [
+        {
+          raw: {},
+          _type: "message" as const,
+          id: "u1",
+          role: "user",
+          model: null,
+          timestamp: 1_700_000_000_000,
+          cost: null,
+          tokens: null,
+          parts: [{ type: "text", text: "Fix the build" }],
+        },
+        {
+          raw: { vendorMeta: { cleanupOmitted: { reasoning: 1, toolCalls: 2 } } },
+          _type: "message" as const,
+          id: "a1",
+          role: "assistant",
+          model: null,
+          timestamp: 1_700_000_001_000,
+          cost: null,
+          tokens: null,
+          parts: [],
+        },
+        {
+          raw: { vendorMeta: { cleanupOmitted: { reasoning: 1, toolCalls: 1 } } },
+          _type: "message" as const,
+          id: "a2",
+          role: "assistant",
+          model: null,
+          timestamp: 1_700_000_002_000,
+          cost: null,
+          tokens: null,
+          parts: [],
+        },
+        {
+          raw: { vendorMeta: { cleanupOmitted: { reasoning: 1 } } },
+          _type: "message" as const,
+          id: "a3",
+          role: "assistant",
+          model: null,
+          timestamp: 1_700_000_003_000,
+          cost: null,
+          tokens: null,
+          parts: [{ type: "text", text: "Fixed." }],
+        },
+      ],
+    };
+
+    const mapped = mapSessionDetailToMessages(detail as never);
+    expect(mapped.messages).toHaveLength(2);
+    const merged = mapped.messages[1]!;
+    expect(merged.source_message_ids).toEqual(["a1", "a2", "a3"]);
+    expect(merged.parts.map((part) => part.content)).toEqual(["Fixed."]);
+    expect(merged.omitted).toEqual({ thinking: 3, toolCalls: 3 });
+  });
+
+  test("folds legacy cleanup placeholder text parts into omitted counts", () => {
+    const detail = {
+      payload: {},
+      session: {},
+      title: "Legacy cleaned chat",
+      updatedAt: 1_700_000_000_000,
+      events: [],
+      branches: [],
+      messages: [
+        {
+          raw: {},
+          _type: "message" as const,
+          id: "a1",
+          role: "assistant",
+          model: null,
+          timestamp: 1_700_000_001_000,
+          cost: null,
+          tokens: null,
+          parts: [
+            {
+              type: "text",
+              text: "[reasoning omitted]",
+              vendorMeta: { cleanup: "drop_reasoning" },
+            },
+            {
+              type: "text",
+              text: "[tool call dropped: bash]",
+              vendorMeta: { cleanup: "drop_tool_call" },
+            },
+            { type: "text", text: "[tool call dropped: bash]" },
+            { type: "text", text: "Final answer" },
+          ],
+        },
+      ],
+    };
+
+    const mapped = mapSessionDetailToMessages(detail as never);
+    expect(mapped.messages).toHaveLength(1);
+    expect(mapped.messages[0]?.parts.map((part) => part.content)).toEqual(["Final answer"]);
+    expect(mapped.messages[0]?.omitted).toEqual({ thinking: 1, toolCalls: 2 });
+  });
+
 });
 
 describe("grouped activity row", () => {
@@ -234,5 +340,110 @@ describe("grouped activity row", () => {
 
     await user.click(screen.getByRole("menuitem", { name: "Delete message permanently…" }));
     expect(onDeleteMessage).toHaveBeenCalledWith("c1", ["m1", "m2"]);
+  });
+
+  test("renders a single omitted summary for a cleaned message", () => {
+    const message: Message = {
+      message_id: "m1",
+      role: "assistant",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      parts: [
+        makePart({ part_id: "p1", class: "text", content: "Final answer" }),
+      ],
+      omitted: { thinking: 1, toolCalls: 4 },
+    };
+
+    render(
+      <MessageRow
+        msg={message}
+        chatId="c1"
+        chatTitle="Test chat"
+        sourceLabel="Pi"
+        alignRight={false}
+        highlightMessageId={null}
+        findQuery=""
+        showThinking
+        showTools
+        savedLists={[]}
+        expandedBlocks={{}}
+        editingPartId={null}
+        partDraft=""
+        copiedMsgId={null}
+        menuOpen={false}
+        listPickerMode={null}
+        newListName=""
+        menuRef={{ current: null }}
+        onToggleMenu={() => {}}
+        onCloseMenu={() => {}}
+        onSetListPickerMode={() => {}}
+        onChangeNewListName={() => {}}
+        onCopyMessage={() => {}}
+        onStartEditPart={() => {}}
+        onCancelEditPart={() => {}}
+        onSaveEditPart={() => {}}
+        onChangePartDraft={() => {}}
+        onToggleBlock={() => {}}
+        onPrunePart={() => {}}
+        onPurgePart={() => {}}
+        onAddToList={() => {}}
+        onCreateListAndAdd={() => {}}
+      />,
+    );
+
+    const summary = screen.getByTestId("omitted-summary-m1");
+    expect(summary.textContent).toBe("1 thinking · 4 tool calls omitted");
+    expect(screen.queryByText(/\[reasoning omitted\]/)).toBeNull();
+    expect(screen.queryByText(/\[tool call dropped/)).toBeNull();
+  });
+
+  test("renders an omitted-only message with just the count summary", () => {
+    const message: Message = {
+      message_id: "m2",
+      role: "assistant",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      parts: [],
+      omitted: { thinking: 2, toolCalls: 3 },
+    };
+
+    render(
+      <MessageRow
+        msg={message}
+        chatId="c1"
+        chatTitle="Test chat"
+        sourceLabel="Pi"
+        alignRight={false}
+        highlightMessageId={null}
+        findQuery=""
+        showThinking
+        showTools
+        savedLists={[]}
+        expandedBlocks={{}}
+        editingPartId={null}
+        partDraft=""
+        copiedMsgId={null}
+        menuOpen={false}
+        listPickerMode={null}
+        newListName=""
+        menuRef={{ current: null }}
+        onToggleMenu={() => {}}
+        onCloseMenu={() => {}}
+        onSetListPickerMode={() => {}}
+        onChangeNewListName={() => {}}
+        onCopyMessage={() => {}}
+        onStartEditPart={() => {}}
+        onCancelEditPart={() => {}}
+        onSaveEditPart={() => {}}
+        onChangePartDraft={() => {}}
+        onToggleBlock={() => {}}
+        onPrunePart={() => {}}
+        onPurgePart={() => {}}
+        onAddToList={() => {}}
+        onCreateListAndAdd={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId("omitted-summary-m2").textContent).toBe(
+      "2 thinking · 3 tool calls omitted",
+    );
   });
 });

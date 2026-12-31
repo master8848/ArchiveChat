@@ -3,7 +3,7 @@ import type { AccentColor, ThemePreset } from '@archive-chat/shared/appearance';
 export type { AccentColor, ThemePreset };
 
 export type ScreenId = 'chats' | 'lists' | 'import' | 'storage' | 'settings';
-export type SettingsTabId = 'general' | 'storage' | 'export';
+export type SettingsTabId = 'general' | 'shortcuts' | 'storage' | 'export';
 export type WorkspaceViewer = 'chat' | 'search' | 'import' | 'lists';
 export type SidebarGroupMode = 'provider' | 'tag';
 export type SidebarTabId = 'sources' | 'tags' | 'lists';
@@ -174,6 +174,15 @@ export interface ConfirmOptions {
   defaultOptionId?: string;
 }
 
+export type ShortcutBinding = string | readonly string[];
+
+export interface ShortcutPreferences {
+  /** User overrides keyed by shortcut id; `null` leaves the shortcut unbound. */
+  bindings?: Record<string, ShortcutBinding | null>;
+  /** Shortcut ids disabled by the user. */
+  disabled?: string[];
+}
+
 export interface UiPreferences {
   theme?: ThemeMode;
   themePreset?: ThemePreset;
@@ -181,6 +190,7 @@ export interface UiPreferences {
   themeRadius?: ThemeRadius;
   railSide?: RailSide;
   chatLayout?: ChatLayoutMode;
+  shortcuts?: ShortcutPreferences;
 }
 
 export type WorkspaceTabKind = 'chat' | 'search' | 'lists' | 'import';

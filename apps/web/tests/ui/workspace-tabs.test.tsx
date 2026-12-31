@@ -241,7 +241,7 @@ describe('resolveWorkspaceTabShortcut', () => {
 });
 
 describe('workspace tab scroll animation math', () => {
-  test('returns null when the active tab is already comfortably visible', () => {
+  test('returns null when the active tab is already centered', () => {
     expect(
       resolveWorkspaceTabScrollTarget({
         scrollLeft: 0,
@@ -251,6 +251,18 @@ describe('workspace tab scroll animation math', () => {
         tabWidth: 180,
       }),
     ).toBeNull();
+  });
+
+  test('pans a visible but off-center tab to the middle', () => {
+    expect(
+      resolveWorkspaceTabScrollTarget({
+        scrollLeft: 0,
+        clientWidth: 600,
+        scrollWidth: 1400,
+        tabLeft: 300,
+        tabWidth: 180,
+      }),
+    ).toBe(90);
   });
 
   test('centers an off-screen tab and clamps to the scroll range', () => {
@@ -288,8 +300,8 @@ describe('workspace tab scroll animation math', () => {
 
   test('duration grows with distance but stays quick', () => {
     expect(resolveWorkspaceTabScrollDuration(0)).toBe(0);
-    expect(resolveWorkspaceTabScrollDuration(100)).toBe(165);
-    expect(resolveWorkspaceTabScrollDuration(2000)).toBe(340);
-    expect(resolveWorkspaceTabScrollDuration(-100)).toBe(165);
+    expect(resolveWorkspaceTabScrollDuration(100)).toBe(200);
+    expect(resolveWorkspaceTabScrollDuration(2000)).toBe(420);
+    expect(resolveWorkspaceTabScrollDuration(-100)).toBe(200);
   });
 });

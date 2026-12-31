@@ -9,6 +9,7 @@ import {
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ArrowLeft,
+  Bookmark,
   Brain,
   ChevronDown,
   ChevronUp,
@@ -88,6 +89,7 @@ import {
   type ChatScrollSnapshot,
 } from './chat-scroll-memory';
 import { decodeChatId } from '../../state/vault';
+import { ShortcutScope, useShortcut } from '../../state/shortcuts';
 import type { ScrollMarkerEntry } from './ScrollMarkers';
 import type {
   ListReferenceItem,
@@ -235,6 +237,11 @@ export function ChatReader({
   const scrollerHostRef = useRef<HTMLDivElement>(null);
   const scrollTokenRef = useRef(0);
   const [viewportEl, setViewportEl] = useState<HTMLDivElement | null>(null);
+  const viewportElementRef = useRef<HTMLDivElement | null>(null);
+  const handleViewportRef = useCallback((el: HTMLDivElement | null) => {
+    viewportElementRef.current = el;
+    setViewportEl(el);
+  }, []);
   const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
   const [scrollRequest, setScrollRequest] = useState<ScrollRequest | null>(null);
@@ -243,6 +250,9 @@ export function ChatReader({
   const [comments, setComments] = useState<MessageComment[]>(() => loadComments());
   const [subagentHistory, setSubagentHistory] = useState<SubagentTarget[]>([]);
   const subagentTarget = subagentHistory[subagentHistory.length - 1] ?? null;
+  const [chatListPickerOpen, setChatListPickerOpen] = useState(false);
+  const [chatNewListName, setChatNewListName] = useState('');
+  const chatListPickerRef = useRef<HTMLDivElement>(null);
   const initialScrollRef = useRef<{
     chatId: string;
     snapshot: ChatScrollSnapshot | null;
@@ -369,7 +379,8 @@ export function ChatReader({
   ]);
 
   useLayoutEffect(() => {
-    if (!viewportEl) return;
+    const viewport = viewportElementRef.current;
+    if (!viewport) return;
     const chatId = selectedChat.chat_id;
     if (restoredChatRef.current === chatId) return;
     const initial = initialScrollRef.current;
@@ -382,6 +393,7 @@ export function ChatReader({
     // A deep-linked message or comment jump owns the initial scroll.
     if (highlightMessageId) {
       restoredChatRef.current = chatId;
+      viewport.style.visibility = '';
       return;
     }
     if (detailLoading) return;
@@ -394,9 +406,13 @@ export function ChatReader({
     const finishRestore = () => {
       if (restoreTokenRef.current !== restoreToken) return;
       restoringScrollRef.current = false;
+      viewport.style.visibility = '';
     };
 
     if (shouldVirtualize) {
+      // Keep the transcript hidden while the virtualizer measures and settles
+      // so the top of the chat never flashes before the saved anchor lands.
+      viewport.style.visibility = 'hidden';
       if (!listEl || scrollMargin <= 0) return;
       restoredChatRef.current = chatId;
       restoringScrollRef.current = true;
@@ -407,23 +423,21 @@ export function ChatReader({
           )
         : -1;
       if (index < 0) {
-        viewportEl.scrollTop = snapshot.scrollTop;
+        viewport.scrollTop = snapshot.scrollTop;
         window.requestAnimationFrame(finishRestore);
         return;
       }
       let correctionFrames = 0;
       const correctAnchorOffset = () => {
-        const anchor = anchorId
-          ? findMessageElement(viewportEl, anchorId)
-          : null;
+        const anchor = anchorId ? findMessageElement(viewport, anchorId) : null;
         if (anchor) {
-          const viewportRect = viewportEl.getBoundingClientRect();
+          const viewportRect = viewport.getBoundingClientRect();
           const anchorRect = anchor.getBoundingClientRect();
           if (viewportRect.height > 0 && anchorRect.height > 0) {
             const delta =
               anchorRect.top - viewportRect.top - snapshot.anchorOffset;
             if (Math.abs(delta) > 1) {
-              viewportEl.scrollTop += delta;
+              viewport.scrollTop += delta;
               if (correctionFrames < 4) {
                 correctionFrames += 1;
                 window.requestAnimationFrame(correctAnchorOffset);
@@ -447,21 +461,24 @@ export function ChatReader({
 
     restoredChatRef.current = chatId;
     restoringScrollRef.current = true;
+    // Hidden only for the synchronous restore below; browser paints after
+    // layout effects, so the user never sees the pre-restore frame.
+    viewport.style.visibility = 'hidden';
     let target = snapshot.scrollTop;
     if (snapshot.anchorId) {
-      const anchor = findMessageElement(viewportEl, snapshot.anchorId);
+      const anchor = findMessageElement(viewport, snapshot.anchorId);
       if (anchor) {
-        const viewportRect = viewportEl.getBoundingClientRect();
+        const viewportRect = viewport.getBoundingClientRect();
         const anchorRect = anchor.getBoundingClientRect();
         if (viewportRect.height > 0 && anchorRect.height > 0) {
           const anchorTop =
-            anchorRect.top - viewportRect.top + viewportEl.scrollTop;
+            anchorRect.top - viewportRect.top + viewport.scrollTop;
           target = anchorTop - snapshot.anchorOffset;
         }
       }
     }
-    viewportEl.scrollTop = Math.max(0, target);
-    window.requestAnimationFrame(finishRestore);
+    viewport.scrollTop = Math.max(0, target);
+    finishRestore();
   }, [
     viewportEl,
     listEl,
@@ -526,86 +543,76 @@ export function ChatReader({
     }
   }, [showFindBar]);
 
+  const openFindBar = () => {
+    setShowFindBar(true);
+    window.requestAnimationFrame(() => findInputRef.current?.focus());
+  };
+
+  const toggleFindBar = () => {
+    if (showFindBar) {
+      setShowFindBar(false);
+      setFindQuery('');
+    } else {
+      openFindBar();
+    }
+  };
+
+  useShortcut('chat.toggleFind', toggleFindBar);
+  useShortcut('chat.find', openFindBar);
+  useShortcut('chat.toggleThinking', () => setShowThinking((v) => !v));
+  useShortcut('chat.toggleTools', () => setShowTools((v) => !v));
+  useShortcut('chat.toggleInspector', () => setShowInspector((v) => !v));
+  useShortcut('chat.pruneThinking', () =>
+    onPruneChatByClass(selectedChat.chat_id, 'thinking')
+  );
+  useShortcut('chat.pruneTools', () =>
+    onPruneChatByClass(selectedChat.chat_id, 'all_tools')
+  );
+  useShortcut('chat.addTag', () => {
+    setNewTagDraft('');
+    setAddingTag(true);
+  });
+  useShortcut('chat.addToList', () => {
+    setChatListPickerOpen(true);
+  });
+
+  // Escape is an internal dismissal key (menus, editing, find bar, inspector)
+  // and stays local to the reader rather than being user-rebindable.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const inField =
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable);
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        if (showFindBar) {
-          setShowFindBar(false);
-          setFindQuery('');
-        } else {
-          setShowFindBar(true);
-          window.requestAnimationFrame(() => findInputRef.current?.focus());
-        }
-        return;
-      }
-
-      if (e.key === 'Escape') {
-        if (editingTitle) {
-          setEditingTitle(false);
-        } else if (editingPartId) {
-          setEditingPartId(null);
-        } else if (openMenuMsgId) {
-          setOpenMenuMsgId(null);
-          setListPickerMode(null);
-        } else if (showFindBar) {
-          setShowFindBar(false);
-          setFindQuery('');
-        } else if (showInspector) {
-          setShowInspector(false);
-        }
-        return;
-      }
-
-      if (inField) return;
-
-      if (e.key === '/') {
-        e.preventDefault();
-        setShowFindBar(true);
-        window.requestAnimationFrame(() => findInputRef.current?.focus());
-      } else if (e.key === 'h') {
-        e.preventDefault();
-        setShowThinking((v) => !v);
-      } else if (e.key === 't') {
-        e.preventDefault();
-        setShowTools((v) => !v);
-      } else if (e.key === 'i' || e.key === 'I') {
-        e.preventDefault();
-        setShowInspector((v) => !v);
-      } else if (e.key === 'H' && e.shiftKey) {
-        e.preventDefault();
-        onPruneChatByClass(selectedChat.chat_id, 'thinking');
-      } else if (e.key === 'T' && e.shiftKey) {
-        e.preventDefault();
-        onPruneChatByClass(selectedChat.chat_id, 'all_tools');
+      if (e.key !== 'Escape') return;
+      if (chatListPickerOpen) {
+        setChatListPickerOpen(false);
+        setChatNewListName('');
+      } else if (editingTitle) {
+        setEditingTitle(false);
+      } else if (editingPartId) {
+        setEditingPartId(null);
+      } else if (openMenuMsgId) {
+        setOpenMenuMsgId(null);
+        setListPickerMode(null);
+      } else if (showFindBar) {
+        setShowFindBar(false);
+        setFindQuery('');
+      } else if (showInspector) {
+        setShowInspector(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    selectedChat.chat_id,
+    chatListPickerOpen,
     editingTitle,
     editingPartId,
     openMenuMsgId,
     showFindBar,
     showInspector,
-    onPruneChatByClass,
     setEditingPartId,
     setEditingTitle,
     setListPickerMode,
     setOpenMenuMsgId,
     setShowFindBar,
     setShowInspector,
-    setShowThinking,
-    setShowTools,
     setFindQuery,
   ]);
 
@@ -620,6 +627,20 @@ export function ChatReader({
     document.addEventListener('mousedown', onOutside);
     return () => document.removeEventListener('mousedown', onOutside);
   }, [setOpenMenuMsgId, setListPickerMode, setNewListName]);
+
+  useEffect(() => {
+    if (!chatListPickerOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (
+        chatListPickerRef.current &&
+        !chatListPickerRef.current.contains(e.target as Node)
+      ) {
+        setChatListPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [chatListPickerOpen]);
 
   const resolvedComments = useMemo(
     () =>
@@ -725,6 +746,26 @@ export function ChatReader({
     }
     setNewTagDraft('');
     setAddingTag(false);
+  };
+
+  const chatListItem: ListReferenceItem = {
+    kind: 'chat',
+    chat_id: selectedChat.chat_id,
+    label: selectedChat.title,
+  };
+
+  const handleAddChatToList = (listId: string) => {
+    onAddToList(listId, chatListItem);
+    setChatListPickerOpen(false);
+    setChatNewListName('');
+  };
+
+  const handleCreateAndAddChatList = () => {
+    const name = chatNewListName.trim();
+    if (!name) return;
+    onCreateListAndAdd(name, chatListItem);
+    setChatListPickerOpen(false);
+    setChatNewListName('');
   };
 
   const closeMenu = () => {
@@ -910,6 +951,7 @@ export function ChatReader({
   );
 
   return (
+    <ShortcutScope scope="chat">
     <div className="flex h-full min-h-0 flex-col bg-background">
       {/* Top Bar: Back + Editable Chat Title (No breadcrumb) + View Controls */}
       <div className="border-b border-border px-6 py-2.5">
@@ -1152,7 +1194,7 @@ export function ChatReader({
           >
             <MessageScroller className="min-w-0 flex-1">
               <MessageScrollerViewport
-                ref={setViewportEl}
+                ref={handleViewportRef}
                 className="px-6 py-8"
                 onScroll={(event) => {
                   if (restoringScrollRef.current) return;
@@ -1287,6 +1329,83 @@ export function ChatReader({
                           <span>Add tag</span>
                         </Button>
                       )}
+
+                      <div className="relative inline-flex" ref={chatListPickerRef}>
+                        <Button
+                          type="button"
+                          onClick={() => setChatListPickerOpen((open) => !open)}
+                          data-testid="reader-add-to-list-btn"
+                          aria-haspopup="menu"
+                          aria-expanded={chatListPickerOpen}
+                          variant="ghost"
+                          size="xs"
+                          className="gap-0.5 text-[11px] text-primary hover:underline"
+                        >
+                          <Bookmark className="h-3 w-3" />
+                          <span>Add to list</span>
+                        </Button>
+                        {chatListPickerOpen && (
+                          <div
+                            role="menu"
+                            aria-label="Add chat to list"
+                            data-testid="reader-list-picker"
+                            className="absolute left-0 top-full z-50 mt-1 w-56 rounded-xl border border-border bg-popover p-1 text-xs text-popover-foreground shadow-xl"
+                          >
+                            {savedLists.length === 0 ? (
+                              <div className="px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                                No lists yet
+                              </div>
+                            ) : (
+                              savedLists.map((list) => (
+                                <button
+                                  key={list.list_id}
+                                  type="button"
+                                  role="menuitem"
+                                  data-testid={`reader-list-option-${list.list_id}`}
+                                  onClick={() => handleAddChatToList(list.list_id)}
+                                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent hover:text-accent-foreground cursor-pointer"
+                                >
+                                  <span className="truncate">{list.name}</span>
+                                  <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+                                    {list.items.length}
+                                  </span>
+                                </button>
+                              ))
+                            )}
+                            <div className="mt-1 flex items-center gap-1 border-t border-border px-1 pt-1.5">
+                              <Input
+                                type="text"
+                                value={chatNewListName}
+                                onChange={(e) => setChatNewListName(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleCreateAndAddChatList();
+                                  }
+                                  if (e.key === 'Escape') {
+                                    setChatListPickerOpen(false);
+                                    setChatNewListName('');
+                                  }
+                                }}
+                                placeholder="New list name…"
+                                aria-label="New list name"
+                                data-testid="reader-list-new-input"
+                                className="h-7 min-w-0 flex-1 bg-background px-2 py-1 text-xs"
+                              />
+                              <Button
+                                type="button"
+                                onClick={handleCreateAndAddChatList}
+                                aria-label="Create list and add chat"
+                                data-testid="reader-list-create-btn"
+                                size="icon-sm"
+                                className="h-7 w-7 shrink-0"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                   </div>
@@ -1454,5 +1573,6 @@ export function ChatReader({
         />
       ) : null}
     </div>
+    </ShortcutScope>
   );
 }

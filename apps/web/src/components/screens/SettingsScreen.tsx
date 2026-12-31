@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   Download,
   HardDrive,
+  Keyboard,
   LayoutGrid,
   Paintbrush,
   Palette,
@@ -26,6 +27,7 @@ import { SegmentedControl } from '../ui/Primitives';
 import { AccentPicker } from '../ui/accent-picker';
 import { Button } from '../ui/button';
 import { ExportScreen } from './ExportScreen';
+import { ShortcutsSettingsScreen } from './ShortcutsSettingsScreen';
 import { StorageScreen } from './StorageScreen';
 import {
   SettingsGroup,
@@ -96,6 +98,14 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     description: 'Place the collapsible file-browser rail on the left or right edge.',
     targetId: settingRowId('Sidebar dock position'),
     keywords: 'layout sidebar dock rail left right position file browser',
+  },
+  {
+    tab: 'shortcuts',
+    section: 'Keyboard shortcuts',
+    title: 'Keyboard shortcuts',
+    description: 'Rebind, disable, and reset keyboard shortcuts.',
+    targetId: settingGroupId('Keyboard shortcuts'),
+    keywords: 'keyboard shortcuts hotkeys keybindings bindings rebind keys shortcuts',
   },
   {
     tab: 'storage',
@@ -240,6 +250,7 @@ export function SettingsScreen({
     meta?: string;
   }[] = [
     { id: 'general', label: 'General', icon: Sliders },
+    { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard },
     {
       id: 'storage',
       label: 'Storage',
@@ -470,6 +481,8 @@ export function SettingsScreen({
 
             </div>
           )}
+
+          {activeTab === 'shortcuts' && <ShortcutsSettingsScreen />}
 
           {activeTab === 'storage' && <StorageScreen />}
 

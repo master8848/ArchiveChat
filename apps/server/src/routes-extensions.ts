@@ -113,6 +113,11 @@ export async function handleExtendedRequest(
       const format = (url.searchParams.get("format") ?? "mbsksacc").toLowerCase();
       const profile = url.searchParams.get("profile") === "compact" ? "compact" : "readable";
       const includeSubagents = url.searchParams.get("includeSubagents") !== "false";
+      const encryptRequested = ["1", "true", "yes"].includes(
+        (url.searchParams.get("encrypt") ?? "").toLowerCase(),
+      );
+      const backupPassword = url.searchParams.get("password") ?? undefined;
+      const encrypt = encryptRequested || backupPassword !== undefined;
       const removeAfterExport = ["1", "true", "yes"].includes(
         (
           url.searchParams.get("deleteFromLibrary") ??
@@ -148,6 +153,8 @@ export async function handleExtendedRequest(
           format,
           profile,
           includeSubagents,
+          ...(encrypt ? { encrypt: true } : {}),
+          ...(backupPassword !== undefined ? { password: backupPassword } : {}),
           ...(removeAfterExport && sessionId ? { deleteFromLibrary: true } : {}),
         },
         { total: 1, message: `Queued chat export (${format})` },

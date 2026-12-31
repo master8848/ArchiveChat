@@ -189,13 +189,13 @@ export async function handleTagRoutes(
   if (pathname === "/api/preferences") {
     if (!ctx.library) return forbidden("Library is not available");
     if (req.method === "GET") {
-      let preferences: Record<string, string> = {};
+      let preferences: Record<string, unknown> = {};
       const raw = await ctx.library.getSetting("ui.preferences");
       if (raw) {
         try {
           const parsed = JSON.parse(raw) as unknown;
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-            preferences = parsed as Record<string, string>;
+            preferences = parsed as Record<string, unknown>;
           }
         } catch {
           preferences = {};
@@ -205,7 +205,7 @@ export async function handleTagRoutes(
     }
     if (req.method === "PUT" || req.method === "POST" || req.method === "PATCH") {
       const body = (await readJson(req)) ?? {};
-      const preferences: Record<string, string> = {};
+      const preferences: Record<string, unknown> = {};
       if (body.theme === "light" || body.theme === "dark") {
         preferences.theme = body.theme;
       }
@@ -232,6 +232,41 @@ export async function handleTagRoutes(
       }
       if (body.chatLayout === "stacked" || body.chatLayout === "aligned") {
         preferences.chatLayout = body.chatLayout;
+      }
+      if (
+        body.shortcuts &&
+        typeof body.shortcuts === "object" &&
+        !Array.isArray(body.shortcuts) &&
+        JSON.stringify(body.shortcuts).length <= 100_000
+      ) {
+        preferences.shortcuts = body.shortcuts;
+      }
+      if (typeof body.displayName === "string") {
+        const name = body.displayName.trim().slice(0, 80);
+        if (name) preferences.displayName = name;
+      }
+      const isAvatarDataUrl = (value: unknown): value is string =>
+        typeof value === "string" &&
+        value.length <= 400_000 &&
+        /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(value);
+      if (isAvatarDataUrl(body.avatarDataUrl)) {
+        preferences.avatarDataUrl = body.avatarDataUrl;
+      }
+      if (isAvatarDataUrl(body.assistantAvatarDataUrl)) {
+        preferences.assistantAvatarDataUrl = body.assistantAvatarDataUrl;
+      }
+      if (
+        body.providerLogos &&
+        typeof body.providerLogos === "object" &&
+        !Array.isArray(body.providerLogos)
+      ) {
+        const logos: Record<string, string> = {};
+        for (const [key, value] of Object.entries(body.providerLogos as Record<string, unknown>)) {
+          if (Object.keys(logos).length >= 20) break;
+          if (key.length > 40 || !isAvatarDataUrl(value) || value.length > 200_000) continue;
+          logos[key] = value;
+        }
+        if (Object.keys(logos).length > 0) preferences.providerLogos = logos;
       }
       await ctx.library.setSetting("ui.preferences", JSON.stringify(preferences));
       return json({ ok: true, preferences });

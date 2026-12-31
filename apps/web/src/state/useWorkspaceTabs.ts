@@ -34,10 +34,7 @@ import type {
   WorkspaceTab,
   WorkspaceViewer,
 } from '../types/vault';
-import {
-  resolveWorkspaceTabShortcut,
-  workspaceTabId,
-} from '../components/workspace/WorkspaceTabBar';
+import { workspaceTabId } from '../components/workspace/WorkspaceTabBar';
 import {
   EMPTY_SEARCH_STATE,
   IMPORT_TAB_ID,
@@ -60,6 +57,7 @@ import {
   workspaceSearchRouteKey,
   workspaceSearchStateKey,
 } from '../routes/workspace';
+import { useShortcut } from './shortcuts';
 
 export function useWorkspaceTabs({
   activeScreen,
@@ -574,21 +572,96 @@ export function useWorkspaceTabs({
     );
   };
 
-  useEffect(() => {
-    const onWorkspaceShortcut = (event: KeyboardEvent) => {
-      const shortcut = resolveWorkspaceTabShortcut(event, openTabs, activeTabId);
-      if (!shortcut) return;
-      if (shortcut.type === 'close') {
-        event.preventDefault();
-        closeTab(shortcut.tabId);
-        return;
-      }
+  const activateTabAt = (index: number, event: KeyboardEvent) => {
+    const target = openTabs[index];
+    if (!target) return;
+    event.preventDefault();
+    handleActivateTab(workspaceTabId(target));
+  };
+
+  const activateRelativeTab = (delta: number, event: KeyboardEvent) => {
+    if (openTabs.length < 2) return;
+    const currentIndex = openTabs.findIndex(
+      (tab) => workspaceTabId(tab) === activeTabId
+    );
+    const base = currentIndex === -1 ? 0 : currentIndex;
+    const next = openTabs[(base + delta + openTabs.length) % openTabs.length];
+    if (!next) return;
+    event.preventDefault();
+    handleActivateTab(workspaceTabId(next));
+  };
+
+  useShortcut(
+    'workspace.nextTab',
+    (event) => activateRelativeTab(1, event),
+    { preventDefault: false }
+  );
+  useShortcut(
+    'workspace.previousTab',
+    (event) => activateRelativeTab(-1, event),
+    { preventDefault: false }
+  );
+  useShortcut(
+    'workspace.tab1',
+    (event) => activateTabAt(0, event),
+    { preventDefault: false }
+  );
+  useShortcut(
+    'workspace.tab2',
+    (event) => activateTabAt(1, event),
+    { preventDefault: false }
+  );
+  useShortcut(
+    'workspace.tab3',
+    (event) => activateTabAt(2, event),
+    { preventDefault: false }
+  );
+  useShortcut(
+    'workspace.tab4',
+    (event) => activateTabAt(3, event),
+    { preventDefault: false }
+  );
+  useShortcut(
+    'workspace.tab5',
+    (event) => activateTabAt(4, event),
+    { preventDefault: false }
+  );
+  useShortcut(
+    'workspace.tab6',
+    (event) => activateTabAt(5, event),
+    { preventDefault: false }
+  );
+  useShortcut(
+    'workspace.tab7',
+    (event) => activateTabAt(6, event),
+    { preventDefault: false }
+  );
+  useShortcut(
+    'workspace.tab8',
+    (event) => activateTabAt(7, event),
+    { preventDefault: false }
+  );
+  useShortcut(
+    'workspace.tab9',
+    (event) => activateTabAt(8, event),
+    { preventDefault: false }
+  );
+  useShortcut(
+    'workspace.lastTab',
+    (event) => activateTabAt(openTabs.length - 1, event),
+    { preventDefault: false }
+  );
+  useShortcut(
+    'workspace.closeTab',
+    (event) => {
+      if (!activeTabId) return;
+      if (openTabs.length < 2) return;
+      if (!openTabs.some((tab) => workspaceTabId(tab) === activeTabId)) return;
       event.preventDefault();
-      handleActivateTab(shortcut.tabId);
-    };
-    window.addEventListener('keydown', onWorkspaceShortcut);
-    return () => window.removeEventListener('keydown', onWorkspaceShortcut);
-  });
+      closeTab(activeTabId);
+    },
+    { preventDefault: false }
+  );
 
   return {
     openTabIds,

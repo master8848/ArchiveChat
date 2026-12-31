@@ -96,9 +96,10 @@ export interface WorkspaceTabScrollTargetInput {
 }
 
 /**
- * Returns the scrollLeft that reveals the tab, or null when the tab is already
- * comfortably visible (or there is nothing to scroll). Off-screen tabs are
- * centered in the strip so stepping across several tabs reads as one pan.
+ * Returns the scrollLeft that centers the tab in the strip, or null when it is
+ * already centered (or there is nothing to scroll). Centering every active tab
+ * keeps repeated tab switches reading as one continuous camera pan instead of
+ * a sequence of abrupt edge jumps.
  */
 export function resolveWorkspaceTabScrollTarget({
   scrollLeft,
@@ -106,17 +107,9 @@ export function resolveWorkspaceTabScrollTarget({
   scrollWidth,
   tabLeft,
   tabWidth,
-  edgePadding = 12,
 }: WorkspaceTabScrollTargetInput): number | null {
   const maxScroll = Math.max(0, scrollWidth - clientWidth);
   if (maxScroll <= 0 || clientWidth <= 0) return null;
-
-  const viewStart = scrollLeft;
-  const viewEnd = scrollLeft + clientWidth;
-  const tabRight = tabLeft + tabWidth;
-  const isVisible =
-    tabLeft >= viewStart + edgePadding && tabRight <= viewEnd - edgePadding;
-  if (isVisible) return null;
 
   const centered = tabLeft - (clientWidth - tabWidth) / 2;
   const target = Math.min(maxScroll, Math.max(0, centered));
@@ -125,12 +118,18 @@ export function resolveWorkspaceTabScrollTarget({
 
 /**
  * Longer jumps take proportionally longer, but stay quick: short hops finish
- * around 140ms, full-width jumps top out around 340ms.
+ * around 200ms, full-width jumps top out around 420ms.
  */
 export function resolveWorkspaceTabScrollDuration(distance: number): number {
   const absDistance = Math.abs(distance);
   if (absDistance < 1) return 0;
-  return Math.min(340, Math.max(140, 130 + absDistance * 0.35));
+  return Math.min(420, Math.max(200, 170 + absDistance * 0.3));
+}
+
+function easeInOutCubic(progress: number): number {
+  return progress < 0.5
+    ? 4 * progress * progress * progress
+    : 1 - Math.pow(-2 * progress + 2, 3) / 2;
 }
 
 function prefersReducedMotion(): boolean {
@@ -344,6 +343,7 @@ export function WorkspaceTabBar({
   const tabListRef = useRef<HTMLDivElement>(null);
   const tabItemRefs = useRef(new Map<string, HTMLDivElement>());
   const scrollAnimationRef = useRef<number | null>(null);
+  const hasCenteredInitialTabRef = useRef(false);
   const currentActiveTabId = activeTabId ?? activeChatId;
 
   const cancelScrollAnimation = () => {
@@ -375,7 +375,9 @@ export function WorkspaceTabBar({
     if (target === null) return;
 
     const start = container.scrollLeft;
-    if (prefersReducedMotion()) {
+    const isInitialPosition = !hasCenteredInitialTabRef.current;
+    hasCenteredInitialTabRef.current = true;
+    if (isInitialPosition || prefersReducedMotion()) {
       container.scrollLeft = target;
       return;
     }
@@ -385,7 +387,7 @@ export function WorkspaceTabBar({
     const startedAt = performance.now();
     const step = (now: number) => {
       const progress = duration === 0 ? 1 : Math.min(1, (now - startedAt) / duration);
-      const eased = 1 - Math.pow(1 - progress, 3);
+      const eased = easeInOutCubic(progress);
       container.scrollLeft = start + distance * eased;
       if (progress < 1) {
         scrollAnimationRef.current = window.requestAnimationFrame(step);
@@ -472,9 +474,7 @@ export function WorkspaceTabBar({
                   }
                 }}
                 data-testid="workspace-tab"
-                className={`flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left text-xs cursor-pointer ${
-                  active ? 'font-medium' : 'font-normal'
-                }`}
+                className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left text-xs font-medium cursor-pointer"
               >
                 <TabIcon tab={tab} />
                 <span className="truncate">{tab.title}</span>

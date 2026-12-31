@@ -92,7 +92,7 @@ export function screenForPathname(pathname: string): ScreenId {
   return 'chats';
 }
 
-export const SETTINGS_TABS: SettingsTabId[] = ['general', 'storage', 'export'];
+export const SETTINGS_TABS: SettingsTabId[] = ['general', 'shortcuts', 'storage', 'export'];
 export const THEME_MODE_STORAGE_KEY = 'ocv.theme';
 export const THEME_PRESET_STORAGE_KEY = 'ocv.themePreset';
 export const ACCENT_STORAGE_KEY = 'ocv.accent';

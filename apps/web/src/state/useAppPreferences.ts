@@ -17,6 +17,7 @@ import type {
   AccentColor,
   ChatLayoutMode,
   RailSide,
+  ShortcutPreferences,
   ThemeMode,
   ThemePreset,
   ThemeRadius,
@@ -41,6 +42,11 @@ import {
   readStoredThemePreset,
   readStoredThemeRadius,
 } from './app-controller-helpers';
+import {
+  normalizeShortcutPreferences,
+  readStoredShortcutPreferences,
+  writeStoredShortcutPreferences,
+} from './shortcut-preferences';
 
 export function useAppPreferences() {
   const [theme, setTheme] = useState<ThemeMode>(readStoredThemeMode);
@@ -49,6 +55,9 @@ export function useAppPreferences() {
   const [themeRadius, setThemeRadius] = useState<ThemeRadius>(readStoredThemeRadius);
   const [railSide, setRailSide] = useState<RailSide>(readStoredRailSide);
   const [chatLayout, setChatLayout] = useState<ChatLayoutMode>(readStoredChatLayout);
+  const [shortcutPreferences, setShortcutPreferences] = useState<ShortcutPreferences>(
+    readStoredShortcutPreferences
+  );
   const [prefsHydrated, setPrefsHydrated] = useState(false);
 
   useEffect(() => {
@@ -85,6 +94,9 @@ export function useAppPreferences() {
             setChatLayout(prefs.chatLayout);
           }
         }
+        if (prefs.shortcuts) {
+          setShortcutPreferences(normalizeShortcutPreferences(prefs.shortcuts));
+        }
       })
       .catch(() => {
         /* preferences endpoint unavailable; fall back to local storage */
@@ -114,7 +126,8 @@ export function useAppPreferences() {
     } catch {
       /* localStorage unavailable */
     }
-  }, [theme, themePreset, accent, themeRadius, railSide, chatLayout]);
+    writeStoredShortcutPreferences(shortcutPreferences);
+  }, [theme, themePreset, accent, themeRadius, railSide, chatLayout, shortcutPreferences]);
 
   useEffect(() => {
     if (!prefsHydrated) return;
@@ -125,10 +138,20 @@ export function useAppPreferences() {
       themeRadius,
       railSide,
       chatLayout,
+      shortcuts: shortcutPreferences,
     }).catch(() => {
       /* keep local storage already updated */
     });
-  }, [prefsHydrated, theme, themePreset, accent, themeRadius, railSide, chatLayout]);
+  }, [
+    prefsHydrated,
+    theme,
+    themePreset,
+    accent,
+    themeRadius,
+    railSide,
+    chatLayout,
+    shortcutPreferences,
+  ]);
 
   return {
     theme,
@@ -143,6 +166,8 @@ export function useAppPreferences() {
     setRailSide,
     chatLayout,
     setChatLayout,
+    shortcutPreferences,
+    setShortcutPreferences,
   };
 }
 

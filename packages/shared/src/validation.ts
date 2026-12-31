@@ -24,9 +24,10 @@ export const chatsSearchSchema = Type.Object({
 });
 export type ChatsSearch = Static<typeof chatsSearchSchema>;
 
-export const settingsTabValues = ["general", "storage", "export"] as const;
+export const settingsTabValues = ["general", "shortcuts", "storage", "export"] as const;
 export const settingsTabSchema = Type.Union([
   Type.Literal("general"),
+  Type.Literal("shortcuts"),
   Type.Literal("storage"),
   Type.Literal("export"),
 ]);

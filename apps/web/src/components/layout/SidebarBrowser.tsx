@@ -660,7 +660,7 @@ export function SidebarBrowser({
               variant="ghost"
               size="xs"
               onClick={() => toggleCollapse(projKey)}
-              className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-0 text-left text-xs font-medium hover:bg-transparent"
+              className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-0 text-left text-xs font-medium hover:bg-transparent dark:hover:bg-transparent"
             >
               {folderPref?.icon ? (
                 <FolderIcon
@@ -897,7 +897,7 @@ export function SidebarBrowser({
               variant="ghost"
               size="xs"
               onClick={onOpenAllChats}
-              className="h-auto px-0 font-display text-base font-bold tracking-tight text-sidebar-foreground hover:bg-transparent hover:text-sidebar-foreground hover:opacity-80"
+              className="h-auto px-0 font-display text-base font-bold tracking-tight text-sidebar-foreground hover:bg-transparent dark:hover:bg-transparent hover:text-sidebar-foreground hover:opacity-80"
             >
               ChatVault
             </Button>
@@ -907,7 +907,7 @@ export function SidebarBrowser({
               size="icon-sm"
               onClick={handleToggleDrawer}
               aria-label={collapseLabel}
-              className="text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+              className="text-sidebar-foreground/70 hover:bg-sidebar-accent dark:hover:bg-sidebar-accent hover:text-sidebar-foreground"
             >
               {railSide === 'left' ? (
                 <PanelLeft className="h-3.5 w-3.5" />
@@ -939,8 +939,8 @@ export function SidebarBrowser({
                 aria-label={item.label}
                 className={`relative h-11 w-full flex-col gap-0.5 rounded-none px-1 py-0 ${
                   isSelected
-                    ? 'bg-sidebar-active text-sidebar-active-foreground hover:bg-sidebar-active hover:text-sidebar-active-foreground'
-                    : 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+                    ? 'bg-sidebar-active text-sidebar-active-foreground hover:bg-sidebar-active dark:hover:bg-sidebar-active hover:text-sidebar-active-foreground'
+                    : 'text-sidebar-foreground/70 hover:bg-sidebar-accent dark:hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
                 }`}
               >
                 <Icon className="size-5" />
@@ -1004,8 +1004,8 @@ export function SidebarBrowser({
                       onClick={() => onSwitchSource(source.id)}
                       className={`h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs font-normal ${
                         active
-                          ? 'bg-sidebar-active text-sidebar-active-foreground hover:bg-sidebar-active hover:text-sidebar-active-foreground'
-                          : 'text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground'
+                          ? 'bg-sidebar-active text-sidebar-active-foreground hover:bg-sidebar-active dark:hover:bg-sidebar-active hover:text-sidebar-active-foreground'
+                          : 'text-sidebar-foreground/80 hover:bg-sidebar-accent dark:hover:bg-sidebar-accent hover:text-sidebar-foreground'
                       }`}
                     >
                       <span className="flex min-w-0 items-center gap-1.5">
@@ -1043,7 +1043,7 @@ export function SidebarBrowser({
                         variant="ghost"
                         size="xs"
                         onClick={() => toggleCollapse(provKey)}
-                        className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-0 text-left text-xs font-medium hover:bg-transparent"
+                        className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-0 text-left text-xs font-medium hover:bg-transparent dark:hover:bg-transparent"
                       >
                         {provOpen ? (
                           <ChevronDown className="h-3.5 w-3.5 shrink-0" />
@@ -1141,7 +1141,7 @@ export function SidebarBrowser({
                         variant="ghost"
                         size="xs"
                         onClick={() => toggleCollapse(tagKey)}
-                        className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-0 text-left text-xs font-medium hover:bg-transparent"
+                        className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-0 text-left text-xs font-medium hover:bg-transparent dark:hover:bg-transparent"
                       >
                         {tagOpen ? (
                           <ChevronDown className="h-3.5 w-3.5 shrink-0" />
@@ -1157,7 +1157,7 @@ export function SidebarBrowser({
                           variant="ghost"
                           size="xs"
                           onClick={() => onFilterByTag(group.tag)}
-                          className="h-auto rounded px-1 py-0 text-[10px] font-normal text-sidebar-foreground opacity-0 hover:bg-transparent hover:underline group-hover/folder:opacity-100"
+                          className="h-auto rounded px-1 py-0 text-[10px] font-normal text-sidebar-foreground opacity-0 hover:bg-transparent dark:hover:bg-transparent hover:underline group-hover/folder:opacity-100"
                         >
                           Filter
                         </Button>
@@ -1209,7 +1209,7 @@ export function SidebarBrowser({
                       size="xs"
                       onClick={() => onApplySmartList(list)}
                       data-testid={`pinned-smart-${list.smart_id}`}
-                      className="h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                      className="h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium text-sidebar-foreground hover:bg-sidebar-accent dark:hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                     >
                       <span className="flex min-w-0 items-center gap-2">
                         <Filter className="h-3.5 w-3.5 shrink-0 text-sidebar-foreground" />
@@ -1244,7 +1244,7 @@ export function SidebarBrowser({
                         variant="ghost"
                         size="xs"
                         onClick={() => toggleCollapse(listKey)}
-                        className="h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                        className="h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-sidebar-foreground/80 hover:bg-sidebar-accent dark:hover:bg-sidebar-accent hover:text-sidebar-foreground"
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
                           {listOpen ? (
@@ -1280,7 +1280,7 @@ export function SidebarBrowser({
                                 onClick={() =>
                                   onOpenChat(item.chat_id, item.message_id)
                                 }
-                                className="h-auto w-full justify-start gap-2 rounded-md px-2 py-1 text-left text-xs font-normal text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                                className="h-auto w-full justify-start gap-2 rounded-md px-2 py-1 text-left text-xs font-normal text-sidebar-foreground hover:bg-sidebar-accent dark:hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                               >
                                 {item.kind === 'message' ? (
                                   <MessageSquare className="h-3 w-3 shrink-0 text-sidebar-foreground" />
@@ -1312,8 +1312,8 @@ export function SidebarBrowser({
           data-testid="nav-settings"
           className={`h-auto flex-1 justify-start gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium ${
             activeScreen === 'settings'
-              ? 'bg-sidebar-active text-sidebar-active-foreground hover:bg-sidebar-active hover:text-sidebar-active-foreground'
-              : 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+              ? 'bg-sidebar-active text-sidebar-active-foreground hover:bg-sidebar-active dark:hover:bg-sidebar-active hover:text-sidebar-active-foreground'
+              : 'text-sidebar-foreground/70 hover:bg-sidebar-accent dark:hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
           }`}
         >
           <Settings className="h-4 w-4" />
@@ -1326,7 +1326,7 @@ export function SidebarBrowser({
           onClick={onOpenCommandPalette}
           data-testid="nav-command-palette"
           aria-label="Open command palette"
-          className="h-8 gap-1 border-sidebar-border bg-transparent px-2 font-mono text-[10px] text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+          className="h-8 gap-1 border-sidebar-border bg-transparent px-2 font-mono text-[10px] text-sidebar-foreground/70 hover:bg-sidebar-accent dark:hover:bg-sidebar-accent hover:text-sidebar-foreground"
         >
           <Command className="h-3 w-3" />
           <span>K</span>

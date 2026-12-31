@@ -237,4 +237,31 @@ describe('useWorkspaceTabs route integration', () => {
     );
     expect(screen.getByTestId('free-text').textContent).toBe('hello');
   });
+
+  test('migrated workspace-tab shortcuts switch and close tabs through the registry', async () => {
+    await renderRouter('/app/sources/viewer/search?q=hello');
+    fireEvent.click(screen.getByTestId('duplicate'));
+    await waitFor(() =>
+      expect(screen.getByTestId('active-tab').textContent).toBe('page:search-2'),
+    );
+    expect(screen.getByTestId('open-tabs').textContent).toBe('page:search,page:search-2');
+
+    // Cmd/Ctrl+1 activates the first tab.
+    fireEvent.keyDown(window, { key: '1', metaKey: true });
+    await waitFor(() =>
+      expect(screen.getByTestId('active-tab').textContent).toBe('page:search'),
+    );
+
+    // Cmd/Ctrl+2 activates the second tab.
+    fireEvent.keyDown(window, { key: '2', metaKey: true });
+    await waitFor(() =>
+      expect(screen.getByTestId('active-tab').textContent).toBe('page:search-2'),
+    );
+
+    // Cmd/Ctrl+W closes the active tab when more than one is open.
+    fireEvent.keyDown(window, { key: 'w', metaKey: true });
+    await waitFor(() =>
+      expect(screen.getByTestId('open-tabs').textContent).toBe('page:search'),
+    );
+  });
 });

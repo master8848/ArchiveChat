@@ -105,8 +105,9 @@ import type { WorkspaceSearch } from '../routes/search';
 import { useAppPreferences } from './useAppPreferences';
 import { useWorkspaceTabs } from './useWorkspaceTabs';
 import { useAppFeedback } from './useAppFeedback';
+import { ShortcutsProvider, useShortcut } from './shortcuts';
 
-function useAppControllerState() {
+function useAppControllerState(prefs: ReturnType<typeof useAppPreferences>) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -188,7 +189,7 @@ function useAppControllerState() {
     setRailSide,
     chatLayout,
     setChatLayout,
-  } = useAppPreferences();
+  } = prefs;
   const [drawerExpanded, setDrawerExpanded] = useState(true);
   const [openInspectorToken, setOpenInspectorToken] = useState(0);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -390,26 +391,20 @@ function useAppControllerState() {
     }
   }, [detailQuery.error, showSnackbar]);
 
-  useEffect(() => {
-    const onGlobalKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        setCommandOpen(false);
-        const tabId = resolvedActiveSearchTabId ?? SEARCH_TAB_ID;
-        void navigate({
-          to: '/app/$sidebarTab/viewer/search',
-          params: { sidebarTab },
-          search: buildWorkspaceSearch(tabId, activeSearchState, SEARCH_TAB_ID),
-        });
-        setFocusSearchToken((t) => t + 1);
-      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setCommandOpen((v) => !v);
-      }
-    };
-    window.addEventListener('keydown', onGlobalKey);
-    return () => window.removeEventListener('keydown', onGlobalKey);
-  }, [navigate, sidebarTab, resolvedActiveSearchTabId, activeSearchState]);
+  useShortcut('global.search', () => {
+    setCommandOpen(false);
+    const tabId = resolvedActiveSearchTabId ?? SEARCH_TAB_ID;
+    void navigate({
+      to: '/app/$sidebarTab/viewer/search',
+      params: { sidebarTab },
+      search: buildWorkspaceSearch(tabId, activeSearchState, SEARCH_TAB_ID),
+    });
+    setFocusSearchToken((t) => t + 1);
+  });
+
+  useShortcut('global.commandPalette', () => {
+    setCommandOpen((v) => !v);
+  });
 
   const handleOpenChatWithDetails = (chatId: string) => {
     ensureTabOpen(chatId);
@@ -1603,12 +1598,30 @@ type AppController = ReturnType<typeof useAppControllerState>;
 
 const AppControllerContext = createContext<AppController | null>(null);
 
-export function AppControllerProvider({ children }: { children: React.ReactNode }) {
-  const controller = useAppControllerState();
+function AppControllerStateProvider({
+  prefs,
+  children,
+}: {
+  prefs: ReturnType<typeof useAppPreferences>;
+  children: React.ReactNode;
+}) {
+  const controller = useAppControllerState(prefs);
   return (
     <AppControllerContext.Provider value={controller}>
       {children}
     </AppControllerContext.Provider>
+  );
+}
+
+export function AppControllerProvider({ children }: { children: React.ReactNode }) {
+  const prefs = useAppPreferences();
+  return (
+    <ShortcutsProvider
+      preferences={prefs.shortcutPreferences}
+      onChangePreferences={prefs.setShortcutPreferences}
+    >
+      <AppControllerStateProvider prefs={prefs}>{children}</AppControllerStateProvider>
+    </ShortcutsProvider>
   );
 }
 

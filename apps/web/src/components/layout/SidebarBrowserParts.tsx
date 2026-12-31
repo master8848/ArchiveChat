@@ -107,7 +107,7 @@ export function SectionActionsMenu({
         }}
         aria-label={`Collapse all in ${label}`}
         data-testid="sidebar-collapse-all"
-        className="h-5 w-5 rounded p-0 text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+        className="h-5 w-5 rounded p-0 text-sidebar-foreground/70 hover:bg-sidebar-accent dark:hover:bg-sidebar-accent hover:text-sidebar-foreground"
       >
         <ChevronsDownUp className="h-3.5 w-3.5" />
       </Button>
@@ -120,7 +120,7 @@ export function SectionActionsMenu({
               size="icon-xs"
               aria-label={`Section actions for ${label}`}
               data-testid="sidebar-section-actions"
-              className={`h-5 w-5 rounded p-0 text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground ${
+              className={`h-5 w-5 rounded p-0 text-sidebar-foreground/70 hover:bg-sidebar-accent dark:hover:bg-sidebar-accent hover:text-sidebar-foreground ${
                 open ? 'bg-sidebar-accent opacity-100' : ''
               }`}
             />
@@ -372,7 +372,7 @@ export function SidebarChatRow(props: {
               variant="ghost"
               size="xs"
               onClick={() => onOpenChat(chat.chat_id)}
-              className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-2 py-1.5 text-left text-[13px] font-normal text-inherit hover:bg-transparent hover:text-inherit"
+              className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-2 py-1.5 text-left text-[13px] font-normal text-inherit hover:bg-transparent dark:hover:bg-transparent hover:text-inherit"
             >
               <SourceIcon
                 source={chat.source}
@@ -398,7 +398,7 @@ export function SidebarChatRow(props: {
                 aria-label={`Actions for ${chat.title}`}
                 aria-haspopup="menu"
                 data-testid="sidebar-chat-actions"
-                className={`rounded p-1 text-current hover:bg-sidebar-accent ${
+                className={`rounded p-1 text-current hover:bg-sidebar-accent dark:hover:bg-sidebar-accent ${
                   menuOpen
                     ? 'opacity-100'
                     : 'opacity-60 group-hover/chat:opacity-100'
@@ -496,7 +496,7 @@ export function FolderActionsMenu(props: {
               size="icon-xs"
               onClick={(e) => e.stopPropagation()}
               aria-label={`Folder actions for ${scope.label}`}
-              className={`h-5 w-5 rounded p-0 text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground ${
+              className={`h-5 w-5 rounded p-0 text-sidebar-foreground/70 hover:bg-sidebar-accent dark:hover:bg-sidebar-accent hover:text-sidebar-foreground ${
                 isOpen
                   ? 'bg-sidebar-accent opacity-100'
                   : 'opacity-0 group-hover/folder:opacity-100'

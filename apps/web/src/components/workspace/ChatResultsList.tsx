@@ -25,6 +25,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { ShortcutScope, useShortcut } from '../../state/shortcuts';
 import {
   Archive,
   BookmarkPlus,
@@ -958,7 +959,13 @@ export function ChatResultsList({
     Boolean(path.provider) &&
     (projectPath.length === 0 || Boolean(projectNode?.projectId));
 
+  useShortcut('search.clearFilters', () => {
+    onChangeTokens([]);
+    onChangeFreeText('');
+  });
+
   return (
+    <ShortcutScope scope="search">
     <div className="mx-auto flex h-full min-h-0 w-full max-w-[1220px] flex-col gap-3 p-3 sm:p-6">
       <div className="shrink-0">
         <FilterToolbar
@@ -1328,5 +1335,6 @@ export function ChatResultsList({
 
       <BrowserContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
     </div>
+    </ShortcutScope>
   );
 }

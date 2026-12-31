@@ -32,6 +32,7 @@ const FILTER_KEYS = [
   'before',
   'after',
   'chatTitle',
+  'list',
 ] as const;
 
 /**
@@ -241,7 +242,9 @@ export function chatMatchesFilters(
   skippedCold?: boolean;
 } {
   const explicitHidden = tokens.some(
-    (t) => t.key === 'is' && t.value.toLowerCase() === 'hidden'
+    (t) =>
+      t.key === 'is' &&
+      (t.value.toLowerCase() === 'hidden' || t.value.toLowerCase() === 'archived')
   );
   if (explicitHidden) {
     if (!chat.hidden) return { matched: false };

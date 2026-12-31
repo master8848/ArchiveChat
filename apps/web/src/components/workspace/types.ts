@@ -90,6 +90,7 @@ export interface WorkspaceProps {
   onCreateListAndAdd: (listName: string, item: ListReferenceItem) => void;
   onAddChatsToList?: (listId: string, chatIds: string[]) => void;
   onCreateListWithChats?: (name: string, chatIds: string[]) => void;
+  onAddTagToChats?: (chatIds: string[], tag: string) => void;
   onSelectChat: (chatId: string, messageId?: string) => void;
   onOpenChatWithDetails: (chatId: string) => void;
   onBackToList: () => void;

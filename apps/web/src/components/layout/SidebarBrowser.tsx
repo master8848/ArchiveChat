@@ -41,6 +41,7 @@ import {
   Scissors,
   Search,
   Settings,
+  SlidersHorizontal,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -55,6 +56,8 @@ import type {
   SmartList,
   SourcePlatform,
 } from '../../types/vault';
+import type { ArchiveMark } from '../../types/library';
+import { isChatHiddenByArchive } from '../../utils/archive';
 import {
   chatMatchesFilters,
   CODING_PROVIDERS,
@@ -102,7 +105,22 @@ import {
 export type { FolderCleanupScope } from './SidebarBrowserParts';
 
 
-export type RibbonItemId = 'sources' | 'tags' | 'lists' | 'search' | 'import';
+export type RibbonItemId = 'sources' | 'search' | 'control' | 'import';
+
+type ExplorerMode = 'providers' | 'lists';
+
+const EXPLORER_MODE_STORAGE_KEY = 'cv.sidebar.explorerMode';
+const EMPTY_ARCHIVE_MARKS: ArchiveMark[] = [];
+
+function readExplorerMode(): ExplorerMode {
+  try {
+    return window.localStorage.getItem(EXPLORER_MODE_STORAGE_KEY) === 'lists'
+      ? 'lists'
+      : 'providers';
+  } catch {
+    return 'providers';
+  }
+}
 
 /**
  * Single source of truth for the active ribbon item. The full-screen modes
@@ -112,12 +130,12 @@ export type RibbonItemId = 'sources' | 'tags' | 'lists' | 'search' | 'import';
 export function resolveActiveRibbonId(
   activeScreen: ScreenId,
   selectedChatId: string | null,
-  sidebarTab: SidebarTabId
+  _sidebarTab: SidebarTabId
 ): RibbonItemId {
   if (activeScreen === 'import') return 'import';
-  if (activeScreen === 'lists') return 'lists';
+  if (activeScreen === 'control') return 'control';
   if (activeScreen === 'chats' && !selectedChatId) return 'search';
-  return sidebarTab;
+  return 'sources';
 }
 
 
@@ -137,6 +155,8 @@ export function SidebarBrowser({
   onOpenAllChats,
   onOpenCommandPalette,
   sources,
+  archiveMarks,
+  onToggleHidden,
   activeSourceId,
   switchingSource,
   onSwitchSource,
@@ -176,6 +196,8 @@ export function SidebarBrowser({
   onOpenAllChats: () => void;
   onOpenCommandPalette: () => void;
   sources?: SourceRegistration[];
+  archiveMarks?: ArchiveMark[];
+  onToggleHidden?: (chatId: string) => void;
   projects?: Project[];
   activeSourceId?: string | null;
   switchingSource?: boolean;
@@ -233,6 +255,15 @@ export function SidebarBrowser({
   const [chatMenu, setChatMenu] = useState<ChatMenuState | null>(null);
   const [renamingChatKey, setRenamingChatKey] = useState<string | null>(null);
   const [chatRenameValue, setChatRenameValue] = useState('');
+  const [explorerMode, setExplorerModeState] = useState<ExplorerMode>(readExplorerMode);
+  const setExplorerMode = (mode: ExplorerMode) => {
+    setExplorerModeState(mode);
+    try {
+      window.localStorage.setItem(EXPLORER_MODE_STORAGE_KEY, mode);
+    } catch {
+      /* ignore storage failures */
+    }
+  };
   const { isMobile, setOpenMobile } = useSidebar();
   const showExpanded = isMobile || drawerExpanded;
   const handleToggleDrawer = () => {
@@ -269,9 +300,15 @@ export function SidebarBrowser({
     [chats]
   );
 
+  const archiveMarkList = archiveMarks ?? EMPTY_ARCHIVE_MARKS;
   const visibleChats = useMemo(
-    () => nonTrashedChats.filter((c) => !c.hidden),
-    [nonTrashedChats]
+    () =>
+      nonTrashedChats.filter(
+        (c) =>
+          !c.hidden &&
+          !isChatHiddenByArchive(c, archiveMarkList, projects ?? [])
+      ),
+    [nonTrashedChats, archiveMarkList, projects]
   );
 
   const availableFolders = useMemo(() => {
@@ -313,20 +350,27 @@ export function SidebarBrowser({
     [visibleChats, projects]
   );
 
-  const tagTree = useMemo(() => {
-    const map = new Map<string, Chat[]>();
-    for (const c of visibleChats) {
-      const tags = c.import_tags.length > 0 ? c.import_tags : ['untagged'];
-      for (const tag of tags) {
-        const list = map.get(tag) ?? [];
-        list.push(c);
-        map.set(tag, list);
-      }
+  const listChildren = useMemo(() => {
+    const ids = new Set(savedLists.map((list) => list.list_id));
+    const byParent = new Map<string | null, SavedList[]>();
+    for (const list of savedLists) {
+      const parent =
+        list.parent_id && ids.has(list.parent_id) ? list.parent_id : null;
+      const bucket = byParent.get(parent) ?? [];
+      bucket.push(list);
+      byParent.set(parent, bucket);
     }
-    return Array.from(map.entries())
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([tag, list]) => ({ tag, chats: list }));
-  }, [visibleChats]);
+    return byParent;
+  }, [savedLists]);
+
+  const visibleChatById = useMemo(
+    () => new Map(visibleChats.map((c) => [c.chat_id, c])),
+    [visibleChats]
+  );
+  const knownChatIds = useMemo(
+    () => new Set(nonTrashedChats.map((c) => c.chat_id)),
+    [nonTrashedChats]
+  );
 
   const toggleCollapse = (key: string) => {
     setExpandedKeys((prev) => {
@@ -359,9 +403,6 @@ export function SidebarBrowser({
       next[`prov:${prov.source}`] = true;
       addProjectKeys(prov.source, prov.projects);
     }
-    for (const group of tagTree) {
-      next[`tag:${group.tag}`] = true;
-    }
     for (const list of savedLists) {
       next[`list:${list.list_id}`] = true;
     }
@@ -378,43 +419,46 @@ export function SidebarBrowser({
 
   const revealKeys = useMemo(() => {
     if (!selectedChat) return [] as string[];
-    if (sidebarTab === 'sources') {
-      const keys = [
-        `prov:${selectedChat.source}`,
-        `proj:${selectedChat.source}:${selectedChat.project_name}`,
-      ];
-      const projectList = projects ?? [];
-      const byId = new Map(projectList.map((project) => [project.id, project]));
-      const direct = projectList.find(
-        (project) => project.name === selectedChat.project_name
-      );
-      let cursor = direct?.parentId ?? null;
-      const seen = new Set<string>();
-      while (cursor && !seen.has(cursor)) {
-        seen.add(cursor);
-        const parent = byId.get(cursor);
-        if (!parent) break;
-        keys.push(`proj:${selectedChat.source}:${parent.name}`);
-        cursor = parent.parentId ?? null;
+    if (explorerMode === 'lists') {
+      const byId = new Map(savedLists.map((list) => [list.list_id, list]));
+      const keys: string[] = [];
+      for (const list of savedLists) {
+        if (
+          !list.items.some((item) => item.chat_id === selectedChat.chat_id)
+        ) {
+          continue;
+        }
+        keys.push(`list:${list.list_id}`);
+        let cursor = list.parent_id ?? null;
+        const seen = new Set<string>();
+        while (cursor && !seen.has(cursor)) {
+          seen.add(cursor);
+          keys.push(`list:${cursor}`);
+          cursor = byId.get(cursor)?.parent_id ?? null;
+        }
       }
       return keys;
     }
-    if (sidebarTab === 'tags') {
-      const tags =
-        selectedChat.import_tags.length > 0
-          ? selectedChat.import_tags
-          : ['untagged'];
-      return tags.map((tag) => `tag:${tag}`);
+    const keys = [
+      `prov:${selectedChat.source}`,
+      `proj:${selectedChat.source}:${selectedChat.project_name}`,
+    ];
+    const projectList = projects ?? [];
+    const byId = new Map(projectList.map((project) => [project.id, project]));
+    const direct = projectList.find(
+      (project) => project.name === selectedChat.project_name
+    );
+    let cursor = direct?.parentId ?? null;
+    const seen = new Set<string>();
+    while (cursor && !seen.has(cursor)) {
+      seen.add(cursor);
+      const parent = byId.get(cursor);
+      if (!parent) break;
+      keys.push(`proj:${selectedChat.source}:${parent.name}`);
+      cursor = parent.parentId ?? null;
     }
-    if (sidebarTab === 'lists') {
-      return savedLists
-        .filter((list) =>
-          list.items.some((item) => item.chat_id === selectedChat.chat_id)
-        )
-        .map((list) => `list:${list.list_id}`);
-    }
-    return [] as string[];
-  }, [selectedChat, sidebarTab, savedLists, projects]);
+    return keys;
+  }, [selectedChat, explorerMode, savedLists, projects]);
 
   const startCreateProject = (
     source: SourcePlatform,
@@ -495,11 +539,11 @@ export function SidebarBrowser({
       return changed ? next : prev;
     });
     lastRevealedRef.current = null;
-  }, [activeScreen, revealKeys, selectedChatId, sidebarTab]);
+  }, [activeScreen, revealKeys, selectedChatId, explorerMode]);
 
   useEffect(() => {
     if (activeScreen !== 'chats' || !selectedChatId || !showExpanded) return;
-    const revealToken = `${sidebarTab}:${selectedChatId}`;
+    const revealToken = `${explorerMode}:${selectedChatId}`;
     if (lastRevealedRef.current === revealToken) return;
     const row = document.querySelector(
       '[data-testid="sidebar-browser"] [data-testid="sidebar-chat-row"][data-active="true"]'
@@ -507,7 +551,7 @@ export function SidebarBrowser({
     if (!row) return;
     lastRevealedRef.current = revealToken;
     row.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [activeScreen, expandedKeys, selectedChatId, showExpanded, sidebarTab]);
+  }, [activeScreen, expandedKeys, selectedChatId, showExpanded, explorerMode]);
 
   const commitRename = (oldName: string, projectId?: string) => {
     const next = renameValue.trim();
@@ -523,6 +567,7 @@ export function SidebarBrowser({
       onUpdateChatTags ||
       onAddChatToList ||
       onCreateListAndAddChat ||
+      onToggleHidden ||
       onOpenChatWithDetails
   );
 
@@ -772,24 +817,11 @@ export function SidebarBrowser({
       label: 'Sources',
       title: 'Sources & projects',
       icon: Folder,
-      onClick: () => onChangeSidebarTab('sources'),
+      onClick: () => {
+        setExplorerMode('providers');
+        onChangeSidebarTab('sources');
+      },
       testId: 'ribbon-sources',
-    },
-    {
-      id: 'tags',
-      label: 'Tags',
-      title: 'Tags: browse by #tag',
-      icon: Hash,
-      onClick: () => onChangeSidebarTab('tags'),
-      testId: 'ribbon-tags',
-    },
-    {
-      id: 'lists',
-      label: 'Lists',
-      title: 'Lists and pinned searches',
-      icon: Bookmark,
-      onClick: () => onSelectScreen('lists'),
-      testId: 'ribbon-lists',
     },
     {
       id: 'search',
@@ -800,6 +832,14 @@ export function SidebarBrowser({
       testId: 'ribbon-search',
     },
     {
+      id: 'control',
+      label: 'Control',
+      title: 'Control: archive management',
+      icon: SlidersHorizontal,
+      onClick: () => onSelectScreen('control'),
+      testId: 'ribbon-control',
+    },
+    {
       id: 'import',
       label: 'Import',
       title: 'Import chats from provider or file',
@@ -808,6 +848,83 @@ export function SidebarBrowser({
       testId: 'ribbon-import',
     },
   ];
+
+  const renderListTree = (parentId: string | null): ReactNode => {
+    const lists = listChildren.get(parentId) ?? [];
+    return lists.map((list) => {
+      const listKey = `list:${list.list_id}`;
+      const listOpen = Boolean(expandedKeys[listKey]);
+      const childLists = listChildren.get(list.list_id) ?? [];
+      const items = list.items.filter(
+        (item) => !knownChatIds.has(item.chat_id) || visibleChatById.has(item.chat_id)
+      );
+      return (
+        <div key={list.list_id}>
+          <div className="group/folder flex items-center justify-between gap-1 rounded-md hover:bg-sidebar-accent">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => toggleCollapse(listKey)}
+              data-testid={`explorer-list-toggle-${list.list_id}`}
+              className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-2 py-1.5 text-left text-xs font-medium text-sidebar-foreground/80 hover:bg-transparent dark:hover:bg-transparent hover:text-sidebar-foreground"
+            >
+              {listOpen ? (
+                <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+              )}
+              {list.pinned ? (
+                <Pin className="h-3 w-3 shrink-0 text-sidebar-foreground" />
+              ) : (
+                <Bookmark className="h-3 w-3 shrink-0" />
+              )}
+              <span className="truncate">{list.name}</span>
+            </Button>
+            <span className="shrink-0 pr-2 font-mono text-[10px] tabular-nums text-sidebar-foreground/60">
+              {items.length}
+            </span>
+          </div>
+          {listOpen && (
+            <div className="ml-3 space-y-0.5 border-l border-sidebar-border pl-2">
+              {renderListTree(list.list_id)}
+              {items.length === 0 && childLists.length === 0 && (
+                <div className="px-2 py-1 text-[11px] text-sidebar-foreground/60">
+                  Empty list
+                </div>
+              )}
+              {items.map((item) => {
+                const chat = visibleChatById.get(item.chat_id);
+                return (
+                  <Button
+                    key={item.id}
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    data-testid={`explorer-list-item-${item.id}`}
+                    onClick={() => onOpenChat(item.chat_id, item.message_id)}
+                    className="h-auto w-full justify-start gap-2 rounded-md px-2 py-1 text-left text-xs font-normal text-sidebar-foreground hover:bg-sidebar-accent dark:hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                  >
+                    {chat ? (
+                      <SourceIcon
+                        source={chat.source}
+                        className="h-3 w-3 shrink-0 opacity-75"
+                      />
+                    ) : item.kind === 'message' ? (
+                      <MessageSquare className="h-3 w-3 shrink-0 text-sidebar-foreground" />
+                    ) : (
+                      <Circle className="h-2 w-2 shrink-0 text-sidebar-foreground/60" />
+                    )}
+                    <span className="truncate">{chat ? chat.title : item.label}</span>
+                  </Button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      );
+    });
+  };
 
   return (
     <Sidebar
@@ -922,7 +1039,7 @@ export function SidebarBrowser({
         <nav
           aria-label="Sidebar views"
           data-testid="sidebar-ribbon"
-          className="grid w-full shrink-0 grid-cols-5"
+          className="grid w-full shrink-0 grid-cols-4"
         >
         {ribbonItems.map((item, index) => {
           const Icon = item.icon;
@@ -962,245 +1079,184 @@ export function SidebarBrowser({
         </nav>
       </SidebarGroup>
 
-      {/* Scrollable Body for Active Ribbon View (Sources | Tags | Lists) */}
+      {/* Scrollable explorer body (Providers | Lists) */}
       <SidebarContent className="gap-3 overflow-y-auto px-2 py-3">
-        {sidebarTab === 'sources' && (
-          <SidebarGroup className="p-0">
-            <SidebarGroupLabel className="h-auto justify-between px-2.5 pb-1.5 text-[11px] font-medium text-sidebar-foreground/60">
-              <span className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate">Sources &amp; Projects</span>
-                <span className="font-mono text-[10px] tabular-nums">
-                  {visibleChats.length}
-                </span>
+        <SidebarGroup className="p-0">
+          <SidebarGroupLabel className="h-auto justify-between px-2.5 pb-1.5 text-[11px] font-medium text-sidebar-foreground/60">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate">
+                {explorerMode === 'lists' ? 'Lists' : 'Sources & Projects'}
               </span>
-              <SectionActionsMenu
-                label="Sources & Projects"
-                onCollapseAll={collapseAll}
-                onExpandAll={expandAll}
-              />
-            </SidebarGroupLabel>
+              <span className="font-mono text-[10px] tabular-nums">
+                {explorerMode === 'lists' ? savedLists.length : visibleChats.length}
+              </span>
+            </span>
+            <SectionActionsMenu
+              label={explorerMode === 'lists' ? 'Lists' : 'Sources & Projects'}
+              onCollapseAll={collapseAll}
+              onExpandAll={expandAll}
+            />
+          </SidebarGroupLabel>
 
-            {sourceOptions.length > 0 && onSwitchSource && (
-              <div className="space-y-0.5 px-1 pb-2" data-testid="source-switcher">
-                {sourceOptions.map((source) => {
-                  const label = sourceDisplayLabel(
-                    source.vendor ?? source.kind ?? source.id,
-                    source.label
-                  );
-                  const active = source.id === activeSourceId;
-                  const kindLabel =
-                    source.kind === 'library'
-                      ? 'library'
-                      : source.kind === 'archive'
-                        ? 'archive'
-                        : source.vendor ?? '';
-                  return (
-                    <Button
-                      key={source.id}
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={switchingSource || (source.available === false && !active)}
-                      onClick={() => onSwitchSource(source.id)}
-                      className={`h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs font-normal ${
-                        active
-                          ? 'bg-sidebar-active text-sidebar-active-foreground hover:bg-sidebar-active dark:hover:bg-sidebar-active hover:text-sidebar-active-foreground'
-                          : 'text-sidebar-foreground/80 hover:bg-sidebar-accent dark:hover:bg-sidebar-accent hover:text-sidebar-foreground'
-                      }`}
-                    >
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <SourceIcon
-                          source={(source.vendor ?? '') as SourcePlatform}
-                          className="h-3.5 w-3.5 shrink-0"
-                        />
-                        <span className="truncate font-medium">{label}</span>
-                      </span>
-                      <span
-                        className={`flex shrink-0 items-center gap-1 font-mono text-[10px] ${
+          <div
+            role="tablist"
+            aria-label="Explorer mode"
+            data-testid="explorer-mode-switch"
+            className="mx-1 mb-2 grid grid-cols-2 gap-0.5 rounded-md bg-sidebar-accent/50 p-0.5 text-[11px]"
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              role="tab"
+              aria-selected={explorerMode === 'providers'}
+              data-testid="explorer-mode-providers"
+              onClick={() => setExplorerMode('providers')}
+              className={`h-auto rounded px-2 py-1 font-medium ${
+                explorerMode === 'providers'
+                  ? 'bg-sidebar-active text-sidebar-active-foreground hover:bg-sidebar-active dark:hover:bg-sidebar-active hover:text-sidebar-active-foreground'
+                  : 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground'
+              }`}
+            >
+              Providers
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              role="tab"
+              aria-selected={explorerMode === 'lists'}
+              data-testid="explorer-mode-lists"
+              onClick={() => setExplorerMode('lists')}
+              className={`h-auto rounded px-2 py-1 font-medium ${
+                explorerMode === 'lists'
+                  ? 'bg-sidebar-active text-sidebar-active-foreground hover:bg-sidebar-active dark:hover:bg-sidebar-active hover:text-sidebar-active-foreground'
+                  : 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground'
+              }`}
+            >
+              Lists
+            </Button>
+          </div>
+
+          {explorerMode === 'providers' ? (
+            <>
+              {sourceOptions.length > 0 && onSwitchSource && (
+                <div className="space-y-0.5 px-1 pb-2" data-testid="source-switcher">
+                  {sourceOptions.map((source) => {
+                    const label = sourceDisplayLabel(
+                      source.vendor ?? source.kind ?? source.id,
+                      source.label
+                    );
+                    const active = source.id === activeSourceId;
+                    const kindLabel =
+                      source.kind === 'library'
+                        ? 'library'
+                        : source.kind === 'archive'
+                          ? 'archive'
+                          : source.vendor ?? '';
+                    return (
+                      <Button
+                        key={source.id}
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={switchingSource || (source.available === false && !active)}
+                        onClick={() => onSwitchSource(source.id)}
+                        className={`h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs font-normal ${
                           active
-                            ? 'text-sidebar-active-foreground/70'
-                            : 'text-sidebar-foreground/60'
+                            ? 'bg-sidebar-active text-sidebar-active-foreground hover:bg-sidebar-active dark:hover:bg-sidebar-active hover:text-sidebar-active-foreground'
+                            : 'text-sidebar-foreground/80 hover:bg-sidebar-accent dark:hover:bg-sidebar-accent hover:text-sidebar-foreground'
                         }`}
                       >
-                        {source.available === false ? 'offline' : active ? visibleChats.length : kindLabel}
-                      </span>
-                    </Button>
-                  );
-                })}
-              </div>
-            )}
-
-            <div className="space-y-1">
-              {providerTree.map((prov) => {
-                const provKey = `prov:${prov.source}`;
-                const provOpen = Boolean(expandedKeys[provKey]);
-
-                return (
-                  <div key={prov.source}>
-                    <div className="group/folder flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => toggleCollapse(provKey)}
-                        className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-0 text-left text-xs font-medium hover:bg-transparent dark:hover:bg-transparent"
-                      >
-                        {provOpen ? (
-                          <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-                        ) : (
-                          <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-                        )}
-                        <SourceIcon
-                          source={prov.source}
-                          className="h-3.5 w-3.5 shrink-0"
-                        />
-                        <span className="truncate">{prov.label}</span>
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <SourceIcon
+                            source={(source.vendor ?? '') as SourcePlatform}
+                            className="h-3.5 w-3.5 shrink-0"
+                          />
+                          <span className="truncate font-medium">{label}</span>
+                        </span>
+                        <span
+                          className={`flex shrink-0 items-center gap-1 font-mono text-[10px] ${
+                            active
+                              ? 'text-sidebar-active-foreground/70'
+                              : 'text-sidebar-foreground/60'
+                          }`}
+                        >
+                          {source.available === false
+                            ? 'offline'
+                            : active
+                              ? visibleChats.length
+                              : kindLabel}
+                        </span>
                       </Button>
-                      {renderCountSlot(
-                        prov.total,
-                        openFolderMenu === provKey,
-                      <FolderActionsMenu
-                        {...folderMenuCommon}
-                        menuKey={provKey}
-                        scope={{ source: prov.source, label: prov.label }}
-                        options={{
-                          onCreateSubproject: onCreateProject
-                            ? () => startCreateProject(prov.source, null, provKey)
-                            : undefined,
-                        }}
-                      />
-                      )}
-                    </div>
+                    );
+                  })}
+                </div>
+              )}
 
-                    {provOpen && (
-                      <div className="ml-3 space-y-0.5 border-l border-sidebar-border pl-[7px]">
-                        {creatingProject?.parentKey === provKey &&
-                          renderCreateProjectInput()}
-                        {prov.projects.map((proj) =>
-                          renderProjectNode(prov, proj)
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </SidebarGroup>
-        )}
+              <div className="space-y-1">
+                {providerTree.map((prov) => {
+                  const provKey = `prov:${prov.source}`;
+                  const provOpen = Boolean(expandedKeys[provKey]);
 
-        {sidebarTab === 'tags' && (
-          <SidebarGroup className="p-0">
-            <SidebarGroupLabel className="h-auto justify-between px-2.5 pb-1.5 text-[11px] font-medium text-sidebar-foreground/60">
-              <span className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate">Labels (#tags)</span>
-                <span className="font-mono text-[10px] tabular-nums">
-                  {tagTree.length}
-                </span>
-              </span>
-              <SectionActionsMenu
-                label="Labels"
-                onCollapseAll={collapseAll}
-                onExpandAll={expandAll}
-              />
-            </SidebarGroupLabel>
-
-            <div className="space-y-1">
-              {tagTree.map((group) => {
-                const tagKey = `tag:${group.tag}`;
-                const tagOpen = Boolean(expandedKeys[tagKey]);
-                const isDropping = dropTarget === tagKey;
-
-                return (
-                  <div
-                    key={group.tag}
-                    onDragOver={(e) => {
-                      if (dragChatId) {
-                        e.preventDefault();
-                        setDropTarget(tagKey);
-                      }
-                    }}
-                    onDragLeave={() => {
-                      if (dropTarget === tagKey) setDropTarget(null);
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      if (dragChatId && dragFromTag && dragFromTag !== group.tag) {
-                        onMoveChatToTag(dragChatId, dragFromTag, group.tag);
-                      }
-                      setDragChatId(null);
-                      setDragFromTag(null);
-                      setDropTarget(null);
-                    }}
-                    className={`rounded-md ${
-                      isDropping ? 'bg-sidebar-active/25' : ''
-                    }`}
-                  >
-                    <div className="group/folder flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => toggleCollapse(tagKey)}
-                        className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-0 text-left text-xs font-medium hover:bg-transparent dark:hover:bg-transparent"
-                      >
-                        {tagOpen ? (
-                          <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-                        ) : (
-                          <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-                        )}
-                        <Hash className="h-3 w-3 shrink-0 text-sidebar-foreground" />
-                        <span className="truncate font-mono">{group.tag}</span>
-                      </Button>
-                      <div className="flex items-center gap-1">
+                  return (
+                    <div key={prov.source}>
+                      <div className="group/folder flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground">
                         <Button
                           type="button"
                           variant="ghost"
                           size="xs"
-                          onClick={() => onFilterByTag(group.tag)}
-                          className="h-auto rounded px-1 py-0 text-[10px] font-normal text-sidebar-foreground opacity-0 hover:bg-transparent dark:hover:bg-transparent hover:underline group-hover/folder:opacity-100"
+                          onClick={() => toggleCollapse(provKey)}
+                          className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-0 text-left text-xs font-medium hover:bg-transparent dark:hover:bg-transparent"
                         >
-                          Filter
+                          {provOpen ? (
+                            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                          ) : (
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                          )}
+                          <SourceIcon
+                            source={prov.source}
+                            className="h-3.5 w-3.5 shrink-0"
+                          />
+                          <span className="truncate">{prov.label}</span>
                         </Button>
                         {renderCountSlot(
-                          group.chats.length,
-                          openFolderMenu === tagKey,
-                          <FolderActionsMenu
-                            {...folderMenuCommon}
-                            menuKey={tagKey}
-                            scope={{ tag: group.tag, label: group.tag }}
-                          />
+                          prov.total,
+                          openFolderMenu === provKey,
+                        <FolderActionsMenu
+                          {...folderMenuCommon}
+                          menuKey={provKey}
+                          scope={{ source: prov.source, label: prov.label }}
+                          options={{
+                            onCreateSubproject: onCreateProject
+                              ? () => startCreateProject(prov.source, null, provKey)
+                              : undefined,
+                          }}
+                        />
                         )}
                       </div>
+
+                      {provOpen && (
+                        <div className="ml-3 space-y-0.5 border-l border-sidebar-border pl-[7px]">
+                          {creatingProject?.parentKey === provKey &&
+                            renderCreateProjectInput()}
+                          {prov.projects.map((proj) =>
+                            renderProjectNode(prov, proj)
+                          )}
+                        </div>
+                      )}
                     </div>
-
-                    {tagOpen && (
-                      <div className="ml-4 space-y-0.5 border-l border-sidebar-border pl-2">
-                        {group.chats.map((chat) => (
-                          <SidebarChatRow
-                            {...chatRowCommon}
-                            key={chat.chat_id}
-                            chat={chat}
-                            rowKey={`tag:${group.tag}:${chat.chat_id}`}
-                            dragTag={group.tag}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </SidebarGroup>
-        )}
-
-        {sidebarTab === 'lists' && (
-          <div className="space-y-4">
-            {pinnedSmartWithCounts.length > 0 && (
-              <SidebarGroup className="p-0">
-                <SidebarGroupLabel className="h-auto px-2.5 pb-1.5 text-[11px] font-medium text-sidebar-foreground/60">
-                  Pinned saved searches
-                </SidebarGroupLabel>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <div className="space-y-3" data-testid="explorer-lists">
+              {pinnedSmartWithCounts.length > 0 && (
                 <div className="space-y-0.5">
+                  <div className="px-2 text-[10px] font-medium uppercase tracking-wide text-sidebar-foreground/50">
+                    Pinned searches
+                  </div>
                   {pinnedSmartWithCounts.map(({ list, count }) => (
                     <Button
                       key={list.smart_id}
@@ -1221,85 +1277,38 @@ export function SidebarBrowser({
                     </Button>
                   ))}
                 </div>
-              </SidebarGroup>
-            )}
+              )}
 
-            <SidebarGroup className="p-0">
-              <SidebarGroupLabel className="h-auto justify-between px-2.5 pb-1.5 text-[11px] font-medium text-sidebar-foreground/60">
-                <span>Manual Lists (collections)</span>
-                <SectionActionsMenu
-                  label="Manual Lists"
-                  onCollapseAll={collapseAll}
-                  onExpandAll={expandAll}
-                />
-              </SidebarGroupLabel>
-              <div className="space-y-0.5">
-                {savedLists.map((list) => {
-                  const listKey = `list:${list.list_id}`;
-                  const listOpen = Boolean(expandedKeys[listKey]);
-                  return (
-                    <div key={list.list_id}>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => toggleCollapse(listKey)}
-                        className="h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-sidebar-foreground/80 hover:bg-sidebar-accent dark:hover:bg-sidebar-accent hover:text-sidebar-foreground"
-                      >
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          {listOpen ? (
-                            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-                          ) : (
-                            <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-                          )}
-                          {list.pinned ? (
-                            <Pin className="h-3 w-3 shrink-0 text-sidebar-foreground" />
-                          ) : (
-                            <Bookmark className="h-3 w-3 shrink-0" />
-                          )}
-                          <span className="truncate">{list.name}</span>
-                        </span>
-                        <span className="font-mono text-[10px] tabular-nums text-sidebar-foreground/60">
-                          {list.items.length}
-                        </span>
-                      </Button>
-
-                      {listOpen && (
-                        <div className="ml-4 space-y-0.5 border-l border-sidebar-border pl-2">
-                          {list.items.length === 0 ? (
-                            <div className="px-2 py-1 text-[11px] text-sidebar-foreground/60">
-                              Empty list
-                            </div>
-                          ) : (
-                            list.items.map((item) => (
-                              <Button
-                                key={item.id}
-                                type="button"
-                                variant="ghost"
-                                size="xs"
-                                onClick={() =>
-                                  onOpenChat(item.chat_id, item.message_id)
-                                }
-                                className="h-auto w-full justify-start gap-2 rounded-md px-2 py-1 text-left text-xs font-normal text-sidebar-foreground hover:bg-sidebar-accent dark:hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-                              >
-                                {item.kind === 'message' ? (
-                                  <MessageSquare className="h-3 w-3 shrink-0 text-sidebar-foreground" />
-                                ) : (
-                                  <Circle className="h-2 w-2 shrink-0 text-sidebar-foreground/60" />
-                                )}
-                                <span className="truncate">{item.label}</span>
-                              </Button>
-                            ))
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[10px] font-medium uppercase tracking-wide text-sidebar-foreground/50">
+                  Saved lists
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  data-testid="explorer-manage-lists"
+                  onClick={() => onSelectScreen('lists')}
+                  className="h-auto rounded px-1.5 py-0.5 text-[10px] font-normal text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                >
+                  Manage
+                </Button>
               </div>
-            </SidebarGroup>
-          </div>
-        )}
+
+              {savedLists.length === 0 ? (
+                <div
+                  data-testid="explorer-lists-empty"
+                  className="px-2 py-3 text-[11px] leading-snug text-sidebar-foreground/60"
+                >
+                  No saved lists yet. Add chats to a list from a chat's action
+                  menu, or open the Lists page.
+                </div>
+              ) : (
+                <div className="space-y-0.5">{renderListTree(null)}</div>
+              )}
+            </div>
+          )}
+        </SidebarGroup>
       </SidebarContent>
 
       {/* Bottom Docked Area: Settings + Command Palette trigger (⌘K) */}
@@ -1366,6 +1375,11 @@ export function SidebarBrowser({
           }
           onUpdateTags={(tags) =>
             onUpdateChatTags?.(chatMenuChat.chat_id, tags)
+          }
+          onToggleArchive={
+            onToggleHidden
+              ? () => onToggleHidden(chatMenuChat.chat_id)
+              : undefined
           }
           onDelete={
             onDeleteChat

@@ -1,6 +1,8 @@
 import { fetchJson, waitForJob } from './client';
 import type { JobRecord } from '../types';
 import type {
+  ArchiveMark,
+  ArchiveMarkKind,
   ImportSelectionBody,
   LibraryPruneRequest,
   LibraryPruneResult,
@@ -8,6 +10,23 @@ import type {
   LibrarySearchResult,
   LibraryStats,
 } from '../types/library';
+
+export async function getArchiveMarks(): Promise<ArchiveMark[]> {
+  const payload = await fetchJson('/api/library/archive');
+  return Array.isArray(payload?.marks) ? (payload.marks as ArchiveMark[]) : [];
+}
+
+export async function setArchiveMark(
+  kind: ArchiveMarkKind,
+  ref: string,
+  archived: boolean,
+): Promise<ArchiveMark[]> {
+  const payload = await fetchJson(
+    '/api/library/archive',
+    jsonBody('POST', { kind, ref, archived }),
+  );
+  return Array.isArray(payload?.marks) ? (payload.marks as ArchiveMark[]) : [];
+}
 
 function jsonBody(method: string, body?: unknown): RequestInit {
   return {
@@ -187,4 +206,3 @@ export async function previewVendorImport(body: ImportSelectionBody): Promise<an
 export async function startVendorImport(body: ImportSelectionBody): Promise<any> {
   return fetchJson('/api/import/vendor', jsonBody('POST', { ...body, async: body.async !== false }));
 }
-

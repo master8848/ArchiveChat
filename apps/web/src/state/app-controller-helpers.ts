@@ -89,6 +89,7 @@ export function screenForPathname(pathname: string): ScreenId {
   if (pathname === '/import' || pathname.startsWith('/import/')) return 'import';
   if (pathname === '/storage' || pathname.startsWith('/storage/')) return 'storage';
   if (pathname === '/settings' || pathname.startsWith('/settings/')) return 'settings';
+  if (pathname === '/control' || pathname.startsWith('/control/')) return 'control';
   return 'chats';
 }
 

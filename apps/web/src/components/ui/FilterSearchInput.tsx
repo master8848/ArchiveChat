@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useCombobox } from 'downshift';
-import type { Chat, ParsedFilterToken, SearchRole, SearchScope, SourcePlatform } from '../../types/vault';
+import type {
+  Chat,
+  ParsedFilterToken,
+  SavedList,
+  SearchRole,
+  SearchScope,
+  SourcePlatform,
+} from '../../types/vault';
 import { SOURCE_LABELS, SOURCE_SLUG } from '../../utils/format';
 import { Button } from './button';
 import { Input } from './input';
@@ -22,8 +29,9 @@ const KEY_DEFS: { key: FilterKey; description: string }[] = [
   { key: 'provider', description: 'Source app or coding agent' },
   { key: 'project', description: 'Workspace or archived folder name' },
   { key: 'tag', description: 'Tag assigned at import' },
+  { key: 'list', description: 'Saved list' },
   { key: 'import', description: 'Import batch / iteration id' },
-  { key: 'is', description: 'Flag: ascii, non-ascii, pinned, hidden, stub' },
+  { key: 'is', description: 'Flag: ascii, non-ascii, pinned, archived, stub' },
   { key: 'has', description: 'Content: thinking, tools, attachment, subagent' },
 ];
 
@@ -31,7 +39,8 @@ const IS_OPTIONS = [
   { value: 'ascii', desc: 'Contains ASCII diagrams or tables' },
   { value: 'non-ascii', desc: 'Exclude ASCII-heavy chats' },
   { value: 'pinned', desc: 'Pinned conversations' },
-  { value: 'hidden', desc: 'Hidden from default view' },
+  { value: 'archived', desc: 'Archived conversations only' },
+  { value: 'hidden', desc: 'Alias for is:archived' },
   { value: 'stub', desc: 'Contains dropped metadata stubs' },
 ];
 
@@ -60,9 +69,9 @@ const QUICK_EXAMPLES: Suggestion[] = [
   {
     kind: 'value',
     insertKey: 'is',
-    insertValue: 'hidden',
-    label: 'is:hidden',
-    description: 'Show hidden conversations',
+    insertValue: 'archived',
+    label: 'is:archived',
+    description: 'Show archived conversations only',
   },
   {
     kind: 'value',
@@ -79,6 +88,7 @@ function buildSuggestions(
   availableProjects: string[],
   availableTags: string[],
   availableImports: string[],
+  availableLists: string[],
 ): Suggestion[] {
   const trimmed = freeText.trimStart();
   const colonIdx = trimmed.indexOf(':');
@@ -124,6 +134,18 @@ function buildSuggestions(
           insertValue: t,
           label: `tag:${t}`,
           description: 'Import tag',
+        }))
+        .filter((s) => s.insertValue.toLowerCase().includes(rawVal));
+    }
+
+    if (rawKey === 'list') {
+      return availableLists
+        .map((name) => ({
+          kind: 'value' as const,
+          insertKey: 'list' as const,
+          insertValue: name,
+          label: `list:${name}`,
+          description: 'Saved list',
         }))
         .filter((s) => s.insertValue.toLowerCase().includes(rawVal));
     }
@@ -283,6 +305,7 @@ export function FilterSearchInput({
   onRemoveToken,
   onSetDateTokens,
   onChangeFreeText,
+  savedLists,
 }: {
   chats: Chat[];
   tokens: ParsedFilterToken[];
@@ -294,6 +317,7 @@ export function FilterSearchInput({
   onRemoveToken: (index: number) => void;
   onSetDateTokens: (after?: string, before?: string) => void;
   onChangeFreeText: (value: string) => void;
+  savedLists?: SavedList[];
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const suppressFocusMenuRef = useRef(false);
@@ -353,9 +377,35 @@ export function FilterSearchInput({
       ).sort(),
     [chats],
   );
+  const availableLists = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          (savedLists ?? [])
+            .map((list) => list.name.trim())
+            .filter((name) => name.length > 0),
+        ),
+      ).sort(),
+    [savedLists],
+  );
   const suggestions = useMemo(
-    () => buildSuggestions(freeText, availableProviders, availableProjects, availableTags, availableImports),
-    [freeText, availableProviders, availableProjects, availableTags, availableImports],
+    () =>
+      buildSuggestions(
+        freeText,
+        availableProviders,
+        availableProjects,
+        availableTags,
+        availableImports,
+        availableLists,
+      ),
+    [
+      freeText,
+      availableProviders,
+      availableProjects,
+      availableTags,
+      availableImports,
+      availableLists,
+    ],
   );
 
   const afterDate = tokens.find((t) => t.key === 'after')?.value ?? '';
@@ -385,7 +435,18 @@ export function FilterSearchInput({
       const v = raw.slice(colonIdx + 1).trim();
       if (
         v &&
-        ['provider', 'tag', 'project', 'import', 'is', 'has', 'before', 'after', 'chatTitle'].includes(k)
+        [
+          'provider',
+          'tag',
+          'list',
+          'project',
+          'import',
+          'is',
+          'has',
+          'before',
+          'after',
+          'chatTitle',
+        ].includes(k)
       ) {
         if (k === 'before') onSetDateTokens(afterDate || undefined, v);
         else if (k === 'after') onSetDateTokens(v, beforeDate || undefined);

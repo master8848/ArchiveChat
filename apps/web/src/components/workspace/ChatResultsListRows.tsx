@@ -43,6 +43,7 @@ import {
   Plus,
   Scissors,
   Sparkles,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
@@ -169,6 +170,7 @@ export interface ChatResultsListProps {
   onDeleteSmartList?: (smartId: string) => void;
   onAddChatsToList?: (listId: string, chatIds: string[]) => void;
   onCreateListWithChats?: (name: string, chatIds: string[]) => void;
+  onAddTagToChats?: (chatIds: string[], tag: string) => void;
   onSelectChat: (chatId: string, messageId?: string) => void;
   onOpenChatWithDetails: (chatId: string) => void;
   onToggleHidden: (chatId: string) => void;
@@ -255,6 +257,7 @@ export function SelectionActionBar({
   onMoveChatsToProject,
   onAddChatsToList,
   onCreateListWithChats,
+  onAddTagToChats,
   onPruneChatsByClass,
   onClear,
 }: {
@@ -269,14 +272,24 @@ export function SelectionActionBar({
   projects?: Project[];
   onAddChatsToList?: (listId: string, chatIds: string[]) => void;
   onCreateListWithChats?: (name: string, chatIds: string[]) => void;
+  onAddTagToChats?: (chatIds: string[], tag: string) => void;
   onPruneChatsByClass?: ChatResultsListProps['onPruneChatsByClass'];
   onClear: () => void;
 }) {
   const [newListName, setNewListName] = useState('');
+  const [newTagName, setNewTagName] = useState('');
   const [moveOpen, setMoveOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
+  const [tagOpen, setTagOpen] = useState(false);
   const selectedSet = new Set(selectedIds);
   const selectedChats = chats.filter((chat) => selectedSet.has(chat.chat_id));
+  const knownTags = useMemo(
+    () =>
+      Array.from(new Set(chats.flatMap((chat) => chat.import_tags ?? [])))
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b)),
+    [chats],
+  );
   const selectedSize = selectedChats.reduce((sum, chat) => sum + getChatSizeValue(chat), 0);
   const projects = useMemo(() => {
     const entries: Array<{ id?: string; name: string }> = [];
@@ -449,6 +462,83 @@ export function SelectionActionBar({
                   </Button>
                 </div>
               )}
+            </PopoverContent>
+          </Popover>
+        )}
+
+        {onAddTagToChats && (
+          <Popover open={tagOpen} onOpenChange={setTagOpen}>
+            <PopoverTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  aria-label="Add a tag to selected chats"
+                  className="h-7 gap-1.5 rounded-lg border-[var(--cv-border)] bg-[var(--cv-surface)] px-2.5 text-[11px] font-medium text-[var(--cv-ink)] shadow-none hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+                />
+              }
+            >
+              <Tag className="h-3.5 w-3.5 text-[var(--cv-ink-muted)]" />
+              <span>Add tag…</span>
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              sideOffset={6}
+              className="w-64 gap-0 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-1.5 shadow-xl"
+            >
+              <div className="px-2 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--cv-ink-subtle)]">
+                Tag {selectedIds.length} selected
+              </div>
+              {knownTags.length > 0 && (
+                <div className="cv-scroll mb-1 max-h-36 space-y-0.5 overflow-y-auto">
+                  {knownTags.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => {
+                        onAddTagToChats(selectedIds, tag);
+                        setTagOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-xs text-[var(--cv-ink)] transition-colors hover:bg-[var(--cv-surface-tonal)] cursor-pointer"
+                    >
+                      <span className="shrink-0 text-[var(--cv-ink-subtle)]">#</span>
+                      <span className="truncate">{tag}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="flex items-center gap-1 border-t border-[var(--cv-border)] pt-2">
+                <Input
+                  type="text"
+                  value={newTagName}
+                  onChange={(event) => setNewTagName(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && newTagName.trim()) {
+                      onAddTagToChats(selectedIds, newTagName.trim());
+                      setNewTagName('');
+                      setTagOpen(false);
+                    }
+                  }}
+                  placeholder="New tag name…"
+                  className="h-7 flex-1 rounded-lg border-[var(--cv-border)] bg-[var(--cv-surface-tonal)] px-2 text-[11px]"
+                />
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={!newTagName.trim()}
+                  onClick={() => {
+                    const name = newTagName.trim();
+                    if (!name) return;
+                    onAddTagToChats(selectedIds, name);
+                    setNewTagName('');
+                    setTagOpen(false);
+                  }}
+                  className="h-7 rounded-lg px-2 text-[11px]"
+                >
+                  Add
+                </Button>
+              </div>
             </PopoverContent>
           </Popover>
         )}

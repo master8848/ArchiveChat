@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { createMemoryHistory, createRouter } from '@tanstack/react-router';
 import { routeTree } from '@/router';
+import { screenForPathname } from '@/state/app-controller-helpers';
+import { resolveActiveRibbonId } from '@/components/layout/SidebarBrowser';
 import {
   buildWorkspaceSearch,
   decodeFilterTokens,
@@ -78,6 +80,15 @@ describe('workspace route helpers', () => {
     expect(workspaceViewerForPathname('/app/lists/viewer/chat/abc')).toBe('chat');
     expect(workspaceViewerForPathname('/app/lists/viewer/nope')).toBeNull();
     expect(workspaceViewerForPathname('/settings')).toBeNull();
+  });
+
+  test('resolves the control route and ribbon item', async () => {
+    const control = await loadRoute('/control');
+    expect(control.state.location.pathname).toBe('/control');
+    expect(screenForPathname('/control')).toBe('control');
+    expect(resolveActiveRibbonId('control', null, 'sources')).toBe('control');
+    expect(resolveActiveRibbonId('lists', 'chat-1', 'lists')).toBe('sources');
+    expect(screenForPathname('/settings')).toBe('settings');
   });
 });
 

@@ -173,7 +173,13 @@ describe("shadcn Sidebar integration", () => {
         activeScreen: "lists",
         selectedChatId: "chat-1",
         sidebarTab: "sources",
-        expected: "ribbon-lists",
+        expected: "ribbon-sources",
+      },
+      {
+        activeScreen: "control",
+        selectedChatId: null,
+        sidebarTab: "sources",
+        expected: "ribbon-control",
       },
     ];
 

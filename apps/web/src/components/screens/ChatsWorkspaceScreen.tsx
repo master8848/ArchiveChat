@@ -35,6 +35,7 @@ export function ChatsWorkspaceScreen({
   onCreateListAndAdd,
   onAddChatsToList,
   onCreateListWithChats,
+  onAddTagToChats,
   onSelectChat,
   onOpenChatWithDetails,
   onBackToList,
@@ -217,6 +218,7 @@ export function ChatsWorkspaceScreen({
             onDeleteSmartList={onDeleteSmartList}
             onAddChatsToList={onAddChatsToList}
             onCreateListWithChats={onCreateListWithChats}
+            onAddTagToChats={onAddTagToChats}
             onSelectChat={onSelectChat}
             onOpenChatWithDetails={onOpenChatWithDetails}
             onToggleHidden={onToggleHidden}

@@ -42,6 +42,10 @@ export function AppShell() {
         onOpenCommandPalette={() => c.setCommandOpen(true)}
         sources={c.vault.sources}
         projects={c.vault.projects}
+        archiveMarks={c.archiveMarks}
+        onToggleHidden={(chatId) => {
+          void c.handleToggleHidden(chatId);
+        }}
         activeSourceId={c.vault.activeSourceId}
         switchingSource={c.vault.loading}
         onSwitchSource={c.handleSwitchSource}
@@ -105,7 +109,11 @@ export function AppShell() {
         {c.showSlimPageTitle && (
           <header className="flex h-12 shrink-0 items-center border-b border-border bg-card px-6">
             <h1 className="font-display text-sm font-semibold text-foreground capitalize">
-              {c.activeScreen === 'import' ? 'Library & Import' : c.activeScreen}
+              {c.activeScreen === 'import'
+                ? 'Library & Import'
+                : c.activeScreen === 'control'
+                  ? 'Control'
+                  : c.activeScreen}
             </h1>
           </header>
         )}

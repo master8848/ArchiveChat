@@ -104,6 +104,7 @@ export interface SessionMetadata {
   starred?: boolean;
   pinned?: boolean;
   hidden?: boolean;
+  archived?: boolean;
   trashed?: boolean;
   lifecycle?: string;
   note?: string | null;
@@ -185,4 +186,3 @@ export interface SmartListRecord {
   createdAt: string;
   updatedAt: string;
 }
-

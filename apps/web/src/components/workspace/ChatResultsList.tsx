@@ -173,6 +173,7 @@ export function ChatResultsList({
   onDeleteSmartList,
   onAddChatsToList,
   onCreateListWithChats,
+  onAddTagToChats,
   onSelectChat,
   onOpenChatWithDetails,
   onToggleHidden,
@@ -770,7 +771,7 @@ export function ChatResultsList({
           onClick: () => onOpenChatWithDetails(chat.chat_id),
         },
         {
-          label: chat.hidden ? 'Unhide chat' : 'Hide chat',
+          label: chat.hidden ? 'Unarchive chat' : 'Archive chat',
           icon: chat.hidden ? <Eye className="h-3.5 w-3.5 text-[var(--cv-ink-muted)]" /> : <EyeOff className="h-3.5 w-3.5 text-[var(--cv-ink-muted)]" />,
           onClick: () => onToggleHidden(chat.chat_id),
         },
@@ -991,6 +992,7 @@ export function ChatResultsList({
           onChangeSearchRole={onChangeSearchRole}
           onSaveSmartList={onSaveSmartList}
           smartLists={smartLists}
+          savedLists={savedLists}
           onApplySmartList={onApplySmartList}
           onTogglePinSmartList={onTogglePinSmartList}
           onDeleteSmartList={onDeleteSmartList}
@@ -1006,6 +1008,7 @@ export function ChatResultsList({
           onMoveChatsToProject={onMoveChatsToProject}
           onAddChatsToList={onAddChatsToList}
           onCreateListWithChats={onCreateListWithChats}
+          onAddTagToChats={onAddTagToChats}
           onPruneChatsByClass={onPruneChatsByClass}
           onClear={() => onChangeSelectedIds([])}
         />

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Archive,
   ArrowLeft,
   Bookmark,
   Check,
@@ -10,6 +11,7 @@ import {
   Plus,
   Tag,
   Trash2,
+  Undo2,
   X,
 } from 'lucide-react';
 import type { Chat, SavedList } from '../../types/vault';
@@ -29,6 +31,7 @@ export interface ChatActionMenuProps {
   onAddToList: (listId: string) => void;
   onCreateListAndAdd: (name: string) => void;
   onUpdateTags: (tags: string[]) => void;
+  onToggleArchive?: () => void;
   onDelete?: () => void;
 }
 
@@ -330,6 +333,7 @@ export function ChatActionMenu({
   onAddToList,
   onCreateListAndAdd,
   onUpdateTags,
+  onToggleArchive,
   onDelete,
 }: ChatActionMenuProps) {
   const [mode, setMode] = useState<MenuMode>('main');
@@ -437,6 +441,22 @@ export function ChatActionMenu({
             meta={chat.import_tags.length > 0 ? chat.import_tags.length : undefined}
             onClick={() => setMode('tags')}
           />
+          {onToggleArchive && (
+            <MenuItem
+              icon={
+                chat.hidden ? (
+                  <Undo2 className="h-3.5 w-3.5 text-muted-foreground" />
+                ) : (
+                  <Archive className="h-3.5 w-3.5 text-muted-foreground" />
+                )
+              }
+              label={chat.hidden ? 'Unarchive chat' : 'Archive chat'}
+              onClick={() => {
+                onClose();
+                onToggleArchive();
+              }}
+            />
+          )}
           {onDelete && (
             <>
               <div className="my-1 border-t border-border" />

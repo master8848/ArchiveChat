@@ -269,6 +269,7 @@ async function archiveRequest(
     validationMode?: "tolerant" | "strict";
     origin?: string;
     async?: boolean;
+    password?: string;
   },
 ): Promise<any> {
   if (options.file) {
@@ -282,6 +283,9 @@ async function archiveRequest(
       headers: {
         "Content-Type": "application/octet-stream",
         "x-filename": encodeURIComponent(options.file.name || "archive.mbsksacc"),
+        ...(options.password !== undefined
+          ? { "x-backup-password": options.password }
+          : {}),
       },
       body: options.file,
     });
@@ -292,6 +296,7 @@ async function archiveRequest(
       path: options.path,
       validationMode: options.validationMode ?? "tolerant",
       ...(options.origin ? { origin: options.origin } : {}),
+      ...(options.password !== undefined ? { password: options.password } : {}),
     }),
   );
 }
@@ -300,6 +305,7 @@ export async function previewArchive(options: {
   file?: File;
   path?: string;
   validationMode?: "tolerant" | "strict";
+  password?: string;
 }): Promise<any> {
   return archiveRequest("/api/archives/preview", options);
 }
@@ -308,6 +314,7 @@ export async function importArchive(options: {
   file?: File;
   path?: string;
   validationMode?: "tolerant" | "strict";
+  password?: string;
 }): Promise<any> {
   const payload = await archiveRequest("/api/archives/import", {
     ...options,
@@ -355,7 +362,15 @@ export async function exportLibraryArchive(body: Json): Promise<{ blob: Blob; fi
     throw new Error(reason);
   }
   const blob = await response.blob();
-  const extension = body.format === "mbsksacc" || !body.format ? "mbsksacc" : String(body.format);
+  const encrypted =
+    (body as Record<string, unknown>).encrypt === true ||
+    typeof (body as Record<string, unknown>).password === "string";
+  const extension =
+    body.format === "mbsksacc" || !body.format
+      ? encrypted
+        ? "mbsksacc.enc"
+        : "mbsksacc"
+      : String(body.format);
   const fallback = `library-export.${extension}`;
   return {
     blob,
@@ -371,10 +386,17 @@ export async function exportSessionFile(
     includeSubagents?: boolean;
     sourceId?: string | null;
     deleteFromLibrary?: boolean;
+    password?: string;
   },
 ): Promise<{ blob: Blob; filename: string }> {
   const params = new URLSearchParams({ format: options.format });
-  if (options.format === "mbsksacc") params.set("profile", options.profile || "readable");
+  if (options.format === "mbsksacc") {
+    params.set("profile", options.password ? "compact" : options.profile || "readable");
+  }
+  if (options.password !== undefined) {
+    params.set("encrypt", "1");
+    params.set("password", options.password);
+  }
   if (options.includeSubagents !== undefined) {
     params.set("includeSubagents", String(options.includeSubagents));
   }

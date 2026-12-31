@@ -102,6 +102,16 @@ export type LibrarySearchRequest = {
   limit?: number;
   tokens?: Array<Record<string, unknown>>;
   freeText?: string;
+  lists?: string[];
+  listIds?: string[];
+};
+
+export type ArchiveMarkKind = 'provider' | 'folder' | 'project';
+
+export type ArchiveMark = {
+  kind: ArchiveMarkKind;
+  ref: string;
+  archivedAt?: string;
 };
 
 export type LibrarySearchHit = {

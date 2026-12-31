@@ -525,7 +525,7 @@ export function ReaderInspector({
           ) : (
             <EyeOff className="h-3.5 w-3.5" />
           )}
-          <span>{chat.hidden ? 'Unhide chat' : 'Hide chat'}</span>
+          <span>{chat.hidden ? 'Unarchive chat' : 'Archive chat'}</span>
         </Button>
         {onDeleteChat && (
           <Button

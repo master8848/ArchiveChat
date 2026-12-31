@@ -25,7 +25,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import type { FolderCleanupScope } from '../components/layout/SidebarBrowser';
 import {
@@ -40,8 +40,10 @@ import {
   deleteLibraryProvider,
   deleteLibrarySession,
   deleteLibrarySessions,
+  getArchiveMarks,
   pruneLibraryMessageParts,
   pruneLibraryParts,
+  setArchiveMark,
   updateLibraryProject,
   updateLibrarySession,
 } from '../api/library';
@@ -70,6 +72,7 @@ import type {
   SourcePlatform,
 } from '../types/vault';
 import type { LibraryPruneClass, LibraryPruneScope } from '../types/library';
+import type { ArchiveMark, ArchiveMarkKind } from '../types/library';
 import {
   formatBytes,
   isFilterDraftText,
@@ -210,6 +213,35 @@ function useAppControllerState(prefs: ReturnType<typeof useAppPreferences>) {
   const lists = useLists();
   const savedLists = lists.savedLists;
   const smartLists = lists.smartLists;
+
+  const archiveMarksQuery = useQuery({
+    queryKey: ['vault', 'archive-marks'] as const,
+    queryFn: getArchiveMarks,
+    staleTime: 30_000,
+    retry: 0,
+  });
+  const archiveMarks = useMemo<ArchiveMark[]>(
+    () => archiveMarksQuery.data ?? [],
+    [archiveMarksQuery.data]
+  );
+
+  const handleSetArchiveMark = async (
+    kind: ArchiveMarkKind,
+    ref: string,
+    archived: boolean
+  ) => {
+    try {
+      const marks = await setArchiveMark(kind, ref, archived);
+      queryClient.setQueryData(['vault', 'archive-marks'], marks);
+      showSnackbar(
+        archived
+          ? `Archived ${kind} "${ref}"`
+          : `Restored ${kind} "${ref}"`
+      );
+    } catch (error) {
+      showSnackbar(`Could not update archive: ${(error as Error).message}`);
+    }
+  };
 
   const detailQuery = useSessionDetail(selectedChatId);
   const metadataQuery = useSessionMetadataFor(selectedChatId);
@@ -450,11 +482,11 @@ function useAppControllerState(prefs: ReturnType<typeof useAppPreferences>) {
       await actions.updateMetadata(chatId, { hidden: nextHidden });
       showSnackbar(
         nextHidden
-          ? 'Hidden from default list (use is:hidden to view)'
-          : 'Conversation is visible again'
+          ? 'Chat archived (use is:archived to view)'
+          : 'Chat unarchived'
       );
     } catch (error) {
-      showSnackbar(`Could not update visibility: ${(error as Error).message}`);
+      showSnackbar(`Could not update archive state: ${(error as Error).message}`);
     }
   };
 
@@ -489,6 +521,29 @@ function useAppControllerState(prefs: ReturnType<typeof useAppPreferences>) {
       await actions.updateMetadata(chatId, { tags: nextTags });
     } catch (error) {
       showSnackbar(`Could not update tags: ${(error as Error).message}`);
+    }
+  };
+
+  const handleAddTagToChats = async (chatIds: string[], rawTag: string) => {
+    const tag = rawTag.trim();
+    if (!tag || chatIds.length === 0) return;
+    const selected = new Set(chatIds);
+    const targets = chats.filter((chat) => selected.has(chat.chat_id));
+    let changed = 0;
+    try {
+      for (const chat of targets) {
+        const existing = chat.import_tags ?? [];
+        if (existing.includes(tag)) continue;
+        await actions.updateMetadata(chat.chat_id, { tags: [...existing, tag] });
+        changed += 1;
+      }
+      showSnackbar(
+        changed > 0
+          ? `Added tag "${tag}" to ${changed} ${changed === 1 ? 'chat' : 'chats'}`
+          : `Already tagged "${tag}"`
+      );
+    } catch (error) {
+      showSnackbar(`Could not add tag: ${(error as Error).message}`);
     }
   };
 
@@ -580,6 +635,10 @@ function useAppControllerState(prefs: ReturnType<typeof useAppPreferences>) {
   };
 
   const handleSelectScreen = (screen: ScreenId) => {
+    if (screen === 'control') {
+      void navigate({ to: '/control' });
+      return;
+    }
     if (screen === 'storage') {
       void navigate({ to: '/settings', search: { tab: 'storage', sidebarTab } });
       return;
@@ -1511,6 +1570,8 @@ function useAppControllerState(prefs: ReturnType<typeof useAppPreferences>) {
     actions,
     savedLists,
     smartLists,
+    archiveMarks,
+    archiveMarksLoading: archiveMarksQuery.isLoading,
     chats,
     detailQuery,
     detailError,
@@ -1557,12 +1618,14 @@ function useAppControllerState(prefs: ReturnType<typeof useAppPreferences>) {
     showSnackbar,
 
     // handlers
+    handleSetArchiveMark,
     handleSwitchSource,
     handleFilterByTag,
     handleToggleHidden,
     handleRenameProject,
     handleRenameChat,
     handleUpdateChatTags,
+    handleAddTagToChats,
     handleUpdateChatNote,
     handleCopyText,
     handleSaveSmartList,

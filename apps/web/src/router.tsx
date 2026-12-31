@@ -9,6 +9,7 @@ import {
 import { AppShell } from './components/layout/AppShell';
 import {
   ChatsPage,
+  ControlPage,
   ImportPage,
   ListsPage,
   SettingsPage,
@@ -123,6 +124,12 @@ const settingsRoute = createRoute({
   component: SettingsPage,
 });
 
+const controlRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/control',
+  component: ControlPage,
+});
+
 // Legacy routes kept as redirects so existing bookmarks and open browser tabs
 // continue to resolve after the workspace route migration.
 const legacyChatsRoute = createRoute({
@@ -201,6 +208,7 @@ export const routeTree = rootRoute.addChildren([
     workspaceImportRoute,
   ]),
   settingsRoute,
+  controlRoute,
   legacyChatsRoute,
   legacyChatDetailRoute,
   legacyListsRoute,

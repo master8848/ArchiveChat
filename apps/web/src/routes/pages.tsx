@@ -5,6 +5,7 @@ import { ListsScreen } from '../components/screens/ListsScreen';
 import { ImportScreen } from '../components/screens/ImportScreen';
 import { StorageScreen } from '../components/screens/StorageScreen';
 import { SettingsScreen } from '../components/screens/SettingsScreen';
+import { ControlScreen } from '../components/screens/ControlScreen';
 import { EmptyState } from '../components/ui/Primitives';
 import { useAppController } from '../state/app-controller';
 
@@ -66,6 +67,9 @@ export function ChatsPage() {
           }}
           onCreateListWithChats={(name, chatIds) => {
             void c.handleCreateListWithChats(name, chatIds);
+          }}
+          onAddTagToChats={(chatIds, tag) => {
+            void c.handleAddTagToChats(chatIds, tag);
           }}
           onSelectChat={(id, msgId) => c.openChatInReader(id, msgId)}
           onOpenChatWithDetails={c.handleOpenChatWithDetails}
@@ -202,6 +206,20 @@ export function SettingsPage() {
       onChangeChatLayout={c.setChatLayout}
       chats={c.chats}
       onTriggerExport={(summary) => c.showSnackbar(summary)}
+    />
+  );
+}
+
+export function ControlPage() {
+  const c = useAppController();
+
+  return (
+    <ControlScreen
+      chats={c.chats}
+      projects={c.vault.projects}
+      archiveMarks={c.archiveMarks}
+      onSetArchiveMark={c.handleSetArchiveMark}
+      onToggleChatHidden={c.handleToggleHidden}
     />
   );
 }

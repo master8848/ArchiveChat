@@ -42,12 +42,18 @@ export function ArchiveImportPanel({
   const [validationMode, setValidationMode] = useState<'tolerant' | 'strict'>('tolerant');
   const [file, setFile] = useState<File | null>(initialFile);
   const [path, setPath] = useState('');
+  const [password, setPassword] = useState('');
   const [preview, setPreview] = useState<any | null>(null);
   const [result, setResult] = useState<any | null>(null);
+  const passwordOption = password.length > 0 ? password : undefined;
 
   const previewMutation = useMutation({
     mutationFn: (input: { file?: File; path?: string }) =>
-      previewArchive({ ...input, validationMode }),
+      previewArchive({
+        ...input,
+        validationMode,
+        ...(passwordOption !== undefined ? { password: passwordOption } : {}),
+      }),
     onMutate: () => {
       setPreview(null);
       setResult(null);
@@ -58,7 +64,11 @@ export function ArchiveImportPanel({
 
   const importMutation = useMutation({
     mutationFn: (input: { file?: File; path?: string }) =>
-      importArchive({ ...input, validationMode }),
+      importArchive({
+        ...input,
+        validationMode,
+        ...(passwordOption !== undefined ? { password: passwordOption } : {}),
+      }),
     onMutate: () => {
       setResult(null);
     },
@@ -204,8 +214,45 @@ export function ArchiveImportPanel({
         </div>
       )}
 
+      <label className="block space-y-1 text-xs">
+        <span className="block font-medium text-[var(--cv-ink-muted)]">
+          Backup password (optional)
+        </span>
+        <Input
+          type="password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          placeholder="Leave blank for unencrypted backups"
+          autoComplete="off"
+          data-testid="archive-password-input"
+          className="h-8 text-xs"
+        />
+        <span className="block text-[11px] text-[var(--cv-ink-subtle)]">
+          Required only for encrypted .mbsksacc.enc backups. Enter the password and preview
+          again if the archive is encrypted.
+        </span>
+      </label>
+
+      {file && !preview && !previewMutation.isPending && (
+        <div>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => previewMutation.mutate({ file })}
+            data-testid="archive-preview-btn"
+          >
+            {previewMutation.isError ? 'Preview again' : 'Preview'}
+          </Button>
+        </div>
+      )}
+
       {previewMutation.isPending && (
         <Notice kind="info">Inspecting archive…</Notice>
+      )}
+
+      {previewMutation.isError && !preview && (
+        <Notice kind="error">{errorMessage(previewMutation.error)}</Notice>
       )}
 
       {preview && !result && (

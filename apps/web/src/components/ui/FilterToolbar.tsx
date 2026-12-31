@@ -17,6 +17,7 @@ import type {
   ParsedFilterToken,
   SearchRole,
   SearchScope,
+  SavedList,
   SmartList,
   SortOption,
   SourcePlatform,
@@ -63,6 +64,7 @@ interface FilterToolbarProps {
   onChangeSortBy?: (sort: SortOption) => void;
   onSaveSmartList: (name: string) => void;
   smartLists?: SmartList[];
+  savedLists?: SavedList[];
   onApplySmartList?: (list: SmartList) => void;
   onTogglePinSmartList?: (id: string) => void;
   onDeleteSmartList?: (id: string) => void;
@@ -774,6 +776,7 @@ function ActiveFilterStrip({
 
 function FilterSearchBox({
   chats,
+  savedLists,
   tokens,
   freeText,
   searchScope,
@@ -786,6 +789,7 @@ function FilterSearchBox({
 }: Pick<
   FilterToolbarProps,
   | 'chats'
+  | 'savedLists'
   | 'tokens'
   | 'freeText'
   | 'searchScope'
@@ -801,6 +805,7 @@ function FilterSearchBox({
       <Search className="h-3.5 w-3.5 shrink-0 text-[var(--cv-ink-subtle)]" />
       <FilterSearchInput
         chats={chats}
+        savedLists={savedLists}
         tokens={tokens}
         freeText={freeText}
         searchScope={searchScope}
@@ -945,6 +950,7 @@ export function FilterToolbar({
   onChangeSearchRole,
   onSaveSmartList,
   smartLists = [],
+  savedLists = [],
   onApplySmartList,
   onTogglePinSmartList,
   onDeleteSmartList,
@@ -1002,6 +1008,7 @@ export function FilterToolbar({
       <div className="flex items-center gap-2">
         <FilterSearchBox
           chats={chats}
+          savedLists={savedLists}
           tokens={tokens}
           freeText={freeText}
           searchScope={searchScope}

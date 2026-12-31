@@ -27,6 +27,7 @@ import { SegmentedControl } from '../ui/Primitives';
 import { AccentPicker } from '../ui/accent-picker';
 import { Button } from '../ui/button';
 import { ExportScreen } from './ExportScreen';
+import { ProfileSettingsSection } from './ProfileSettingsSection';
 import { ShortcutsSettingsScreen } from './ShortcutsSettingsScreen';
 import { StorageScreen } from './StorageScreen';
 import {
@@ -98,6 +99,30 @@ const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     description: 'Place the collapsible file-browser rail on the left or right edge.',
     targetId: settingRowId('Sidebar dock position'),
     keywords: 'layout sidebar dock rail left right position file browser',
+  },
+  {
+    tab: 'general',
+    section: 'Profile',
+    title: 'Display name',
+    description: 'Shown on your messages in chat.',
+    targetId: settingRowId('Display name'),
+    keywords: 'profile display name user name identity',
+  },
+  {
+    tab: 'general',
+    section: 'Profile',
+    title: 'Avatar',
+    description: 'Upload an image for your chat messages.',
+    targetId: settingRowId('Avatar'),
+    keywords: 'profile avatar image picture photo upload user',
+  },
+  {
+    tab: 'general',
+    section: 'Profile',
+    title: 'Assistant avatar',
+    description: 'Optional image shown on assistant messages.',
+    targetId: settingRowId('Assistant avatar'),
+    keywords: 'profile assistant avatar image bot upload',
   },
   {
     tab: 'shortcuts',
@@ -478,7 +503,7 @@ export function SettingsScreen({
                 </SettingsRow>
               </SettingsGroup>
 
-
+              <ProfileSettingsSection />
             </div>
           )}
 

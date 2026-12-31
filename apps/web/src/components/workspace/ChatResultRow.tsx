@@ -157,7 +157,7 @@ export function ChatResultRow({
             <span aria-hidden="true">·</span>
             <span className="inline-flex items-center gap-1">
               <EyeOff className="h-3 w-3" />
-              Hidden
+              Archived
             </span>
           </>
         )}
@@ -304,7 +304,7 @@ export function ChatResultRow({
                   ) : (
                     <EyeOff className="h-3 w-3 text-[var(--cv-ink-muted)]" />
                   )}
-                  <span>{chat.hidden ? 'Unhide' : 'Hide chat'}</span>
+                  <span>{chat.hidden ? 'Unarchive' : 'Archive chat'}</span>
                 </Button>
                 {onDeleteChat && (
                   <Button

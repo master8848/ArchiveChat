@@ -74,6 +74,7 @@ const FILTER_TOKEN_KEYS: readonly ParsedFilterToken['key'][] = [
   'excludeTag',
   'import',
   'chatTitle',
+  'list',
 ];
 
 const FILTER_TOKEN_KEY_SET = new Set<string>(FILTER_TOKEN_KEYS);

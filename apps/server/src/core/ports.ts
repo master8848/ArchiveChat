@@ -237,6 +237,8 @@ export interface LibraryStore extends SessionStore {
     tagNames: string[],
   ): Promise<import("./types").LibraryTag[]>;
   listSavedLists?(): Promise<import("./types").SavedListRecord[]>;
+  getSavedList?(id: string): Promise<import("./types").SavedListRecord | null>;
+  getArchiveList?(): Promise<import("./types").SavedListRecord>;
   createSavedList?(
     input: { name: string; pinned?: boolean; parentId?: string | null },
   ): Promise<import("./types").SavedListRecord>;
@@ -248,7 +250,7 @@ export interface LibraryStore extends SessionStore {
   addSavedListItem?(
     listId: string,
     input: {
-      kind: "chat" | "message";
+      kind: import("@archive-chat/shared/archive").SavedListItemKind;
       chatId: string;
       messageId?: string | null;
       label: string;

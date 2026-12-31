@@ -7,6 +7,7 @@
  * archive marks, saved lists with items, smart lists and UI preferences.
  */
 import { and, eq } from "drizzle-orm";
+import { normalizeSavedListItemKind } from "@archive-chat/shared/archive";
 
 import type {
   JsonObject,
@@ -431,7 +432,7 @@ export class LibraryStoreUserState extends LibraryStoreMaintenance {
           if (!item) continue;
           const chatId = asString(item.chatId);
           if (!chatId) continue;
-          const kind = item.kind === "message" ? "message" : "chat";
+          const kind = normalizeSavedListItemKind(item.kind);
           const messageId = asString(item.messageId);
           const key = `${kind}|${chatId}|${messageId ?? ""}`;
           if (itemKeys.has(key)) continue;
@@ -592,6 +593,7 @@ export class LibraryStoreUserState extends LibraryStoreMaintenance {
       }
     })();
 
+    this.syncArchiveListFromLegacy(true);
     return result;
   }
 }

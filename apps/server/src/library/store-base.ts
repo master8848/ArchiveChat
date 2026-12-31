@@ -23,6 +23,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
+import {
+  ARCHIVE_LIST_ID,
+  ARCHIVE_LIST_NAME,
+  isArchiveMarkKind,
+  normalizeSavedListItemKind,
+  type SavedListItemKind,
+} from "@archive-chat/shared/archive";
 
 import { and, asc, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { type BunSQLiteDatabase, drizzle } from "drizzle-orm/bun-sqlite";
@@ -241,6 +248,297 @@ export class LibraryStoreBase {
           updatedAt: new Date().toISOString(),
         })
         .onConflictDoNothing()
+        .run();
+    })();
+  }
+
+
+  /**
+   * Returns the hidden archive list row, creating it on first use. The archive
+   * list is a regular saved list with a hardcoded id, so every list API can
+   * address it while normal list surfaces filter it out.
+   */
+  protected ensureArchiveListRow(): typeof schema.savedLists.$inferSelect {
+    const existing = this.db
+      .select()
+      .from(schema.savedLists)
+      .where(eq(schema.savedLists.id, ARCHIVE_LIST_ID))
+      .get();
+    if (existing) return existing;
+    const now = new Date().toISOString();
+    const row = {
+      id: ARCHIVE_LIST_ID,
+      name: ARCHIVE_LIST_NAME,
+      pinned: 0,
+      parentId: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.db.insert(schema.savedLists).values(row).run();
+    return row;
+  }
+
+
+  protected archiveListItems(): Array<typeof schema.savedListItems.$inferSelect> {
+    return this.db
+      .select()
+      .from(schema.savedListItems)
+      .where(eq(schema.savedListItems.listId, ARCHIVE_LIST_ID))
+      .all();
+  }
+
+
+  protected addArchiveListEntry(
+    kind: SavedListItemKind,
+    chatId: string,
+    label: string,
+    options: { messageId?: string | null; addedAt?: string } = {},
+  ): string {
+    this.ensureArchiveListRow();
+    const normalizedKind = normalizeSavedListItemKind(kind);
+    const trimmedChatId = String(chatId ?? "").trim();
+    const normalizedMessageId = options.messageId ? String(options.messageId) : null;
+    const existing = this.archiveListItems().find(
+      (item) =>
+        item.kind === normalizedKind &&
+        item.chatId === trimmedChatId &&
+        (item.messageId ?? null) === normalizedMessageId,
+    );
+    if (existing) return existing.id;
+    const now = options.addedAt ?? new Date().toISOString();
+    const id = newId("item");
+    this.db
+      .insert(schema.savedListItems)
+      .values({
+        id,
+        listId: ARCHIVE_LIST_ID,
+        kind: normalizedKind,
+        chatId: trimmedChatId,
+        messageId: normalizedMessageId,
+        label: String(label ?? "").trim() || trimmedChatId,
+        addedAt: now,
+      })
+      .run();
+    this.db
+      .update(schema.savedLists)
+      .set({ updatedAt: new Date().toISOString() })
+      .where(eq(schema.savedLists.id, ARCHIVE_LIST_ID))
+      .run();
+    return id;
+  }
+
+
+  protected deleteArchiveListEntries(
+    predicate: (item: typeof schema.savedListItems.$inferSelect) => boolean,
+  ): number {
+    const victims = this.archiveListItems().filter(predicate);
+    for (const item of victims) {
+      this.db
+        .delete(schema.savedListItems)
+        .where(eq(schema.savedListItems.id, item.id))
+        .run();
+    }
+    if (victims.length > 0) {
+      this.db
+        .update(schema.savedLists)
+        .set({ updatedAt: new Date().toISOString() })
+        .where(eq(schema.savedLists.id, ARCHIVE_LIST_ID))
+        .run();
+    }
+    return victims.length;
+  }
+
+
+  protected sessionRowsForChatId(chatId: string): Array<typeof schema.sessions.$inferSelect> {
+    const raw = String(chatId ?? "").trim();
+    if (!raw) return [];
+    const candidates = new Set<string>([raw]);
+    const doubleColon = raw.indexOf("::");
+    if (doubleColon >= 0) {
+      const rest = raw.slice(doubleColon + 2).trim();
+      if (rest) candidates.add(rest);
+    }
+    const conditions = Array.from(candidates).flatMap((candidate) => [
+      eq(schema.sessions.id, candidate),
+      eq(schema.sessions.logicalId, candidate),
+      eq(schema.sessions.originVendorSessionId, candidate),
+    ]);
+    return this.db
+      .select()
+      .from(schema.sessions)
+      .where(or(...conditions))
+      .all();
+  }
+
+
+  protected sessionMatchesArchiveChatId(
+    itemChatId: string,
+    session: typeof schema.sessions.$inferSelect,
+    logicalSessionId: string,
+  ): boolean {
+    const candidates = new Set<string>([
+      session.id,
+      logicalSessionId,
+      session.logicalId ?? `${session.vendor}:${session.id}`,
+      session.originVendorSessionId ?? "",
+    ]);
+    if (candidates.has(itemChatId)) return true;
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      if (itemChatId.endsWith(`::${candidate}`)) return true;
+    }
+    return false;
+  }
+
+
+  /** Mirror a chat's hidden/archived state into the hidden archive list. */
+  protected syncArchiveChatItem(logicalSessionId: string, archived: boolean): void {
+    const session = this.db
+      .select()
+      .from(schema.sessions)
+      .where(eq(schema.sessions.logicalId, logicalSessionId))
+      .get();
+    const chatId = session?.id ?? logicalSessionId;
+    if (archived) {
+      this.addArchiveListEntry(
+        "chat",
+        chatId,
+        session?.title ?? logicalSessionId,
+      );
+      return;
+    }
+    this.deleteArchiveListEntries(
+      (item) =>
+        (item.kind === "chat" || item.kind === "message") &&
+        this.sessionMatchesArchiveChatId(
+          item.chatId,
+          session ?? {
+            id: logicalSessionId,
+            logicalId: logicalSessionId,
+            originVendorSessionId: null,
+          } as typeof schema.sessions.$inferSelect,
+          logicalSessionId,
+        ),
+    );
+  }
+
+
+  /**
+   * Set a chat's hidden flag directly when the archive list is the source of
+   * truth (adding/removing chat items through list APIs).
+   */
+  protected setSessionHiddenFromArchive(chatId: string, archived: boolean): void {
+    const rows = this.sessionRowsForChatId(chatId);
+    const now = new Date().toISOString();
+    for (const session of rows) {
+      const logicalSessionId = session.logicalId ?? `${session.vendor}:${session.id}`;
+      const existing = this.db
+        .select()
+        .from(schema.sessionMetadata)
+        .where(eq(schema.sessionMetadata.logicalSessionId, logicalSessionId))
+        .get();
+      if (existing) {
+        this.db
+          .update(schema.sessionMetadata)
+          .set({ hidden: archived ? 1 : 0, updatedAt: now })
+          .where(eq(schema.sessionMetadata.logicalSessionId, logicalSessionId))
+          .run();
+      } else if (archived) {
+        this.db
+          .insert(schema.sessionMetadata)
+          .values({
+            logicalSessionId,
+            starred: session.starred ? 1 : 0,
+            pinned: session.pinned ? 1 : 0,
+            hidden: 1,
+            trashed: session.trashedAt ? 1 : 0,
+            lifecycle: (session.lifecycle as "imported") ?? "imported",
+            note: null,
+            provenanceJson: "{}",
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run();
+      }
+      this.db
+        .update(schema.sessions)
+        .set({ hiddenAt: archived ? Date.now() : null })
+        .where(eq(schema.sessions.id, session.id))
+        .run();
+    }
+  }
+
+
+  /** Mirror an archive mark (provider/folder/project) into the archive list. */
+  protected syncArchiveMarkItem(
+    kind: SavedListItemKind,
+    ref: string,
+    archived: boolean,
+  ): void {
+    if (!isArchiveMarkKind(kind)) return;
+    if (archived) {
+      this.addArchiveListEntry(kind, ref, ref);
+      return;
+    }
+    this.deleteArchiveListEntries(
+      (item) => item.kind === kind && item.chatId === ref,
+    );
+  }
+
+
+  /**
+   * Migrate legacy archive marks and hidden session metadata into the hidden
+   * archive list. Runs once per library, and can be forced after a backup
+   * restore brings legacy state back in.
+   */
+  protected syncArchiveListFromLegacy(force = false): void {
+    const flagKey = "archive_list_migrated_v1";
+    if (!force) {
+      const migrated = this.db
+        .select({ key: schema.settings.key })
+        .from(schema.settings)
+        .where(eq(schema.settings.key, flagKey))
+        .get();
+      if (migrated) return;
+    }
+    this.ensureArchiveListRow();
+    this.sqlite.transaction(() => {
+      const marks = this.db.select().from(schema.archiveMarks).all();
+      for (const mark of marks) {
+        if (!isArchiveMarkKind(mark.kind)) continue;
+        this.addArchiveListEntry(mark.kind, mark.ref, mark.ref, {
+          addedAt: mark.createdAt,
+        });
+      }
+      const hiddenRows = this.db
+        .select()
+        .from(schema.sessionMetadata)
+        .where(eq(schema.sessionMetadata.hidden, 1))
+        .all();
+      for (const meta of hiddenRows) {
+        const session = this.db
+          .select()
+          .from(schema.sessions)
+          .where(eq(schema.sessions.logicalId, meta.logicalSessionId))
+          .get();
+        this.addArchiveListEntry(
+          "chat",
+          session?.id ?? meta.logicalSessionId,
+          session?.title ?? meta.logicalSessionId,
+          { addedAt: meta.updatedAt },
+        );
+      }
+      this.db
+        .insert(schema.settings)
+        .values({
+          key: flagKey,
+          value: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        })
+        .onConflictDoUpdate({
+          target: schema.settings.key,
+          set: { value: new Date().toISOString() },
+        })
         .run();
     })();
   }

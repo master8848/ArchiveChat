@@ -59,6 +59,10 @@ import { buildStandaloneHtml } from "./standalone";
 import { exportStoreStreaming, streamExportedFile } from "./export/streaming-export";
 import { validateListName } from "@archive-chat/shared/validation";
 import {
+  isArchiveListId,
+  normalizeSavedListItemKind,
+} from "@archive-chat/shared/archive";
+import {
   ACCENT_COLOR_VALUES,
   THEME_PRESET_VALUES,
 } from "@archive-chat/shared/appearance";
@@ -449,7 +453,9 @@ export async function handleLibraryRoutes(
     if (pathname === "/api/library/archive" && method === "GET") {
       const lib = library as ArchiveAndAnalyticsLibrary;
       if (!lib.listArchiveMarks) return forbidden("Library archive marks are not supported");
-      return json({ marks: await lib.listArchiveMarks() });
+      const marks = await lib.listArchiveMarks();
+      const list = library.getArchiveList ? await library.getArchiveList() : null;
+      return json({ marks, list });
     }
     if (pathname === "/api/library/archive" && method === "POST") {
       const lib = library as ArchiveAndAnalyticsLibrary;
@@ -464,7 +470,8 @@ export async function handleLibraryRoutes(
       const archived = typeof body.archived === "boolean" ? body.archived : true;
       try {
         const marks = await lib.setArchiveMark(kind as ArchiveMarkKind, ref, archived);
-        return json({ marks });
+        const list = library.getArchiveList ? await library.getArchiveList() : null;
+        return json({ marks, list });
       } catch (error) {
         return badRequest(error instanceof Error ? error.message : "Invalid archive mark");
       }
@@ -870,7 +877,11 @@ export async function handleListRoutes(
         const body = (await readJson(req)) ?? {};
         const chatId = typeof body.chatId === "string" ? body.chatId.trim() : "";
         if (!chatId) return badRequest("chatId is required");
-        const kind = body.kind === "message" ? "message" : "chat";
+        const kind = isArchiveListId(listId)
+          ? normalizeSavedListItemKind(body.kind)
+          : normalizeSavedListItemKind(body.kind) === "message"
+            ? "message"
+            : "chat";
         const item = await library.addSavedListItem(listId, {
           kind,
           chatId,
@@ -891,6 +902,17 @@ export async function handleListRoutes(
     const listMatch = pathname.match(/^\/api\/lists\/([^/]+)$/);
     if (listMatch) {
       const listId = decodeURIComponent(listMatch[1]);
+      if (method === "GET") {
+        const direct = library.getArchiveList && isArchiveListId(listId)
+          ? await library.getArchiveList()
+          : library.getSavedList
+            ? await library.getSavedList(listId)
+            : (await (library.listSavedLists ? library.listSavedLists() : [])).find(
+                (list) => list.id === listId,
+              ) ?? null;
+        if (!direct) return notFound("List not found");
+        return json({ list: direct });
+      }
       if (method === "PATCH" || method === "PUT") {
         if (!library.updateSavedList) return forbidden("Saved lists are not supported");
         const body = (await readJson(req)) ?? {};

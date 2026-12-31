@@ -789,7 +789,7 @@ export type LibraryTag = {
 export type SavedListItemRecord = {
   id: string;
   listId: string;
-  kind: "chat" | "message";
+  kind: import("@archive-chat/shared/archive").SavedListItemKind;
   chatId: string;
   messageId: string | null;
   label: string;
@@ -858,7 +858,7 @@ export type UserStateSession = {
 
 export type UserStateSavedListItem = {
   id?: string;
-  kind: "chat" | "message";
+  kind: import("@archive-chat/shared/archive").SavedListItemKind;
   chatId: string;
   messageId?: string | null;
   label: string;

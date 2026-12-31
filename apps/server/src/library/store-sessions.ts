@@ -603,6 +603,7 @@ export class LibraryStoreSessions extends LibraryStorePacks {
         )
         .run();
     }
+    this.syncArchiveMarkItem(normalizedKind, normalizedRef, archived);
     return this.listArchiveMarks();
   }
 
@@ -698,6 +699,9 @@ export class LibraryStoreSessions extends LibraryStorePacks {
       .set(sessionUpdate)
       .where(eq(schema.sessions.logicalId, logicalSessionId))
       .run();
+    if (hiddenInput !== undefined) {
+      this.syncArchiveChatItem(logicalSessionId, nextHidden === 1);
+    }
     const tags = this.tagsByLogicalId().get(logicalSessionId) ?? [];
     return this.metadataWithTags(row, tags)!;
   }

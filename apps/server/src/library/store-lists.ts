@@ -10,6 +10,13 @@
  */
 import { Database } from "bun:sqlite";
 import {
+  ARCHIVE_LIST_ID,
+  isArchiveListId,
+  isArchiveMarkKind,
+  normalizeSavedListItemKind,
+  type SavedListItemKind,
+} from "@archive-chat/shared/archive";
+import {
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -191,7 +198,7 @@ export class LibraryStoreLists extends LibraryStoreSessions {
       list.push({
         id: row.id,
         listId: row.listId,
-        kind: row.kind === "message" ? "message" : "chat",
+        kind: normalizeSavedListItemKind(row.kind),
         chatId: row.chatId,
         messageId: row.messageId,
         label: row.label,
@@ -224,12 +231,30 @@ export class LibraryStoreLists extends LibraryStoreSessions {
       .orderBy(desc(schema.savedLists.pinned), desc(schema.savedLists.updatedAt))
       .all();
     const itemsMap = this.listItemsForLists();
-    return rows.map((row) =>
-      this.savedListToRecord(
-        row,
-        (itemsMap.get(row.id) ?? []).sort((a, b) => b.addedAt.localeCompare(a.addedAt)),
-      ),
-    );
+    return rows
+      .filter((row) => !isArchiveListId(row.id))
+      .map((row) =>
+        this.savedListToRecord(
+          row,
+          (itemsMap.get(row.id) ?? []).sort((a, b) => b.addedAt.localeCompare(a.addedAt)),
+        ),
+      );
+  }
+
+
+  async getSavedList(id: string): Promise<SavedListRecord | null> {
+    if (isArchiveListId(id)) return this.getArchiveList();
+    return this.savedListById(id);
+  }
+
+
+  async getArchiveList(): Promise<SavedListRecord> {
+    this.ensureArchiveListRow();
+    this.syncArchiveListFromLegacy();
+    const list = this.savedListById(ARCHIVE_LIST_ID);
+    if (list) return list;
+    this.ensureArchiveListRow();
+    return this.savedListById(ARCHIVE_LIST_ID)!;
   }
 
 
@@ -259,6 +284,9 @@ export class LibraryStoreLists extends LibraryStoreSessions {
     id: string,
     patch: { name?: string; pinned?: boolean; parentId?: string | null },
   ): Promise<SavedListRecord | null> {
+    if (isArchiveListId(id)) {
+      throw new Error("Archive list is managed automatically");
+    }
     const existing = this.db
       .select()
       .from(schema.savedLists)
@@ -327,6 +355,7 @@ export class LibraryStoreLists extends LibraryStoreSessions {
 
 
   async deleteSavedList(id: string): Promise<boolean> {
+    if (isArchiveListId(id)) return false;
     const existing = this.db
       .select()
       .from(schema.savedLists)
@@ -347,7 +376,7 @@ export class LibraryStoreLists extends LibraryStoreSessions {
   async addSavedListItem(
     listId: string,
     input: {
-      kind: "chat" | "message";
+      kind: SavedListItemKind;
       chatId: string;
       messageId?: string | null;
       label: string;
@@ -361,11 +390,48 @@ export class LibraryStoreLists extends LibraryStoreSessions {
     if (!list) return null;
     const chatId = input.chatId.trim();
     if (!chatId) throw new Error("chatId is required");
+    const normalizedKind = normalizeSavedListItemKind(input.kind);
+    if (isArchiveListId(listId)) {
+      const messageId = input.messageId ? String(input.messageId) : null;
+      const label = (input.label || "").trim() || chatId;
+      const id = this.addArchiveListEntry(normalizedKind, chatId, label, { messageId });
+      if (isArchiveMarkKind(normalizedKind)) {
+        this.db
+          .insert(schema.archiveMarks)
+          .values({
+            kind: normalizedKind,
+            ref: chatId,
+            createdAt: new Date().toISOString(),
+          })
+          .onConflictDoNothing()
+          .run();
+      } else if (normalizedKind === "chat") {
+        this.setSessionHiddenFromArchive(chatId, true);
+      }
+      const row = this.db
+        .select()
+        .from(schema.savedListItems)
+        .where(eq(schema.savedListItems.id, id))
+        .get();
+      if (!row) return null;
+      return {
+        id: row.id,
+        listId: row.listId,
+        kind: normalizeSavedListItemKind(row.kind),
+        chatId: row.chatId,
+        messageId: row.messageId,
+        label: row.label,
+        addedAt: row.addedAt,
+      };
+    }
+    if (isArchiveMarkKind(normalizedKind)) {
+      throw new Error("Archive marks can only be added to the archive list");
+    }
     const now = new Date().toISOString();
     const row = {
       id: newId("item"),
       listId,
-      kind: input.kind === "message" ? "message" : "chat",
+      kind: normalizedKind === "message" ? "message" : "chat",
       chatId,
       messageId: input.messageId ? String(input.messageId) : null,
       label: (input.label || "").trim() || chatId,
@@ -380,7 +446,7 @@ export class LibraryStoreLists extends LibraryStoreSessions {
     return {
       id: row.id,
       listId: row.listId,
-      kind: row.kind === "message" ? "message" : "chat",
+      kind: normalizeSavedListItemKind(row.kind),
       chatId: row.chatId,
       messageId: row.messageId,
       label: row.label,
@@ -409,6 +475,29 @@ export class LibraryStoreLists extends LibraryStoreSessions {
       .set({ updatedAt: new Date().toISOString() })
       .where(eq(schema.savedLists.id, listId))
       .run();
+    if (isArchiveListId(listId)) {
+      const kind = normalizeSavedListItemKind(existing.kind);
+      if (isArchiveMarkKind(kind)) {
+        this.db
+          .delete(schema.archiveMarks)
+          .where(
+            and(
+              eq(schema.archiveMarks.kind, kind),
+              eq(schema.archiveMarks.ref, existing.chatId),
+            ),
+          )
+          .run();
+      } else if (kind === "chat") {
+        const stillArchived = this.archiveListItems().some(
+          (item) =>
+            (item.kind === "chat" || item.kind === "message") &&
+            item.chatId === existing.chatId,
+        );
+        if (!stillArchived) {
+          this.setSessionHiddenFromArchive(existing.chatId, false);
+        }
+      }
+    }
     return true;
   }
 

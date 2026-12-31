@@ -64,6 +64,13 @@
       "when": 1798608000005,
       "tag": "0008_drop_dead_feature_tables",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1798608000006,
+      "tag": "0009_archive_marks_and_stats",
+      "breakpoints": true
     }
   ]
 }

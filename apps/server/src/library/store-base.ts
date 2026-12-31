@@ -102,6 +102,12 @@ import {
   escapeFtsQuery,
 } from "./fts";
 import * as schema from "./schema";
+import {
+  computeSessionStats,
+  statsMessagesFromStored,
+  type ComputedActivityDay,
+  type ComputedSessionStats,
+} from "./stats";
 import type {
   PackRow,
   ProjectRow,
@@ -258,6 +264,7 @@ export class LibraryStoreBase {
       starred: row.starred === 1,
       pinned: row.pinned === 1,
       hidden: row.hidden === 1,
+      archived: row.hidden === 1,
       trashed: row.trashed === 1,
       lifecycle: row.lifecycle as SessionLifecycle,
       note: row.note,
@@ -283,6 +290,7 @@ export class LibraryStoreBase {
       starred: false,
       pinned: false,
       hidden: false,
+      archived: false,
       trashed: false,
       lifecycle: "imported",
       note: null,
@@ -434,6 +442,149 @@ export class LibraryStoreBase {
     message: string,
   ): Promise<void> {
     await hooks?.onProgress?.({ progress, total, message });
+  }
+
+
+  protected writeSessionStats(
+    sessionId: string,
+    stats: ComputedSessionStats,
+    activity: ComputedActivityDay[],
+    options: { overwrite?: boolean } = {},
+  ): void {
+    if (options.overwrite) {
+      this.db.delete(schema.sessionActivity).where(eq(schema.sessionActivity.sessionId, sessionId)).run();
+      this.db.delete(schema.sessionStats).where(eq(schema.sessionStats.sessionId, sessionId)).run();
+    }
+    const existing = this.db
+      .select({ sessionId: schema.sessionStats.sessionId })
+      .from(schema.sessionStats)
+      .where(eq(schema.sessionStats.sessionId, sessionId))
+      .get();
+    if (!existing) {
+      this.db
+        .insert(schema.sessionStats)
+        .values({
+          sessionId,
+          capturedAt: new Date().toISOString(),
+          promptCount: stats.promptCount,
+          userMessageCount: stats.userMessageCount,
+          assistantMessageCount: stats.assistantMessageCount,
+          messageCount: stats.messageCount,
+          totalWords: stats.totalWords,
+          estimatedTokens: stats.estimatedTokens,
+          thinkingWords: stats.thinkingWords,
+          thinkingTokens: stats.thinkingTokens,
+          thinkingEvents: stats.thinkingEvents,
+          toolCallCount: stats.toolCallCount,
+          toolCallWords: stats.toolCallWords,
+          toolCallTokens: stats.toolCallTokens,
+          toolResultWords: stats.toolResultWords,
+          toolResultTokens: stats.toolResultTokens,
+          loopCount: stats.loopCount,
+          modelsJson: serializeJson(stats.models) ?? "{}",
+          providersJson: serializeJson(stats.providers) ?? "{}",
+        })
+        .run();
+    }
+    const existingDays = new Set(
+      this.db
+        .select({ day: schema.sessionActivity.day })
+        .from(schema.sessionActivity)
+        .where(eq(schema.sessionActivity.sessionId, sessionId))
+        .all()
+        .map((row) => row.day),
+    );
+    for (const day of activity) {
+      if (existingDays.has(day.day)) continue;
+      this.db
+        .insert(schema.sessionActivity)
+        .values({
+          sessionId,
+          day: day.day,
+          messages: day.messages,
+          prompts: day.prompts,
+          words: day.words,
+          estimatedTokens: day.estimatedTokens,
+          thinkingWords: day.thinkingWords,
+          thinkingTokens: day.thinkingTokens,
+          thinkingEvents: day.thinkingEvents,
+          toolCallCount: day.toolCallCount,
+          toolCallWords: day.toolCallWords,
+          toolCallTokens: day.toolCallTokens,
+          toolResultWords: day.toolResultWords,
+          toolResultTokens: day.toolResultTokens,
+          loopCount: day.loopCount,
+        })
+        .run();
+    }
+  }
+
+
+  protected computeStoredSessionStats(sessionId: string): {
+    identity: { vendor: string | null; createdAt: number | null; updatedAt: number | null };
+    stats: ComputedSessionStats;
+    activity: ComputedActivityDay[];
+  } | null {
+    const sessionRow = this.db
+      .select({
+        id: schema.sessions.id,
+        vendor: schema.sessions.vendor,
+        createdAt: schema.sessions.createdAt,
+        updatedAt: schema.sessions.updatedAt,
+      })
+      .from(schema.sessions)
+      .where(eq(schema.sessions.id, sessionId))
+      .get();
+    if (!sessionRow) return null;
+    const messageRows = this.db
+      .select({
+        id: schema.messages.id,
+        role: schema.messages.role,
+        kind: schema.messages.kind,
+        modelId: schema.messages.modelId,
+        providerId: schema.messages.providerId,
+        createdAt: schema.messages.createdAt,
+        ordinal: schema.messages.ordinal,
+      })
+      .from(schema.messages)
+      .where(eq(schema.messages.sessionId, sessionId))
+      .orderBy(asc(schema.messages.ordinal), asc(schema.messages.id))
+      .all();
+    const partRows = this.db
+      .select({
+        messageId: schema.parts.messageId,
+        type: schema.parts.type,
+        textContent: schema.parts.textContent,
+        dataJson: schema.parts.dataJson,
+        ordinal: schema.parts.ordinal,
+      })
+      .from(schema.parts)
+      .where(eq(schema.parts.sessionId, sessionId))
+      .orderBy(asc(schema.parts.ordinal), asc(schema.parts.id))
+      .all();
+    const partsByMessage = new Map<string, typeof partRows>();
+    for (const row of partRows) {
+      const list = partsByMessage.get(row.messageId) ?? [];
+      list.push(row);
+      partsByMessage.set(row.messageId, list);
+    }
+    const messages = statsMessagesFromStored(
+      messageRows.map((message) => ({
+        role: message.role,
+        kind: message.kind,
+        modelId: message.modelId,
+        providerId: message.providerId,
+        createdAt: message.createdAt,
+        parts: partsByMessage.get(message.id) ?? [],
+      })),
+    );
+    const identity = {
+      vendor: sessionRow.vendor,
+      createdAt: sessionRow.createdAt,
+      updatedAt: sessionRow.updatedAt,
+    };
+    const computed = computeSessionStats(identity, messages);
+    return { identity, ...computed };
   }
 
 

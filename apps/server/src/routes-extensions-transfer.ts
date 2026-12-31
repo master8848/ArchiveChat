@@ -54,6 +54,12 @@ import type { SourceHub } from "./library/source-hub";
 import { openApiHandler } from "./docs/openapi";
 import { buildStandaloneHtml } from "./standalone";
 import { exportStoreStreaming, streamExportedFile } from "./export/streaming-export";
+import {
+  encryptedBackupFilename,
+  encryptFileToTemp,
+  ENCRYPTED_BACKUP_MIME,
+  validateBackupPassword,
+} from "./export/encrypted-backup";
 import { validateListName } from "@archive-chat/shared/validation";
 import {
   ACCENT_COLOR_VALUES,
@@ -87,8 +93,8 @@ export async function handleArchiveRoutes(
     const input = await readArchiveRequest(req, url);
     try {
       const preview = input.bytes
-        ? await ctx.archive.previewBytes(input.bytes, input.filename, input.mode)
-        : await ctx.archive.previewPath(input.path!, input.mode);
+        ? await ctx.archive.previewBytes(input.bytes, input.filename, input.mode, input.password)
+        : await ctx.archive.previewPath(input.path!, input.mode, input.password);
       return json({ ok: true, preview, ...preview });
     } finally {
       if (input.cleanupDir) {
@@ -120,6 +126,7 @@ export async function handleArchiveRoutes(
           filename: input.filename,
           validationMode: input.mode,
           origin: input.origin ?? "import",
+          ...(input.password !== undefined ? { password: input.password } : {}),
           ...(cleanupDir ? { cleanupDir } : {}),
         },
         { total: 1, message: `Importing ${input.filename}` },
@@ -132,10 +139,12 @@ export async function handleArchiveRoutes(
         ? await ctx.archive.importBytes(input.bytes, input.filename, {
             validationMode: input.mode,
             origin: input.origin,
+            ...(input.password !== undefined ? { password: input.password } : {}),
           })
         : await ctx.archive.importPath(input.path!, {
             validationMode: input.mode,
             origin: input.origin,
+            ...(input.password !== undefined ? { password: input.password } : {}),
           });
     } finally {
       if (input.cleanupDir) {
@@ -548,6 +557,16 @@ export async function handleImportAndExportRoutes(
         "Markdown export is only available for a single chat. Use /api/sessions/:id/export?format=md.",
       );
     }
+    const rawPassword =
+      body.password !== undefined ? body.password : url.searchParams.get("password") ?? undefined;
+    const encryptRequested = body.encrypt === true || typeof rawPassword === "string";
+    let exportPassword: string | undefined;
+    if (encryptRequested) {
+      exportPassword = validateBackupPassword(rawPassword);
+      if (format !== "mbsksacc") {
+        return badRequest("Encryption is only supported for mbsksacc exports");
+      }
+    }
     const asyncRequested =
       body.async === true ||
       url.searchParams.get("async") === "1" ||
@@ -559,7 +578,8 @@ export async function handleImportAndExportRoutes(
         {
           ...(resolvedSource.sourceId ? { sourceId: resolvedSource.sourceId } : {}),
           format,
-          profile,
+          profile: exportPassword ? "compact" : profile,
+          ...(exportPassword ? { encrypt: true, password: exportPassword } : {}),
           ...(sessionIds ? { sessionIds } : {}),
           ...(projectIds ? { projectIds } : {}),
           includeSubagents: body.includeSubagents !== false,
@@ -574,12 +594,38 @@ export async function handleImportAndExportRoutes(
     }
     if (format === "mbsksacc") {
       const streamed = await exportStoreStreaming(store, {
-        profile,
+        profile: exportPassword ? "compact" : profile,
         sessionIds,
         projectIds,
         includeSubagents: body.includeSubagents !== false,
         filenameStem: typeof body.filename === "string" ? body.filename : undefined,
       });
+      if (exportPassword) {
+        let encrypted: { filePath: string; cleanup: () => void };
+        try {
+          encrypted = await encryptFileToTemp(streamed.filePath, exportPassword);
+        } catch (error) {
+          streamed.cleanup();
+          throw error;
+        }
+        streamed.cleanup();
+        if (removableLibrary && sessionIds) {
+          await removableLibrary.deleteSessions!(sessionIds);
+        }
+        const encryptedName = encryptedBackupFilename(streamed.filename);
+        const safeFilename =
+          encryptedName.replace(/[^\w.\-]+/g, "_").slice(0, 160) || "export.mbsksacc.enc";
+        return new Response(
+          streamExportedFile({ filePath: encrypted.filePath, cleanup: encrypted.cleanup }),
+          {
+            headers: {
+              "Content-Type": ENCRYPTED_BACKUP_MIME,
+              "Content-Disposition": `attachment; filename="${safeFilename}"`,
+              "Cache-Control": "no-store",
+            },
+          },
+        );
+      }
       if (removableLibrary && sessionIds) {
         await removableLibrary.deleteSessions!(sessionIds);
       }

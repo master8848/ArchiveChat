@@ -69,6 +69,12 @@ import type {
   Transcript,
 } from "../core/ports";
 import type {
+  LibraryAnalytics,
+  LibraryAnalyticsActivityDay,
+  LibraryAnalyticsModel,
+  LibraryAnalyticsModelProvider,
+  LibraryAnalyticsProvider,
+  LibraryAnalyticsTotals,
   CleanupTransformSummary,
   ImportStatus,
   JobRecord,
@@ -102,6 +108,7 @@ import {
   escapeFtsQuery,
 } from "./fts";
 import * as schema from "./schema";
+import { computeStreaks, type SessionModelBreakdown, type SessionProviderBreakdown } from "./stats";
 import type {
   PackRow,
   ProjectRow,
@@ -671,12 +678,327 @@ export class LibraryStoreMaintenance extends LibraryStoreProjects {
   }
 
 
+  async backfillMissingSessionStats(): Promise<number> {
+    const missing = this.sqlite
+      .query(
+        `SELECT s.id AS id
+         FROM sessions s
+         LEFT JOIN session_stats st ON st.session_id = s.id
+         WHERE st.session_id IS NULL`,
+      )
+      .all() as Array<{ id: string }>;
+    let written = 0;
+    for (const row of missing) {
+      try {
+        const computed = this.computeStoredSessionStats(row.id);
+        if (!computed) continue;
+        this.writeSessionStats(row.id, computed.stats, computed.activity);
+        written += 1;
+      } catch {
+        // best-effort backfill; never block analytics/import flows
+      }
+    }
+    return written;
+  }
+
+
+  async getAnalytics(range?: { from?: string; to?: string }): Promise<LibraryAnalytics> {
+    try {
+      await this.backfillMissingSessionStats();
+    } catch {
+      // best effort
+    }
+    const normalizeDay = (value: string | undefined): string | null => {
+      const trimmed = String(value ?? "").trim();
+      if (!trimmed) return null;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+      const ts = parseTimestamp(trimmed);
+      return ts === null ? null : new Date(ts).toISOString().slice(0, 10);
+    };
+    const fromDay = normalizeDay(range?.from);
+    const toDay = normalizeDay(range?.to);
+    const eligibility = `
+      COALESCE(sm.trashed, 0) = 0
+      AND COALESCE(sm.lifecycle, 'imported') NOT IN ('trashed', 'purged')
+      AND COALESCE(s.lifecycle, 'imported') NOT IN ('trashed', 'purged')
+      AND s.trashed_at IS NULL
+      AND s.purged_at IS NULL
+    `;
+    const sessionRows = this.sqlite
+      .query(
+        `SELECT st.session_id AS session_id,
+                st.models_json AS models_json,
+                st.providers_json AS providers_json
+         FROM session_stats st
+         INNER JOIN sessions s ON s.id = st.session_id
+         LEFT JOIN session_metadata sm
+           ON sm.logical_session_id = COALESCE(s.logical_id, s.vendor || ':' || s.id)
+         WHERE ${eligibility}`,
+      )
+      .all() as Array<{ session_id: string; models_json: string; providers_json: string }>;
+
+    const activityParams: string[] = [];
+    let activityWhere = eligibility;
+    if (fromDay) {
+      activityWhere += " AND a.day >= ?";
+      activityParams.push(fromDay);
+    }
+    if (toDay) {
+      activityWhere += " AND a.day <= ?";
+      activityParams.push(toDay);
+    }
+    const activityRows = this.sqlite
+      .query(
+        `SELECT a.session_id AS session_id,
+                a.day AS day,
+                a.messages AS messages,
+                a.prompts AS prompts,
+                a.words AS words,
+                a.estimated_tokens AS estimated_tokens,
+                a.thinking_words AS thinking_words,
+                a.thinking_tokens AS thinking_tokens,
+                a.thinking_events AS thinking_events,
+                a.tool_call_count AS tool_call_count,
+                a.tool_call_words AS tool_call_words,
+                a.tool_call_tokens AS tool_call_tokens,
+                a.tool_result_words AS tool_result_words,
+                a.tool_result_tokens AS tool_result_tokens,
+                a.loop_count AS loop_count
+         FROM session_activity a
+         INNER JOIN sessions s ON s.id = a.session_id
+         LEFT JOIN session_metadata sm
+           ON sm.logical_session_id = COALESCE(s.logical_id, s.vendor || ':' || s.id)
+         WHERE ${activityWhere}
+         ORDER BY a.day ASC, a.session_id ASC`,
+      )
+      .all(...activityParams) as Array<Record<string, string | number | null>>;
+
+    const totals: LibraryAnalyticsTotals = {
+      totalChats: 0,
+      activeDays: 0,
+      currentStreak: 0,
+      longestStreak: 0,
+      prompts: 0,
+      messages: 0,
+      words: 0,
+      estimatedTokens: 0,
+      thinkingWords: 0,
+      thinkingTokens: 0,
+      thinkingEvents: 0,
+      toolCallCount: 0,
+      toolCallWords: 0,
+      toolCallTokens: 0,
+      toolResultWords: 0,
+      toolResultTokens: 0,
+      toolWords: 0,
+      toolTokens: 0,
+      loopCount: 0,
+    };
+    const dayMap = new Map<string, LibraryAnalyticsActivityDay>();
+    const activeSessionIds = new Set<string>();
+    for (const row of activityRows) {
+      const sessionId = String(row.session_id ?? "");
+      if (sessionId) activeSessionIds.add(sessionId);
+      const day = String(row.day ?? "");
+      if (!day) continue;
+      const messages = Number(row.messages ?? 0);
+      const prompts = Number(row.prompts ?? 0);
+      const words = Number(row.words ?? 0);
+      const tokens = Number(row.estimated_tokens ?? 0);
+      const thinkingWords = Number(row.thinking_words ?? 0);
+      const thinkingTokens = Number(row.thinking_tokens ?? 0);
+      const thinkingEvents = Number(row.thinking_events ?? 0);
+      const toolCallCount = Number(row.tool_call_count ?? 0);
+      const toolCallWords = Number(row.tool_call_words ?? 0);
+      const toolCallTokens = Number(row.tool_call_tokens ?? 0);
+      const toolResultWords = Number(row.tool_result_words ?? 0);
+      const toolResultTokens = Number(row.tool_result_tokens ?? 0);
+      const loopCount = Number(row.loop_count ?? 0);
+      const toolWords = toolCallWords + toolResultWords;
+      const toolTokens = toolCallTokens + toolResultTokens;
+      const entry =
+        dayMap.get(day) ??
+        ({
+          date: day,
+          messages: 0,
+          prompts: 0,
+          words: 0,
+          tokens: 0,
+          thinkingWords: 0,
+          thinkingTokens: 0,
+          thinkingEvents: 0,
+          toolCalls: 0,
+          toolCallCount: 0,
+          toolCallWords: 0,
+          toolCallTokens: 0,
+          toolResultWords: 0,
+          toolResultTokens: 0,
+          toolWords: 0,
+          toolTokens: 0,
+          loopCount: 0,
+        } as LibraryAnalyticsActivityDay);
+      entry.messages += messages;
+      entry.prompts += prompts;
+      entry.words += words;
+      entry.tokens += tokens;
+      entry.thinkingWords += thinkingWords;
+      entry.thinkingTokens += thinkingTokens;
+      entry.thinkingEvents += thinkingEvents;
+      entry.toolCalls += toolCallCount;
+      entry.toolCallCount += toolCallCount;
+      entry.toolCallWords += toolCallWords;
+      entry.toolCallTokens += toolCallTokens;
+      entry.toolResultWords += toolResultWords;
+      entry.toolResultTokens += toolResultTokens;
+      entry.toolWords += toolWords;
+      entry.toolTokens += toolTokens;
+      entry.loopCount += loopCount;
+      dayMap.set(day, entry);
+
+      totals.prompts += prompts;
+      totals.messages += messages;
+      totals.words += words;
+      totals.estimatedTokens += tokens;
+      totals.thinkingWords += thinkingWords;
+      totals.thinkingTokens += thinkingTokens;
+      totals.thinkingEvents += thinkingEvents;
+      totals.toolCallCount += toolCallCount;
+      totals.toolCallWords += toolCallWords;
+      totals.toolCallTokens += toolCallTokens;
+      totals.toolResultWords += toolResultWords;
+      totals.toolResultTokens += toolResultTokens;
+      totals.toolWords += toolWords;
+      totals.toolTokens += toolTokens;
+      totals.loopCount += loopCount;
+    }
+    const activity = Array.from(dayMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+    const days = activity.map((entry) => entry.date);
+    const streaks = computeStreaks(days);
+    totals.currentStreak = streaks.currentStreak;
+    totals.longestStreak = streaks.longestStreak;
+    totals.activeDays = days.length;
+    totals.totalChats = fromDay || toDay ? activeSessionIds.size : sessionRows.length;
+
+    const allowedSessionIds =
+      fromDay || toDay
+        ? activeSessionIds
+        : new Set(sessionRows.map((row) => row.session_id));
+    const modelMap = new Map<
+      string,
+      {
+        key: string;
+        messages: number;
+        words: number;
+        tokens: number;
+        rawModels: Set<string>;
+        providers: Map<string, { messages: number; words: number; tokens: number }>;
+      }
+    >();
+    const providerMap = new Map<string, { messages: number; words: number; tokens: number }>();
+    for (const row of sessionRows) {
+      if (!allowedSessionIds.has(row.session_id)) continue;
+      try {
+        const models = parseJSON(row.models_json) as Record<string, SessionModelBreakdown> | null;
+        if (models && typeof models === "object") {
+          for (const [key, model] of Object.entries(models)) {
+            if (!model || typeof model !== "object") continue;
+            const entry =
+              modelMap.get(key) ??
+              modelMap.set(key, {
+                key,
+                messages: 0,
+                words: 0,
+                tokens: 0,
+                rawModels: new Set<string>(),
+                providers: new Map(),
+              }).get(key)!;
+            entry.messages += Number(model.messages ?? 0);
+            entry.words += Number(model.words ?? 0);
+            entry.tokens += Number(model.tokens ?? 0);
+            for (const raw of model.rawModels ?? []) {
+              if (typeof raw === "string" && raw.trim()) entry.rawModels.add(raw);
+            }
+            if (model.providers && typeof model.providers === "object") {
+              for (const [provider, breakdown] of Object.entries(model.providers)) {
+                if (!breakdown || typeof breakdown !== "object") continue;
+                const providerEntry =
+                  entry.providers.get(provider) ??
+                  { messages: 0, words: 0, tokens: 0 };
+                providerEntry.messages += Number(breakdown.messages ?? 0);
+                providerEntry.words += Number(breakdown.words ?? 0);
+                providerEntry.tokens += Number(breakdown.tokens ?? 0);
+                entry.providers.set(provider, providerEntry);
+              }
+            }
+          }
+        }
+      } catch {
+        // ignore malformed breakdown JSON
+      }
+      try {
+        const providers = parseJSON(row.providers_json) as Record<string, SessionProviderBreakdown> | null;
+        if (providers && typeof providers === "object") {
+          for (const [provider, stats] of Object.entries(providers)) {
+            if (!stats || typeof stats !== "object") continue;
+            const entry = providerMap.get(provider) ?? { messages: 0, words: 0, tokens: 0 };
+            entry.messages += Number(stats.messages ?? 0);
+            entry.words += Number(stats.words ?? 0);
+            entry.tokens += Number(stats.tokens ?? 0);
+            providerMap.set(provider, entry);
+          }
+        }
+      } catch {
+        // ignore malformed provider JSON
+      }
+    }
+    const models: LibraryAnalyticsModel[] = Array.from(modelMap.values())
+      .map((entry) => ({
+        key: entry.key,
+        model: entry.key,
+        messages: entry.messages,
+        words: entry.words,
+        tokens: entry.tokens,
+        rawModels: Array.from(entry.rawModels).sort(),
+        providers: Array.from(entry.providers.entries())
+          .map(
+            ([provider, stats]): LibraryAnalyticsModelProvider => ({
+              provider,
+              messages: stats.messages,
+              words: stats.words,
+              tokens: stats.tokens,
+            }),
+          )
+          .sort((a, b) => b.tokens - a.tokens || a.provider.localeCompare(b.provider)),
+      }))
+      .sort((a, b) => b.tokens - a.tokens || a.key.localeCompare(b.key));
+    const providers: LibraryAnalyticsProvider[] = Array.from(providerMap.entries())
+      .map(([provider, stats]) => ({
+        provider,
+        messages: stats.messages,
+        words: stats.words,
+        tokens: stats.tokens,
+      }))
+      .sort((a, b) => b.tokens - a.tokens || a.provider.localeCompare(b.provider));
+
+    return {
+      from: fromDay,
+      to: toDay,
+      totals,
+      models,
+      providers,
+      activity,
+      generatedAt: new Date().toISOString(),
+    };
+  }
+
+
   async searchLibrary(request: LibrarySearchRequest): Promise<LibrarySearchResult> {
     const req = request ?? {};
     const qRaw = (req.q ?? req.query ?? "").trim();
     const terms = qRaw.split(/\s+/).filter(Boolean);
     const tags = new Set<string>(normalizeListInput(req.tags));
     const excludeTags = new Set<string>(normalizeListInput(req.excludeTags));
+    const lists = new Set<string>(normalizeListInput(req.lists ?? req.listIds));
     const providers = new Set<string>(normalizeListInput(req.provider));
     const vendors = new Set<string>(normalizeListInput(req.vendor));
     const scopes = new Set<LibrarySearchScope>();
@@ -690,7 +1012,8 @@ export class LibraryStoreMaintenance extends LibraryStoreProjects {
     let ascii = Boolean(req.ascii);
     let before = req.before;
     let after = req.after;
-    let includeHidden = Boolean(req.includeHidden);
+    let includeHidden = req.includeHidden !== false;
+    let archivedOnly = false;
     let includeTrashed = Boolean(req.includeTrashed);
     let includePurged = Boolean(req.includePurged);
     const requiredHas = new Set<string>();
@@ -712,13 +1035,17 @@ export class LibraryStoreMaintenance extends LibraryStoreProjects {
         chatTitleTerms.push(value);
       }
       else if (key === "import" || key === "batch") importIds.add(value);
+      else if (key === "list" || key === "lists") lists.add(value);
       else if (key === "before") before = before ?? value;
       else if (key === "after") after = after ?? value;
       else if (key === "is") {
         const lower = value.toLowerCase();
         if (lower === "pinned") pinned = true;
         else if (lower === "ascii") ascii = true;
-        else if (lower === "hidden") includeHidden = true;
+        else if (lower === "hidden" || lower === "archived") {
+          includeHidden = true;
+          archivedOnly = true;
+        }
       } else if (key === "has") {
         const lower = value.toLowerCase();
         if (lower === "thinking") {
@@ -785,6 +1112,57 @@ export class LibraryStoreMaintenance extends LibraryStoreProjects {
             return sql`lower(COALESCE(${schema.sessions.importId}, '')) LIKE ${pattern} ESCAPE '\\'`;
           }),
         )!,
+      );
+    }
+    if (lists.size) {
+      const wanted = Array.from(lists).map((value) => value.trim()).filter(Boolean);
+      const listRows = this.db
+        .select({ id: schema.savedLists.id, name: schema.savedLists.name })
+        .from(schema.savedLists)
+        .all();
+      const wantedLower = new Set(wanted.map((value) => value.toLowerCase()));
+      const targetListIds = Array.from(
+        new Set(
+          listRows
+            .filter((row) => wanted.includes(row.id) || wantedLower.has(row.name.toLowerCase()))
+            .map((row) => row.id),
+        ),
+      );
+      if (!targetListIds.length) {
+        conditions.push(sql`1 = 0`);
+      } else {
+        const itemRows = this.db
+          .select({ chatId: schema.savedListItems.chatId })
+          .from(schema.savedListItems)
+          .where(inArray(schema.savedListItems.listId, targetListIds))
+          .all();
+        const candidates = new Set<string>();
+        for (const row of itemRows) {
+          const raw = row.chatId?.trim();
+          if (!raw) continue;
+          candidates.add(raw);
+          const sep = raw.indexOf("::");
+          if (sep >= 0) {
+            const decoded = raw.slice(sep + 2).trim();
+            if (decoded) candidates.add(decoded);
+          }
+        }
+        if (!candidates.size) {
+          conditions.push(sql`1 = 0`);
+        } else {
+          const values = Array.from(candidates);
+          const valueList = sql.join(values.map((value) => sql`${value}`), sql`, `);
+          const logicalExpr = sql`COALESCE(${schema.sessions.logicalId}, ${schema.sessions.vendor} || ':' || ${schema.sessions.id})`;
+          conditions.push(
+            sql`(${schema.sessions.id} IN (${valueList}) OR ${logicalExpr} IN (${valueList}) OR COALESCE(${schema.sessions.originVendorSessionId}, '') IN (${valueList}))`,
+          );
+        }
+      }
+    }
+    if (archivedOnly) {
+      const logicalExpr = sql`COALESCE(${schema.sessions.logicalId}, ${schema.sessions.vendor} || ':' || ${schema.sessions.id})`;
+      conditions.push(
+        sql`(EXISTS (SELECT 1 FROM session_metadata sma WHERE sma.logical_session_id = ${logicalExpr} AND sma.hidden = 1) OR ${schema.sessions.hiddenAt} IS NOT NULL)`,
       );
     }
     if (providers.size) {

@@ -717,6 +717,8 @@ export type LibrarySearchRequest = {
   projectIds?: string[];
   tags?: string[];
   excludeTags?: string[];
+  lists?: string[];
+  listIds?: string[];
   tagMatchMode?: "all" | "any";
   before?: string | number;
   after?: string | number;
@@ -821,6 +823,7 @@ export type LibrarySessionMetadata = {
   starred: boolean;
   pinned: boolean;
   hidden: boolean;
+  archived?: boolean;
   trashed: boolean;
   lifecycle: SessionLifecycle;
   note: string | null;
@@ -828,6 +831,90 @@ export type LibrarySessionMetadata = {
   updatedAt: string;
   tags: string[];
   provenance: JsonObject;
+};
+
+export type ArchiveMarkKind = "provider" | "folder" | "project";
+
+export type ArchiveMark = {
+  kind: ArchiveMarkKind;
+  ref: string;
+  archivedAt: string;
+};
+
+export type LibraryAnalyticsModelProvider = {
+  provider: string;
+  messages: number;
+  words: number;
+  tokens: number;
+};
+
+export type LibraryAnalyticsModel = {
+  key: string;
+  model: string;
+  messages: number;
+  words: number;
+  tokens: number;
+  rawModels: string[];
+  providers: LibraryAnalyticsModelProvider[];
+};
+
+export type LibraryAnalyticsProvider = {
+  provider: string;
+  messages: number;
+  words: number;
+  tokens: number;
+};
+
+export type LibraryAnalyticsActivityDay = {
+  date: string;
+  messages: number;
+  prompts: number;
+  words: number;
+  tokens: number;
+  thinkingWords: number;
+  thinkingTokens: number;
+  thinkingEvents: number;
+  toolCalls: number;
+  toolCallCount: number;
+  toolCallWords: number;
+  toolCallTokens: number;
+  toolResultWords: number;
+  toolResultTokens: number;
+  toolWords: number;
+  toolTokens: number;
+  loopCount: number;
+};
+
+export type LibraryAnalyticsTotals = {
+  totalChats: number;
+  activeDays: number;
+  currentStreak: number;
+  longestStreak: number;
+  prompts: number;
+  messages: number;
+  words: number;
+  estimatedTokens: number;
+  thinkingWords: number;
+  thinkingTokens: number;
+  thinkingEvents: number;
+  toolCallCount: number;
+  toolCallWords: number;
+  toolCallTokens: number;
+  toolResultWords: number;
+  toolResultTokens: number;
+  toolWords: number;
+  toolTokens: number;
+  loopCount: number;
+};
+
+export type LibraryAnalytics = {
+  from: string | null;
+  to: string | null;
+  totals: LibraryAnalyticsTotals;
+  models: LibraryAnalyticsModel[];
+  providers: LibraryAnalyticsProvider[];
+  activity: LibraryAnalyticsActivityDay[];
+  generatedAt: string;
 };
 
 export type JobStatus = "queued" | "running" | "completed" | "failed" | "canceled" | "stalled";

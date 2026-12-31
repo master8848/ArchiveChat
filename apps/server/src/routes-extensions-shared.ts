@@ -57,6 +57,12 @@ import type { SourceHub } from "./library/source-hub";
 import { openApiHandler } from "./docs/openapi";
 import { buildStandaloneHtml } from "./standalone";
 import { exportStoreStreaming, streamExportedFile } from "./export/streaming-export";
+import {
+  encryptedBackupFilename,
+  encryptFileToTemp,
+  ENCRYPTED_BACKUP_MIME,
+  validateBackupPassword,
+} from "./export/encrypted-backup";
 import { validateListName } from "@archive-chat/shared/validation";
 import {
   ACCENT_COLOR_VALUES,
@@ -244,9 +250,14 @@ export async function runKnownJob(
       const validationMode = payload.validationMode === "strict" ? "strict" : "tolerant";
       const origin = typeof payload.origin === "string" ? payload.origin : "import";
       const cleanupDir = typeof payload.cleanupDir === "string" ? payload.cleanupDir : null;
+      const password = typeof payload.password === "string" ? payload.password : undefined;
       try {
         await job.update({ message: "Importing archive" });
-        const result = await ctx.archive.importPath(path, { validationMode, origin });
+        const result = await ctx.archive.importPath(path, {
+          validationMode,
+          origin,
+          ...(password !== undefined ? { password } : {}),
+        });
         const record = result as unknown as {
           pack?: { id?: string; sessionCount?: number };
           deduplicated?: boolean;
@@ -298,6 +309,11 @@ export async function runKnownJob(
         : undefined;
       const includeSubagents = payload.includeSubagents !== false;
       const filenameStem = typeof payload.filename === "string" ? payload.filename : undefined;
+      const encryptRequested = payload.encrypt === true || typeof payload.password === "string";
+      const password = encryptRequested ? validateBackupPassword(payload.password) : undefined;
+      if (password && format !== "mbsksacc") {
+        throw new StoreError("Encryption is only supported for mbsksacc exports", 400);
+      }
       await job.update({ message: `Exporting ${format}` });
       let filePath: string;
       let filename: string;
@@ -305,15 +321,29 @@ export async function runKnownJob(
       let cleanup: (() => void) | null = null;
       if (format === "mbsksacc") {
         const exported = await exportStoreStreaming(store, {
-          profile,
+          profile: password ? "compact" : profile,
           sessionIds,
           projectIds,
           includeSubagents,
           filenameStem,
         });
-        filePath = exported.filePath;
-        filename = exported.filename;
-        cleanup = exported.cleanup;
+        if (password) {
+          try {
+            const encrypted = await encryptFileToTemp(exported.filePath, password);
+            exported.cleanup();
+            filePath = encrypted.filePath;
+            filename = encryptedBackupFilename(exported.filename);
+            contentType = ENCRYPTED_BACKUP_MIME;
+            cleanup = encrypted.cleanup;
+          } catch (error) {
+            exported.cleanup();
+            throw error;
+          }
+        } else {
+          filePath = exported.filePath;
+          filename = exported.filename;
+          cleanup = exported.cleanup;
+        }
       } else {
         try {
           const exported = await ctx.archive.exportStore(store, {
@@ -390,6 +420,11 @@ export async function runKnownJob(
       const store = resolveJobStore(ctx, sourceId);
       const profile = payload.profile === "compact" ? "compact" : "readable";
       const includeSubagents = payload.includeSubagents !== false;
+      const encryptRequested = payload.encrypt === true || typeof payload.password === "string";
+      const password = encryptRequested ? validateBackupPassword(payload.password) : undefined;
+      if (password && format !== "mbsksacc") {
+        throw new StoreError("Encryption is only supported for mbsksacc exports", 400);
+      }
       await job.update({ message: `Exporting chat (${format})` });
       let filePath: string;
       let filename: string;
@@ -397,13 +432,27 @@ export async function runKnownJob(
       let cleanup: (() => void) | null = null;
       if (format === "mbsksacc") {
         const exported = await exportStoreStreaming(store, {
-          profile,
+          profile: password ? "compact" : profile,
           includeSubagents,
           sessionIds: [sessionId],
         });
-        filePath = exported.filePath;
-        filename = exported.filename;
-        cleanup = exported.cleanup;
+        if (password) {
+          try {
+            const encrypted = await encryptFileToTemp(exported.filePath, password);
+            exported.cleanup();
+            filePath = encrypted.filePath;
+            filename = encryptedBackupFilename(exported.filename);
+            contentType = ENCRYPTED_BACKUP_MIME;
+            cleanup = encrypted.cleanup;
+          } catch (error) {
+            exported.cleanup();
+            throw error;
+          }
+        } else {
+          filePath = exported.filePath;
+          filename = exported.filename;
+          cleanup = exported.cleanup;
+        }
       } else {
         const tempDir = mkdtempSync(join(tmpdir(), "ocv-export-"));
         cleanup = () => {
@@ -522,7 +571,10 @@ export async function readArchiveRequest(
   filename: string;
   mode: "tolerant" | "strict";
   origin?: string;
+  password?: string;
 }> {
+  const queryPassword = url.searchParams.get("password") ?? undefined;
+  const headerPassword = req.headers.get("x-backup-password") ?? undefined;
   const stageTempFile = async (filename: string, source: Request | Blob): Promise<{ dir: string; path: string }> => {
     const dir = mkdtempSync(join(tmpdir(), "ocv-upload-"));
     const safeName = (filename || "archive.mbsksacc").replace(/[\\/]/g, "_").slice(0, 200);
@@ -555,6 +607,11 @@ export async function readArchiveRequest(
     const pathValue = form.get("path");
     const formMode = form.get("validationMode");
     const resolvedMode = parseValidationMode(formMode ?? mode);
+    const formPasswordValue = form.get("password");
+    const resolvedPassword =
+      typeof formPasswordValue === "string" && formPasswordValue.length
+        ? formPasswordValue
+        : queryPassword;
     if (fileValue && typeof fileValue !== "string") {
       const file = fileValue as File;
       const staged = await stageTempFile(file.name || "archive.mbsksacc", file);
@@ -564,6 +621,7 @@ export async function readArchiveRequest(
         filename: file.name || "archive.mbsksacc",
         mode: resolvedMode,
         origin: typeof form.get("origin") === "string" ? String(form.get("origin")) : "import",
+        ...(resolvedPassword !== undefined ? { password: resolvedPassword } : {}),
       };
     }
     if (typeof pathValue === "string" && pathValue.trim()) {
@@ -572,18 +630,22 @@ export async function readArchiveRequest(
         filename: pathValue.split(/[\\/]/).pop() ?? "archive.mbsksacc",
         mode: resolvedMode,
         origin: typeof form.get("origin") === "string" ? String(form.get("origin")) : "import",
+        ...(resolvedPassword !== undefined ? { password: resolvedPassword } : {}),
       };
     }
     throw new StoreError("Multipart archive request requires a file or path", 400);
   }
   if (contentType.includes("application/json")) {
     const body = (await readJson(req)) ?? {};
+    const bodyPassword =
+      typeof body.password === "string" ? body.password : queryPassword;
     if (typeof body.path === "string" && body.path.trim()) {
       return {
         path: body.path.trim(),
         filename: body.path.trim().split(/[\\/]/).pop() ?? "archive.mbsksacc",
         mode: parseValidationMode(body.validationMode ?? mode),
         origin: typeof body.origin === "string" ? body.origin : "import",
+        ...(bodyPassword !== undefined ? { password: bodyPassword } : {}),
       };
     }
     if (typeof body.base64 === "string") {
@@ -593,6 +655,7 @@ export async function readArchiveRequest(
         filename: typeof body.filename === "string" ? body.filename : "archive.mbsksacc",
         mode: parseValidationMode(body.validationMode ?? mode),
         origin: typeof body.origin === "string" ? body.origin : "import",
+        ...(bodyPassword !== undefined ? { password: bodyPassword } : {}),
       };
     }
     throw new StoreError("JSON archive request requires path or base64", 400);
@@ -612,12 +675,14 @@ export async function readArchiveRequest(
     rmSync(staged.dir, { recursive: true, force: true });
     throw new StoreError("Empty archive upload", 400);
   }
+  const rawPassword = headerPassword ?? queryPassword;
   return {
     path: staged.path,
     cleanupDir: staged.dir,
     filename,
     mode,
     origin: url.searchParams.get("origin") ?? "import",
+    ...(rawPassword !== undefined ? { password: rawPassword } : {}),
   };
 }
 

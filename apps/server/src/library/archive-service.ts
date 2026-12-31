@@ -25,6 +25,13 @@ import type {
   ValidationIssue,
 } from "../core/types";
 import { newId } from "../core/util";
+import {
+  decryptBytes,
+  decryptFile,
+  isEncryptedBackup,
+  isEncryptedBackupFile,
+  validateBackupPassword,
+} from "../export/encrypted-backup";
 import { createImporter } from "../export/importer";
 import { MBSKSACC_EXT } from "../export/manifest";
 import { hashFileStreaming, openStreamingArchive } from "../export/streaming";
@@ -121,7 +128,13 @@ export class ArchiveManager {
     bytes: Uint8Array,
     filename = "archive.mbsksacc",
     mode: "tolerant" | "strict" = "tolerant",
+    password?: string,
   ): Promise<ImportPreview> {
+    if (isEncryptedBackup(bytes)) {
+      const validated = validateBackupPassword(password);
+      const decrypted = await decryptBytes(bytes, validated);
+      return this.previewBytes(decrypted, filename, mode);
+    }
     const options: DecodeOptions = { validationMode: mode };
     const decoded = await this.importer.decodeBytes(bytes, this.limits, options);
     const existing = await this.store.findPackByHash(decoded.rawHash);
@@ -137,13 +150,32 @@ export class ArchiveManager {
     };
   }
 
-  async previewPath(path: string, mode: "tolerant" | "strict" = "tolerant"): Promise<ImportPreview> {
+  async previewPath(
+    path: string,
+    mode: "tolerant" | "strict" = "tolerant",
+    password?: string,
+  ): Promise<ImportPreview> {
     const resolved = resolve(path);
     if (!existsSync(resolved)) throw new StoreError(`Archive path not found: ${resolved}`, 404);
     if (lstatSync(resolved).isSymbolicLink()) {
       throw new StoreError(`Refusing to open symlink archive path: ${resolved}`, 400);
     }
     const stat = statSync(resolved);
+    if (stat.isFile() && isEncryptedBackupFile(resolved)) {
+      const validated = validateBackupPassword(password);
+      const tempDir = mkdtempSync(join(tmpdir(), "ocv-decrypt-preview-"));
+      const originalName = resolved.split(/[\\/]/).pop() ?? "archive.mbsksacc";
+      const decryptedName =
+        originalName.replace(/\.(enc|acbk)$/i, "") || "archive.mbsksacc";
+      const tempPath = join(tempDir, decryptedName);
+      try {
+        await decryptFile(resolved, tempPath, validated);
+        const preview = await this.previewPath(tempPath, mode);
+        return { ...preview, filename: originalName };
+      } finally {
+        rmSync(tempDir, { recursive: true, force: true });
+      }
+    }
     const options: DecodeOptions = { validationMode: mode };
     if (stat.isFile()) {
       const rawHash = await hashFileStreaming(resolved);
@@ -208,8 +240,19 @@ export class ArchiveManager {
   async importBytes(
     bytes: Uint8Array,
     filename = "archive.mbsksacc",
-    options: { validationMode?: "tolerant" | "strict"; origin?: string; profile?: MbsksaccProfile } = {},
+    options: {
+      validationMode?: "tolerant" | "strict";
+      origin?: string;
+      profile?: MbsksaccProfile;
+      password?: string;
+    } = {},
   ): Promise<ImportResult> {
+    if (isEncryptedBackup(bytes)) {
+      const validated = validateBackupPassword(options.password);
+      const decrypted = await decryptBytes(bytes, validated);
+      const { password: _password, ...rest } = options;
+      return this.importBytes(decrypted, filename, rest);
+    }
     const mode = options.validationMode ?? "tolerant";
     if (
       this.store.beginImport &&
@@ -255,7 +298,11 @@ export class ArchiveManager {
 
   async importPath(
     path: string,
-    options: { validationMode?: "tolerant" | "strict"; origin?: string } = {},
+    options: {
+      validationMode?: "tolerant" | "strict";
+      origin?: string;
+      password?: string;
+    } = {},
   ): Promise<ImportResult> {
     const resolved = resolve(path);
     if (!existsSync(resolved)) throw new StoreError(`Archive path not found: ${resolved}`, 404);
@@ -265,6 +312,20 @@ export class ArchiveManager {
     const mode = options.validationMode ?? "tolerant";
     const stat = statSync(resolved);
     const filename = resolved.split(/[\\/]/).pop() ?? "archive.mbsksacc";
+    if (stat.isFile() && isEncryptedBackupFile(resolved)) {
+      const validated = validateBackupPassword(options.password);
+      const tempDir = mkdtempSync(join(tmpdir(), "ocv-decrypt-import-"));
+      const decryptedName =
+        filename.replace(/\.(enc|acbk)$/i, "") || "archive.mbsksacc";
+      const tempPath = join(tempDir, decryptedName);
+      try {
+        await decryptFile(resolved, tempPath, validated);
+        const { password: _password, ...rest } = options;
+        return await this.importPath(tempPath, rest);
+      } finally {
+        rmSync(tempDir, { recursive: true, force: true });
+      }
+    }
     if (
       stat.isFile() &&
       this.store.beginImport &&

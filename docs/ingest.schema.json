@@ -1,0 +1,283 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://archive-chat.local/schemas/ingest.schema.json",
+  "title": "ArchiveChat Local Ingest Schema",
+  "description": "Schema for records accepted by POST /api/library/ingest. A request body is either NDJSON with one record per line, or a single JSON document containing an ExportDocument, a record array, or a records/sessions envelope. Canonical types mirror apps/server/src/core/types.ts (CanonicalProject, CanonicalSession, CanonicalEvent, CanonicalMessage, CanonicalPart, ExportDocument).",
+  "oneOf": [
+    { "$ref": "#/$defs/ingestDocument" },
+    { "$ref": "#/$defs/ingestRecord" }
+  ],
+  "$defs": {
+    "timestamp": {
+      "type": ["string", "null"],
+      "description": "ISO-8601 timestamp string, or null when unknown."
+    },
+    "jsonObject": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "manifestRecord": {
+      "type": "object",
+      "description": "Optional NDJSON header record. Carries schema version, a default vendor label, and an optional batch id.",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "manifest" },
+        "schemaVersion": { "const": 1 },
+        "vendor": { "type": "string", "minLength": 1 },
+        "exportedAt": { "type": "string" },
+        "batchId": { "type": "string", "minLength": 1, "maxLength": 200 }
+      },
+      "additionalProperties": true
+    },
+    "canonicalProject": {
+      "type": "object",
+      "required": ["id", "name", "worktree"],
+      "properties": {
+        "type": { "const": "project" },
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "worktree": { "type": "string" },
+        "iconColor": { "type": ["string", "null"] },
+        "createdAt": { "$ref": "#/$defs/timestamp" },
+        "updatedAt": { "$ref": "#/$defs/timestamp" },
+        "logicalId": { "type": "string", "minLength": 1 },
+        "vendorMeta": { "$ref": "#/$defs/jsonObject" },
+        "provenance": { "$ref": "#/$defs/jsonObject" }
+      },
+      "additionalProperties": true
+    },
+    "canonicalSession": {
+      "type": "object",
+      "required": ["type", "id", "vendor"],
+      "properties": {
+        "type": { "const": "session" },
+        "id": { "type": "string", "minLength": 1 },
+        "vendor": { "type": "string", "minLength": 1 },
+        "projectId": { "type": ["string", "null"] },
+        "parentId": { "type": ["string", "null"] },
+        "parentCallId": { "type": ["string", "null"] },
+        "relation": { "type": ["string", "null"] },
+        "title": { "type": ["string", "null"] },
+        "summary": { "type": ["string", "null"] },
+        "directory": { "type": ["string", "null"] },
+        "status": { "type": ["string", "null"] },
+        "createdAt": { "$ref": "#/$defs/timestamp" },
+        "updatedAt": { "$ref": "#/$defs/timestamp" },
+        "sourcePath": { "type": "string" },
+        "logicalId": { "type": "string", "minLength": 1 },
+        "lifecycle": { "enum": ["imported", "hidden", "trashed", "purged"] },
+        "hidden": { "type": "boolean" },
+        "trashed": { "type": "boolean" },
+        "starred": { "type": "boolean" },
+        "pinned": { "type": "boolean" },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "provenance": { "$ref": "#/$defs/jsonObject" },
+        "vendorMeta": { "$ref": "#/$defs/jsonObject" },
+        "messages": {
+          "type": "array",
+          "description": "Optional inline canonical messages for this session.",
+          "items": { "$ref": "#/$defs/canonicalMessage" }
+        },
+        "events": {
+          "type": "array",
+          "description": "Optional inline canonical events for this session.",
+          "items": { "$ref": "#/$defs/canonicalEvent" }
+        }
+      },
+      "additionalProperties": true
+    },
+    "canonicalPart": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "type": "string", "minLength": 1 },
+        "id": { "type": "string" },
+        "text": { "type": "string" },
+        "name": { "type": "string" },
+        "callId": { "type": ["string", "null"] },
+        "input": {},
+        "output": {},
+        "status": { "type": ["string", "null"] },
+        "assetId": { "type": ["string", "null"] },
+        "mime": { "type": ["string", "null"] },
+        "size": { "type": ["number", "null"] },
+        "sha256": { "type": ["string", "null"] },
+        "path": { "type": ["string", "null"] },
+        "vendorMeta": { "$ref": "#/$defs/jsonObject" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "enum": ["text", "reasoning"] } }, "required": ["type"] },
+          "then": { "required": ["text"] }
+        },
+        {
+          "if": { "properties": { "type": { "const": "tool" } }, "required": ["type"] },
+          "then": { "required": ["name"] }
+        }
+      ],
+      "additionalProperties": true
+    },
+    "canonicalMessage": {
+      "type": "object",
+      "required": ["type", "id", "ordinal", "parts"],
+      "properties": {
+        "type": { "const": "message" },
+        "id": { "type": "string", "minLength": 1 },
+        "sessionId": { "type": "string", "minLength": 1 },
+        "parentId": { "type": ["string", "null"] },
+        "ordinal": { "type": "number" },
+        "role": { "type": ["string", "null"] },
+        "kind": { "type": "string", "minLength": 1 },
+        "modelId": { "type": ["string", "null"] },
+        "providerId": { "type": ["string", "null"] },
+        "agent": { "type": ["string", "null"] },
+        "usage": { "type": ["object", "null"] },
+        "createdAt": { "$ref": "#/$defs/timestamp" },
+        "updatedAt": { "$ref": "#/$defs/timestamp" },
+        "parts": { "type": "array", "items": { "$ref": "#/$defs/canonicalPart" } },
+        "vendorMeta": { "$ref": "#/$defs/jsonObject" }
+      },
+      "additionalProperties": true
+    },
+    "canonicalEvent": {
+      "type": "object",
+      "required": ["type", "id", "ordinal", "kind", "data"],
+      "properties": {
+        "type": { "const": "event" },
+        "id": { "type": "string", "minLength": 1 },
+        "sessionId": { "type": "string", "minLength": 1 },
+        "ordinal": { "type": "number" },
+        "kind": { "type": "string", "minLength": 1 },
+        "createdAt": { "$ref": "#/$defs/timestamp" },
+        "data": { "$ref": "#/$defs/jsonObject" },
+        "vendorMeta": { "$ref": "#/$defs/jsonObject" }
+      },
+      "additionalProperties": true
+    },
+    "exportDocument": {
+      "type": "object",
+      "description": "A single canonical export document as produced by the JSON export format. Numeric epoch millisecond timestamps are accepted and converted to ISO strings during ingest.",
+      "required": ["schemaVersion", "session", "messages"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "vendor": { "type": "string" },
+        "source": { "$ref": "#/$defs/jsonObject" },
+        "exportedAt": { "type": "string" },
+        "project": { "oneOf": [{ "$ref": "#/$defs/jsonObject" }, { "type": "null" }] },
+        "session": { "$ref": "#/$defs/jsonObject" },
+        "messages": { "type": "array", "items": { "$ref": "#/$defs/jsonObject" } },
+        "events": { "type": "array", "items": { "$ref": "#/$defs/jsonObject" } },
+        "subagents": { "type": "array", "items": { "$ref": "#/$defs/jsonObject" } },
+        "attachments": { "type": "array", "items": { "$ref": "#/$defs/jsonObject" } },
+        "branches": { "type": "array", "items": { "$ref": "#/$defs/jsonObject" } },
+        "vendorMeta": { "$ref": "#/$defs/jsonObject" }
+      },
+      "additionalProperties": true
+    },
+    "ingestRecord": {
+      "oneOf": [
+        { "$ref": "#/$defs/manifestRecord" },
+        { "$ref": "#/$defs/canonicalProject" },
+        { "$ref": "#/$defs/canonicalSession" },
+        { "$ref": "#/$defs/canonicalEvent" },
+        { "$ref": "#/$defs/canonicalMessage" },
+        { "$ref": "#/$defs/exportDocument" }
+      ]
+    },
+    "sessionEnvelopeEntry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["session"],
+          "properties": {
+            "project": { "$ref": "#/$defs/canonicalProject" },
+            "session": { "$ref": "#/$defs/canonicalSession" },
+            "messages": { "type": "array", "items": { "$ref": "#/$defs/canonicalMessage" } },
+            "events": { "type": "array", "items": { "$ref": "#/$defs/canonicalEvent" } }
+          },
+          "additionalProperties": true
+        },
+        { "$ref": "#/$defs/ingestRecord" }
+      ]
+    },
+    "ingestDocument": {
+      "oneOf": [
+        { "$ref": "#/$defs/exportDocument" },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/ingestRecord" }
+        },
+        {
+          "type": "object",
+          "required": ["records"],
+          "properties": {
+            "batchId": { "type": "string", "minLength": 1, "maxLength": 200 },
+            "records": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/ingestRecord" } }
+          },
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "required": ["sessions"],
+          "properties": {
+            "batchId": { "type": "string", "minLength": 1, "maxLength": 200 },
+            "sessions": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/sessionEnvelopeEntry" } }
+          },
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "required": ["session"],
+          "properties": {
+            "batchId": { "type": "string", "minLength": 1, "maxLength": 200 },
+            "project": { "$ref": "#/$defs/canonicalProject" },
+            "session": { "$ref": "#/$defs/canonicalSession" },
+            "messages": { "type": "array", "items": { "$ref": "#/$defs/canonicalMessage" } },
+            "events": { "type": "array", "items": { "$ref": "#/$defs/canonicalEvent" } }
+          },
+          "additionalProperties": true
+        }
+      ]
+    }
+  },
+  "examples": [
+    {
+      "type": "manifest",
+      "schemaVersion": 1,
+      "vendor": "example-provider",
+      "batchId": "provider-1-0001"
+    },
+    {
+      "type": "project",
+      "id": "proj-1",
+      "name": "Example Project",
+      "worktree": "/home/me/project",
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-02T00:00:00.000Z",
+      "logicalId": "example-provider:proj-1"
+    },
+    {
+      "type": "session",
+      "id": "sess-1",
+      "projectId": "proj-1",
+      "parentId": null,
+      "title": "Example chat",
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-01T00:01:00.000Z",
+      "vendor": "example-provider",
+      "logicalId": "example-provider:sess-1"
+    },
+    {
+      "type": "message",
+      "id": "msg-1",
+      "sessionId": "sess-1",
+      "ordinal": 0,
+      "role": "user",
+      "kind": "message",
+      "createdAt": "2026-01-01T00:00:01.000Z",
+      "updatedAt": "2026-01-01T00:00:01.000Z",
+      "parts": [{ "type": "text", "id": "part-1", "text": "Hello from an external provider" }]
+    }
+  ]
+}

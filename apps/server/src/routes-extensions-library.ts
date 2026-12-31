@@ -32,6 +32,9 @@ import { dirname, join, resolve } from "node:path";
 import type { LibraryStore, SessionStore } from "./core/ports";
 import { StoreError } from "./core/registry";
 import type {
+  ArchiveMark,
+  ArchiveMarkKind,
+  LibraryAnalytics,
   CleanupRules,
   JobRecord,
   LibraryPruneClass,
@@ -76,6 +79,16 @@ import {
   stringList,
 } from "./routes-extensions-shared";
 
+type ArchiveAndAnalyticsLibrary = LibraryStore & {
+  listArchiveMarks?: () => Promise<ArchiveMark[]>;
+  setArchiveMark?: (
+    kind: ArchiveMarkKind,
+    ref: string,
+    archived: boolean,
+  ) => Promise<ArchiveMark[]>;
+  getAnalytics?: (range?: { from?: string; to?: string }) => Promise<LibraryAnalytics>;
+};
+
 export async function handleMetadata(
   req: Request,
   url: URL,
@@ -104,6 +117,9 @@ export async function handleMetadata(
       if (typeof body.starred === "boolean") flags.starred = body.starred;
       if (typeof body.pinned === "boolean") flags.pinned = body.pinned;
       if (typeof body.hidden === "boolean") flags.hidden = body.hidden;
+      if (typeof body.archived === "boolean") {
+        (flags as Record<string, unknown>).archived = body.archived;
+      }
       if (typeof body.trashed === "boolean") flags.trashed = body.trashed;
       if (typeof body.lifecycle === "string") flags.lifecycle = body.lifecycle as SessionLifecycle;
       if (typeof body.note === "string" || body.note === null) flags.note = body.note as string | null;
@@ -376,6 +392,38 @@ export async function handleLibraryRoutes(
       return json({ ok: true, stats });
     }
 
+    if (pathname === "/api/library/archive" && method === "GET") {
+      const lib = library as ArchiveAndAnalyticsLibrary;
+      if (!lib.listArchiveMarks) return forbidden("Library archive marks are not supported");
+      return json({ marks: await lib.listArchiveMarks() });
+    }
+    if (pathname === "/api/library/archive" && method === "POST") {
+      const lib = library as ArchiveAndAnalyticsLibrary;
+      if (!lib.setArchiveMark) return forbidden("Library archive marks are not supported");
+      const body = (await readJson(req)) ?? {};
+      const kind = typeof body.kind === "string" ? body.kind.trim().toLowerCase() : "";
+      const ref = typeof body.ref === "string" ? body.ref.trim() : "";
+      if (kind !== "provider" && kind !== "folder" && kind !== "project") {
+        return badRequest("kind must be one of provider, folder, project");
+      }
+      if (!ref) return badRequest("ref is required");
+      const archived = typeof body.archived === "boolean" ? body.archived : true;
+      try {
+        const marks = await lib.setArchiveMark(kind as ArchiveMarkKind, ref, archived);
+        return json({ marks });
+      } catch (error) {
+        return badRequest(error instanceof Error ? error.message : "Invalid archive mark");
+      }
+    }
+    if (pathname === "/api/library/analytics" && method === "GET") {
+      const lib = library as ArchiveAndAnalyticsLibrary;
+      if (!lib.getAnalytics) return forbidden("Library analytics are not supported");
+      const from = url.searchParams.get("from") ?? undefined;
+      const to = url.searchParams.get("to") ?? undefined;
+      const analytics = await lib.getAnalytics({ from, to });
+      return json({ ok: true, ...analytics });
+    }
+
     if (pathname === "/api/library/search" && method === "POST") {
       if (!library.searchLibrary) return forbidden("Library search is not supported");
       const body = (await readJson(req)) ?? {};
@@ -432,6 +480,8 @@ export async function handleLibraryRoutes(
         ...(stringList(body.projectIds) ? { projectIds: stringList(body.projectIds) } : {}),
         ...(stringList(body.tags) ? { tags: stringList(body.tags) } : {}),
         ...(stringList(body.excludeTags) ? { excludeTags: stringList(body.excludeTags) } : {}),
+        ...(stringList(body.lists) ? { lists: stringList(body.lists) } : {}),
+        ...(stringList(body.listIds) ? { listIds: stringList(body.listIds) } : {}),
         ...(body.tagMatchMode === "all" || body.tagMatchMode === "any"
           ? { tagMatchMode: body.tagMatchMode }
           : {}),

@@ -67,6 +67,8 @@ import type {
   Transcript,
 } from "../core/ports";
 import type {
+  ArchiveMark,
+  ArchiveMarkKind,
   CleanupTransformSummary,
   ImportStatus,
   JobRecord,
@@ -532,12 +534,63 @@ export class LibraryStoreSessions extends LibraryStorePacks {
   }
 
 
+  async listArchiveMarks(): Promise<ArchiveMark[]> {
+    const rows = this.db
+      .select()
+      .from(schema.archiveMarks)
+      .orderBy(asc(schema.archiveMarks.kind), asc(schema.archiveMarks.ref))
+      .all();
+    return rows.map((row) => ({
+      kind: row.kind as ArchiveMarkKind,
+      ref: row.ref,
+      archivedAt: row.createdAt,
+    }));
+  }
+
+
+  async setArchiveMark(
+    kind: ArchiveMarkKind,
+    ref: string,
+    archived: boolean,
+  ): Promise<ArchiveMark[]> {
+    const normalizedKind = String(kind ?? "").trim().toLowerCase() as ArchiveMarkKind;
+    if (normalizedKind !== "provider" && normalizedKind !== "folder" && normalizedKind !== "project") {
+      throw new Error(`Invalid archive mark kind: ${kind}`);
+    }
+    const normalizedRef = String(ref ?? "").trim();
+    if (!normalizedRef) throw new Error("Archive mark ref is required");
+    if (archived) {
+      const now = new Date().toISOString();
+      this.db
+        .insert(schema.archiveMarks)
+        .values({ kind: normalizedKind, ref: normalizedRef, createdAt: now })
+        .onConflictDoUpdate({
+          target: [schema.archiveMarks.kind, schema.archiveMarks.ref],
+          set: { createdAt: now },
+        })
+        .run();
+    } else {
+      this.db
+        .delete(schema.archiveMarks)
+        .where(
+          and(
+            eq(schema.archiveMarks.kind, normalizedKind),
+            eq(schema.archiveMarks.ref, normalizedRef),
+          ),
+        )
+        .run();
+    }
+    return this.listArchiveMarks();
+  }
+
+
   async updateSessionFlags(
     logicalSessionId: string,
     flags: Partial<{
       starred: boolean;
       pinned: boolean;
       hidden: boolean;
+      archived: boolean;
       trashed: boolean;
       lifecycle: SessionLifecycle;
       note: string | null;
@@ -564,7 +617,8 @@ export class LibraryStoreSessions extends LibraryStorePacks {
     };
     const nextStarred = flags.starred === undefined ? base.starred : flags.starred ? 1 : 0;
     const nextPinned = flags.pinned === undefined ? base.pinned : flags.pinned ? 1 : 0;
-    const nextHidden = flags.hidden === undefined ? base.hidden : flags.hidden ? 1 : 0;
+    const hiddenInput = flags.hidden !== undefined ? flags.hidden : flags.archived;
+    const nextHidden = hiddenInput === undefined ? base.hidden : hiddenInput ? 1 : 0;
     const nextTrashed = flags.trashed === undefined ? base.trashed : flags.trashed ? 1 : 0;
     let lifecycle = flags.lifecycle ?? (base.lifecycle as SessionLifecycle);
     if (flags.lifecycle === undefined) {

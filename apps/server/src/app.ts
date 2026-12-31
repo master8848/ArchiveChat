@@ -22,6 +22,12 @@ import { ArchiveManager } from "./library/archive-service";
 import { SourceHub } from "./library/source-hub";
 import { handleExtendedRequest } from "./routes-extensions";
 import { exportSessionStreaming, streamExportedFile } from "./export/streaming-export";
+import {
+  encryptedBackupFilename,
+  encryptFileToTemp,
+  ENCRYPTED_BACKUP_MIME,
+  validateBackupPassword,
+} from "./export/encrypted-backup";
 
 export type AppOptions = {
   store: SessionStore;
@@ -302,11 +308,45 @@ export function createHandler(options: AppOptions): (req: Request) => Promise<Re
           );
         }
         if (format === "mbsksacc") {
-          const profile = url.searchParams.get("profile") === "compact" ? "compact" : "readable";
+          const rawPassword = url.searchParams.get("password") ?? undefined;
+          const encryptRequested =
+            url.searchParams.get("encrypt") === "1" ||
+            url.searchParams.get("encrypt") === "true" ||
+            rawPassword !== undefined;
+          const password = encryptRequested ? validateBackupPassword(rawPassword) : undefined;
+          const profile = password
+            ? "compact"
+            : url.searchParams.get("profile") === "compact"
+              ? "compact"
+              : "readable";
           const exported = await exportSessionStreaming(activeStore, sessionId, {
             profile,
             includeSubagents: url.searchParams.get("includeSubagents") !== "false",
           });
+          if (password) {
+            let encrypted: { filePath: string; cleanup: () => void };
+            try {
+              encrypted = await encryptFileToTemp(exported.filePath, password);
+            } catch (error) {
+              exported.cleanup();
+              throw error;
+            }
+            exported.cleanup();
+            if (removableLibrary) await removableLibrary.deleteSessions!([sessionId]);
+            const encryptedName = encryptedBackupFilename(exported.filename);
+            const safeFilename =
+              encryptedName.replace(/[^\w.\-]+/g, "_").slice(0, 160) || "session.mbsksacc.enc";
+            return new Response(
+              streamExportedFile({ filePath: encrypted.filePath, cleanup: encrypted.cleanup }),
+              {
+                headers: {
+                  ...corsHeaders,
+                  "Content-Type": ENCRYPTED_BACKUP_MIME,
+                  "Content-Disposition": `attachment; filename="${safeFilename}"`,
+                },
+              },
+            );
+          }
           if (removableLibrary) await removableLibrary.deleteSessions!([sessionId]);
           const safeFilename =
             exported.filename.replace(/[^\w.\-]+/g, "_").slice(0, 160) || "session.mbsksacc";

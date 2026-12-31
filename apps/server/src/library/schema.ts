@@ -318,3 +318,64 @@ export const imports = sqliteTable(
     index("imports_pack_id_idx").on(table.packId),
   ],
 );
+
+export const archiveMarks = sqliteTable(
+  "archive_marks",
+  {
+    kind: text("kind").notNull(),
+    ref: text("ref").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.kind, table.ref] })],
+);
+
+export const sessionStats = sqliteTable("session_stats", {
+  sessionId: text("session_id")
+    .primaryKey()
+    .references(() => sessions.id, { onDelete: "cascade" }),
+  capturedAt: text("captured_at").notNull(),
+  promptCount: integer("prompt_count").notNull().default(0),
+  userMessageCount: integer("user_message_count").notNull().default(0),
+  assistantMessageCount: integer("assistant_message_count").notNull().default(0),
+  messageCount: integer("message_count").notNull().default(0),
+  totalWords: integer("total_words").notNull().default(0),
+  estimatedTokens: integer("estimated_tokens").notNull().default(0),
+  thinkingWords: integer("thinking_words").notNull().default(0),
+  thinkingTokens: integer("thinking_tokens").notNull().default(0),
+  thinkingEvents: integer("thinking_events").notNull().default(0),
+  toolCallCount: integer("tool_call_count").notNull().default(0),
+  toolCallWords: integer("tool_call_words").notNull().default(0),
+  toolCallTokens: integer("tool_call_tokens").notNull().default(0),
+  toolResultWords: integer("tool_result_words").notNull().default(0),
+  toolResultTokens: integer("tool_result_tokens").notNull().default(0),
+  loopCount: integer("loop_count").notNull().default(0),
+  modelsJson: text("models_json").notNull().default("{}"),
+  providersJson: text("providers_json").notNull().default("{}"),
+});
+
+export const sessionActivity = sqliteTable(
+  "session_activity",
+  {
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    day: text("day").notNull(),
+    messages: integer("messages").notNull().default(0),
+    prompts: integer("prompts").notNull().default(0),
+    words: integer("words").notNull().default(0),
+    estimatedTokens: integer("estimated_tokens").notNull().default(0),
+    thinkingWords: integer("thinking_words").notNull().default(0),
+    thinkingTokens: integer("thinking_tokens").notNull().default(0),
+    thinkingEvents: integer("thinking_events").notNull().default(0),
+    toolCallCount: integer("tool_call_count").notNull().default(0),
+    toolCallWords: integer("tool_call_words").notNull().default(0),
+    toolCallTokens: integer("tool_call_tokens").notNull().default(0),
+    toolResultWords: integer("tool_result_words").notNull().default(0),
+    toolResultTokens: integer("tool_result_tokens").notNull().default(0),
+    loopCount: integer("loop_count").notNull().default(0),
+  },
+  (table) => [
+    primaryKey({ columns: [table.sessionId, table.day] }),
+    index("session_activity_day_idx").on(table.day),
+  ],
+);

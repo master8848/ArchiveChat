@@ -72,3 +72,4 @@ export {
   ZipContainerCodec,
   type BuildManifestInput,
 };
+export * from "./encrypted-backup";

@@ -60,6 +60,7 @@ import {
   THEME_PRESET_VALUES,
 } from "@archive-chat/shared/appearance";
 import { handleLibraryRoutes, handleListRoutes, handleMetadata, handleTagRoutes } from "./routes-extensions-library";
+import { handleIngestRoutes } from "./routes-extensions-ingest";
 import { handleArchiveRoutes, handleImportAndExportRoutes, handleJobRoutes, handleSourceRoutes } from "./routes-extensions-transfer";
 import { enqueueKnownJob, type ExtensionContext } from "./routes-extensions-shared";
 
@@ -167,6 +168,8 @@ export async function handleExtendedRequest(
     if (tags) return tags;
     const libraryRoutes = await handleLibraryRoutes(req, url, pathname, ctx);
     if (libraryRoutes) return libraryRoutes;
+    const ingestRoutes = await handleIngestRoutes(req, url, pathname, ctx);
+    if (ingestRoutes) return ingestRoutes;
     const lists = await handleListRoutes(req, url, pathname, ctx);
     if (lists) return lists;
     if (pathname === "/api/sources" && req.method === "OPTIONS") {

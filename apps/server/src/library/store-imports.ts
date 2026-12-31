@@ -99,6 +99,7 @@ import {
   escapeFtsQuery,
 } from "./fts";
 import * as schema from "./schema";
+import { computeSessionStats, statsMessagesFromCanonical } from "./stats";
 import type {
   PackRow,
   ProjectRow,
@@ -413,6 +414,15 @@ export class LibraryStoreImports extends LibraryStoreLists {
       const existingLogicalId =
         existing.logicalId ?? input.session.logicalId ?? `${input.session.vendor}:${input.session.id}`;
       this.attachSessionTag(existingLogicalId, importTagFor(importId, existing.vendor));
+      const existingStats = computeSessionStats(
+        {
+          vendor: input.session.vendor,
+          createdAt: input.session.createdAt,
+          updatedAt: input.session.updatedAt,
+        },
+        statsMessagesFromCanonical(input.messages ?? []),
+      );
+      this.writeSessionStats(existing.id, existingStats.stats, existingStats.activity);
       return {
         sessionId: existing.id,
         logicalId: existingLogicalId,
@@ -554,6 +564,14 @@ export class LibraryStoreImports extends LibraryStoreLists {
       [{ session: input.session, messages: input.messages }],
       sessionIdMap,
     );
+    const capturedStats = computeSessionStats(
+      {
+        vendor: input.session.vendor,
+        createdAt: input.session.createdAt,
+        updatedAt: input.session.updatedAt,
+      },
+      statsMessagesFromCanonical(input.messages ?? []),
+    );
 
     try {
       this.sqlite.transaction(() => {
@@ -574,6 +592,7 @@ export class LibraryStoreImports extends LibraryStoreLists {
           this.db.insert(schema.parts).values(chunk).run();
         });
         this.seedSessionMetadata([sessionRow]);
+        this.writeSessionStats(mappedSessionId, capturedStats.stats, capturedStats.activity);
         this.attachSessionTag(logicalId, importTagFor(importId, sessionRow.vendor));
         this.refreshPackCounts(packId);
       })();
@@ -604,6 +623,60 @@ export class LibraryStoreImports extends LibraryStoreLists {
   }
 
 
+  protected withPreCleanSummary(
+    importId: string,
+    resultJson: JsonObject | null | undefined,
+  ): JsonObject | null | undefined {
+    if (!resultJson || typeof resultJson !== "object") return resultJson;
+    const hasStructuredImportResult =
+      Object.prototype.hasOwnProperty.call(resultJson, "counts") ||
+      Object.prototype.hasOwnProperty.call(resultJson, "sessions");
+    if (!hasStructuredImportResult) return resultJson;
+    try {
+      const row = this.sqlite
+        .query(
+          `SELECT COUNT(*) AS chats,
+                  COALESCE(SUM(prompt_count), 0) AS prompts,
+                  COALESCE(SUM(message_count), 0) AS messages,
+                  COALESCE(SUM(total_words), 0) AS words,
+                  COALESCE(SUM(estimated_tokens), 0) AS estimated_tokens,
+                  COALESCE(SUM(thinking_words), 0) AS thinking_words,
+                  COALESCE(SUM(thinking_tokens), 0) AS thinking_tokens,
+                  COALESCE(SUM(thinking_events), 0) AS thinking_events,
+                  COALESCE(SUM(tool_call_count), 0) AS tool_calls,
+                  COALESCE(SUM(tool_call_words), 0) AS tool_call_words,
+                  COALESCE(SUM(tool_result_words), 0) AS tool_result_words,
+                  COALESCE(SUM(loop_count), 0) AS loops
+           FROM session_stats st
+           INNER JOIN sessions s ON s.id = st.session_id
+           WHERE s.import_id = ?`,
+        )
+        .get(importId) as Record<string, number | null> | null;
+      const chats = Number(row?.chats ?? 0);
+      if (!chats) return resultJson;
+      return {
+        ...resultJson,
+        preCleanStats: {
+          chats,
+          prompts: Number(row?.prompts ?? 0),
+          messages: Number(row?.messages ?? 0),
+          words: Number(row?.words ?? 0),
+          estimatedTokens: Number(row?.estimated_tokens ?? 0),
+          thinkingWords: Number(row?.thinking_words ?? 0),
+          thinkingTokens: Number(row?.thinking_tokens ?? 0),
+          thinkingEvents: Number(row?.thinking_events ?? 0),
+          toolCallCount: Number(row?.tool_calls ?? 0),
+          toolCallWords: Number(row?.tool_call_words ?? 0),
+          toolResultWords: Number(row?.tool_result_words ?? 0),
+          loopCount: Number(row?.loops ?? 0),
+        },
+      };
+    } catch {
+      return resultJson;
+    }
+  }
+
+
   async finalizeImport(
     importId: string,
     patch: {
@@ -617,6 +690,7 @@ export class LibraryStoreImports extends LibraryStoreLists {
       completedAt?: string;
     },
   ): Promise<LibraryImportRecord | null> {
+    const resultJson = this.withPreCleanSummary(importId, patch.resultJson);
     const updated = await this.updateImport(importId, {
       status: patch.status,
       importedCount: patch.importedCount,
@@ -624,7 +698,7 @@ export class LibraryStoreImports extends LibraryStoreLists {
       skippedCount: patch.skippedCount,
       totalCount: patch.totalCount,
       errorJson: patch.errorJson,
-      resultJson: patch.resultJson,
+      resultJson,
       completedAt: patch.completedAt ?? new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     });

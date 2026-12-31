@@ -103,6 +103,7 @@ import {
   escapeFtsQuery,
 } from "./fts";
 import * as schema from "./schema";
+import { computeSessionStats, statsMessagesFromCanonical } from "./stats";
 import type {
   PackRow,
   ProjectRow,
@@ -246,6 +247,18 @@ export class LibraryStorePacks extends LibraryStoreBase {
     }
     const normalized = normalizePackRows(packId, pack, filename, sourceMeta, existingProjectIds);
     const { assetRows, writtenPaths } = this.stageAssetsToDisk(pack.assets);
+    const capturedStats = Array.from(pack.sessions.values()).map((entry) => {
+      const sessionId = `${packId}:ses:${entry.session.id}`;
+      const computed = computeSessionStats(
+        {
+          vendor: entry.session.vendor,
+          createdAt: entry.session.createdAt,
+          updatedAt: entry.session.updatedAt,
+        },
+        statsMessagesFromCanonical(entry.messages ?? []),
+      );
+      return { sessionId, ...computed };
+    });
 
     try {
       this.sqlite.transaction(() => {
@@ -269,6 +282,9 @@ export class LibraryStorePacks extends LibraryStoreBase {
           this.db.insert(schema.parts).values(chunk).run();
         });
         this.seedSessionMetadata(normalized.sessionRows);
+        for (const captured of capturedStats) {
+          this.writeSessionStats(captured.sessionId, captured.stats, captured.activity);
+        }
       })();
     } catch (error) {
       for (const path of writtenPaths) {

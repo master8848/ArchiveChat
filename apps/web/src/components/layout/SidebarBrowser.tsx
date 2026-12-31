@@ -1379,11 +1379,13 @@ export function SidebarBrowser({
     );
   };
 
-  const librarySources = (sources ?? []).filter(
+  // The local App Library backs the active data view, so it should not appear
+  // as a selectable source row in the sidebar.
+  const hasLibrarySource = (sources ?? []).some(
     (source) =>
       source.kind === 'library' || String(source.vendor ?? '').toLowerCase() === 'library',
   );
-  const sourceOptions = librarySources.length > 0 ? librarySources : sources ?? [];
+  const sourceOptions = hasLibrarySource ? [] : sources ?? [];
 
   const collapseLabel = isMobile ? 'Close sidebar' : 'Collapse sidebar';
 

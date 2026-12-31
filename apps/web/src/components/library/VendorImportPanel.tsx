@@ -371,10 +371,6 @@ export function VendorImportPanel({
             const available = source.available !== false;
             const selected = selectedId === source.id;
             return (
-              <TooltipHint
-                key={source.id}
-                content={[source.path, !available ? source.error : null].filter(Boolean).join('\n')}
-              >
               <button
                 key={source.id}
                 type="button"
@@ -405,7 +401,6 @@ export function VendorImportPanel({
                   </span>
                 ) : null}
               </button>
-              </TooltipHint>
             );
           })}
         </div>

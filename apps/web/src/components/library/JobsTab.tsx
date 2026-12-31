@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   Check,
+  CheckCircle2,
   ChevronRight,
   Info,
   Loader2,
@@ -16,6 +17,8 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAppController } from '../../state/app-controller';
 import { errorMessage, Notice, SectionCard } from './shared';
+
+type JobsTabId = 'all' | 'active' | 'completed' | 'issues';
 
 const RETRYABLE_JOB_TYPES = new Set([
   'import-vendor',
@@ -311,6 +314,7 @@ function JobRow({
 export function JobsTab() {
   const queryClient = useQueryClient();
   const { confirm } = useAppController();
+  const [tab, setTab] = useState<JobsTabId | null>(null);
   const [dayOverrides, setDayOverrides] = useState<Record<string, boolean>>({});
   const jobsQuery = useQuery({
     queryKey: ['jobs'],
@@ -370,7 +374,29 @@ export function JobsTab() {
   const jobs = jobsQuery.data ?? [];
   const busy =
     cancelMutation.isPending || retryMutation.isPending || settleMutation.isPending;
-  const groups = groupJobsByDay(jobs);
+  const activeJobs = jobs.filter(isActiveJob);
+  const finishedJobs = jobs.filter(
+    (job) => job.status === 'completed' || job.status === 'canceled'
+  );
+  const issueJobs = jobs.filter(isIssueJob);
+  const unsettledJobs = jobs.filter(isUnsettledJob);
+  const effectiveTab: JobsTabId =
+    tab ?? (unsettledJobs.length > 0 ? 'issues' : 'all');
+  const visibleJobs =
+    effectiveTab === 'all'
+      ? jobs
+      : effectiveTab === 'active'
+        ? activeJobs
+        : effectiveTab === 'completed'
+          ? finishedJobs
+          : issueJobs;
+  const tabs: { id: JobsTabId; label: string; count: number }[] = [
+    { id: 'all', label: 'All', count: jobs.length },
+    { id: 'active', label: 'In progress', count: activeJobs.length },
+    { id: 'completed', label: 'Completed', count: finishedJobs.length },
+    { id: 'issues', label: 'Stalled / Errors', count: issueJobs.length },
+  ];
+  const groups = groupJobsByDay(visibleJobs);
   const defaultOpenDays = new Set<string>();
   if (groups[0]) defaultOpenDays.add(groups[0].key);
   for (const group of groups) {
@@ -426,7 +452,60 @@ export function JobsTab() {
         )}
 
         {jobs.length > 0 && (
-          <div className="overflow-hidden rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface)]">
+          <div
+            role="tablist"
+            aria-label="Job filters"
+            data-testid="jobs-tabs"
+            className="flex flex-wrap items-center gap-1 border-b border-[var(--cv-border)] pb-2"
+          >
+            {tabs.map((item) => {
+              const active = effectiveTab === item.id;
+              const hasIssues = item.id === 'issues' && unsettledJobs.length > 0;
+              return (
+                <Button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`jobs-tab-${item.id}`}
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setTab(item.id)}
+                  className={`gap-1.5 px-3 py-1.5 ${
+                    active
+                      ? hasIssues
+                        ? 'bg-[var(--cv-danger-bg)] text-[var(--cv-danger)]'
+                        : 'bg-[var(--cv-accent-container)] text-[var(--cv-accent-ink)]'
+                      : hasIssues
+                        ? 'text-[var(--cv-danger)] hover:bg-[var(--cv-danger-bg)]'
+                        : 'text-[var(--cv-ink-muted)] hover:bg-[var(--cv-surface-tonal)] hover:text-[var(--cv-ink)]'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  <span className="tabular-nums">{item.count}</span>
+                </Button>
+              );
+            })}
+          </div>
+        )}
+
+        {jobs.length > 0 && visibleJobs.length === 0 && (
+          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--cv-border-strong)] px-6 py-10 text-center">
+            <CheckCircle2 className="mb-2 h-5 w-5 text-[var(--cv-ink-muted)]" />
+            <div className="text-sm font-medium text-[var(--cv-ink)]">
+              {effectiveTab === 'active'
+                ? 'No jobs in progress'
+                : effectiveTab === 'completed'
+                  ? 'No completed jobs'
+                  : effectiveTab === 'issues'
+                    ? 'No stalled or failed jobs'
+                    : 'No jobs yet'}
+            </div>
+          </div>
+        )}
+
+        {groups.length > 0 && (
+          <div className="overflow-hidden">
             {groups.map((group) => {
               const open = isDayOpen(group.key);
               return (

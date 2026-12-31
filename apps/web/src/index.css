@@ -33,17 +33,18 @@
   --border: var(--cv-border);
   --input: var(--cv-border-strong);
   --ring: var(--cv-accent);
-  --sidebar: var(--cv-accent);
-  --sidebar-foreground: var(--cv-on-accent);
-  --sidebar-primary: var(--cv-on-accent);
-  --sidebar-primary-foreground: var(--cv-accent);
-  --sidebar-accent: color-mix(in srgb, var(--cv-accent) 88%, var(--cv-on-accent));
-  --sidebar-accent-foreground: var(--cv-on-accent);
-  --sidebar-active: var(--cv-on-accent);
-  --sidebar-active-foreground: var(--cv-accent);
-  --sidebar-border: color-mix(in srgb, var(--cv-on-accent) 20%, transparent);
-  --sidebar-divider: var(--cv-accent-hover);
-  --sidebar-ring: var(--cv-on-accent);
+  --sidebar: var(--cv-sidebar-accent);
+  --sidebar-foreground: var(--cv-sidebar-ink);
+  --sidebar-primary: var(--cv-sidebar-ink);
+  --sidebar-primary-foreground: var(--cv-sidebar-accent);
+  --sidebar-accent: color-mix(in srgb, var(--cv-sidebar-accent) 88%, var(--cv-sidebar-ink));
+  --sidebar-accent-foreground: var(--cv-sidebar-ink);
+  --sidebar-active: color-mix(in srgb, var(--cv-sidebar-accent) 12%, var(--cv-sidebar-ink));
+  --sidebar-active-foreground: var(--cv-sidebar-accent);
+  --sidebar-border: color-mix(in srgb, var(--cv-sidebar-ink) 20%, transparent);
+  --sidebar-divider: color-mix(in srgb, var(--cv-sidebar-accent) 78%, var(--cv-sidebar-ink));
+  --sidebar-ring: var(--cv-sidebar-ink);
+  --cv-sidebar-ink: #ffffff;
 
   /* Theme layer: Slate (GitHub) light. Neutral surfaces only. */
   --cv-canvas: #f6f8fa;
@@ -77,6 +78,7 @@
   --accent-ember-ink: oklch(0.39 0.1 42);
   --accent-ember-border: oklch(0.86 0.06 48);
   --accent-ember-on: #ffffff;
+  --accent-ember-sidebar: oklch(0.52 0.145 42);
 
   --accent-cassis: oklch(0.48 0.14 358);
   --accent-cassis-hover: oklch(0.42 0.135 358);
@@ -84,6 +86,7 @@
   --accent-cassis-ink: oklch(0.37 0.105 355);
   --accent-cassis-border: oklch(0.86 0.06 355);
   --accent-cassis-on: #ffffff;
+  --accent-cassis-sidebar: oklch(0.48 0.14 358);
 
   --accent-iris: oklch(0.49 0.13 296);
   --accent-iris-hover: oklch(0.43 0.125 296);
@@ -91,6 +94,7 @@
   --accent-iris-ink: oklch(0.38 0.095 296);
   --accent-iris-border: oklch(0.86 0.055 296);
   --accent-iris-on: #ffffff;
+  --accent-iris-sidebar: oklch(0.49 0.13 296);
 
   --accent-cobalt: oklch(0.48 0.115 254);
   --accent-cobalt-hover: oklch(0.42 0.11 254);
@@ -98,6 +102,7 @@
   --accent-cobalt-ink: oklch(0.37 0.09 254);
   --accent-cobalt-border: oklch(0.86 0.05 254);
   --accent-cobalt-on: #ffffff;
+  --accent-cobalt-sidebar: oklch(0.48 0.115 254);
 
   --accent-lagoon: oklch(0.5 0.095 192);
   --accent-lagoon-hover: oklch(0.44 0.09 192);
@@ -105,6 +110,7 @@
   --accent-lagoon-ink: oklch(0.38 0.07 192);
   --accent-lagoon-border: oklch(0.86 0.04 192);
   --accent-lagoon-on: #ffffff;
+  --accent-lagoon-sidebar: oklch(0.5 0.095 192);
 
   --accent-moss: oklch(0.48 0.1 132);
   --accent-moss-hover: oklch(0.42 0.095 132);
@@ -112,6 +118,7 @@
   --accent-moss-ink: oklch(0.37 0.08 132);
   --accent-moss-border: oklch(0.86 0.045 132);
   --accent-moss-on: #ffffff;
+  --accent-moss-sidebar: oklch(0.48 0.1 132);
 
   --cv-chat-bubble: color-mix(in srgb, var(--cv-accent) 75%, #000);
   --cv-chat-bubble-foreground: #ffffff;
@@ -148,6 +155,7 @@
   --accent-ember-ink: oklch(0.88 0.075 55);
   --accent-ember-border: oklch(0.39 0.075 47);
   --accent-ember-on: #1c1a18;
+  --accent-ember-sidebar: oklch(0.38 0.095 42);
 
   --accent-cassis: oklch(0.73 0.125 358);
   --accent-cassis-hover: oklch(0.78 0.115 358);
@@ -155,6 +163,7 @@
   --accent-cassis-ink: oklch(0.88 0.075 355);
   --accent-cassis-border: oklch(0.4 0.07 355);
   --accent-cassis-on: #1c1a18;
+  --accent-cassis-sidebar: oklch(0.36 0.095 355);
 
   --accent-iris: oklch(0.73 0.115 296);
   --accent-iris-hover: oklch(0.79 0.105 296);
@@ -162,6 +171,7 @@
   --accent-iris-ink: oklch(0.88 0.07 296);
   --accent-iris-border: oklch(0.4 0.065 296);
   --accent-iris-on: #1c1a18;
+  --accent-iris-sidebar: oklch(0.37 0.09 296);
 
   --accent-cobalt: oklch(0.74 0.1 254);
   --accent-cobalt-hover: oklch(0.8 0.09 254);
@@ -169,6 +179,7 @@
   --accent-cobalt-ink: oklch(0.88 0.06 254);
   --accent-cobalt-border: oklch(0.4 0.06 254);
   --accent-cobalt-on: #1c1a18;
+  --accent-cobalt-sidebar: oklch(0.36 0.085 254);
 
   --accent-lagoon: oklch(0.75 0.085 192);
   --accent-lagoon-hover: oklch(0.81 0.08 192);
@@ -176,6 +187,7 @@
   --accent-lagoon-ink: oklch(0.89 0.055 192);
   --accent-lagoon-border: oklch(0.4 0.05 192);
   --accent-lagoon-on: #1c1a18;
+  --accent-lagoon-sidebar: oklch(0.37 0.065 192);
 
   --accent-moss: oklch(0.74 0.095 132);
   --accent-moss-hover: oklch(0.8 0.085 132);
@@ -183,6 +195,7 @@
   --accent-moss-ink: oklch(0.88 0.06 132);
   --accent-moss-border: oklch(0.4 0.055 132);
   --accent-moss-on: #1c1a18;
+  --accent-moss-sidebar: oklch(0.36 0.075 132);
 
   --cv-chat-bubble: color-mix(in srgb, var(--cv-accent) 65%, #000);
   --cv-chat-bubble-foreground: #ffffff;
@@ -311,6 +324,7 @@
   --cv-accent-ink: var(--accent-ember-ink);
   --cv-accent-border: var(--accent-ember-border);
   --cv-on-accent: var(--accent-ember-on);
+  --cv-sidebar-accent: var(--accent-ember-sidebar);
 }
 
 :root[data-accent="cassis"] {
@@ -320,6 +334,7 @@
   --cv-accent-ink: var(--accent-cassis-ink);
   --cv-accent-border: var(--accent-cassis-border);
   --cv-on-accent: var(--accent-cassis-on);
+  --cv-sidebar-accent: var(--accent-cassis-sidebar);
 }
 
 :root[data-accent="iris"] {
@@ -329,6 +344,7 @@
   --cv-accent-ink: var(--accent-iris-ink);
   --cv-accent-border: var(--accent-iris-border);
   --cv-on-accent: var(--accent-iris-on);
+  --cv-sidebar-accent: var(--accent-iris-sidebar);
 }
 
 :root[data-accent="cobalt"] {
@@ -338,6 +354,7 @@
   --cv-accent-ink: var(--accent-cobalt-ink);
   --cv-accent-border: var(--accent-cobalt-border);
   --cv-on-accent: var(--accent-cobalt-on);
+  --cv-sidebar-accent: var(--accent-cobalt-sidebar);
 }
 
 :root[data-accent="lagoon"] {
@@ -347,6 +364,7 @@
   --cv-accent-ink: var(--accent-lagoon-ink);
   --cv-accent-border: var(--accent-lagoon-border);
   --cv-on-accent: var(--accent-lagoon-on);
+  --cv-sidebar-accent: var(--accent-lagoon-sidebar);
 }
 
 :root[data-accent="moss"] {
@@ -356,6 +374,7 @@
   --cv-accent-ink: var(--accent-moss-ink);
   --cv-accent-border: var(--accent-moss-border);
   --cv-on-accent: var(--accent-moss-on);
+  --cv-sidebar-accent: var(--accent-moss-sidebar);
 }
 
 @theme inline {

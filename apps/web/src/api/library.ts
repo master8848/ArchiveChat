@@ -181,11 +181,10 @@ export async function searchLibrary(request: LibrarySearchRequest): Promise<Libr
 }
 
 export async function previewVendorImport(body: ImportSelectionBody): Promise<any> {
-  return fetchJson('/api/imports/preview', jsonBody('POST', body));
+  return fetchJson('/api/import/vendor/preview', jsonBody('POST', body));
 }
 
 export async function startVendorImport(body: ImportSelectionBody): Promise<any> {
-  return fetchJson('/api/imports', jsonBody('POST', { ...body, async: body.async !== false }));
+  return fetchJson('/api/import/vendor', jsonBody('POST', { ...body, async: body.async !== false }));
 }
-
 

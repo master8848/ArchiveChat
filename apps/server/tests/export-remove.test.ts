@@ -282,6 +282,70 @@ describe("library export route removal and vendor import", () => {
     }
   });
 
+  test("POST /api/import/vendor async job honors date selection and completes", async () => {
+    const dir = makeTempDir("ocv-import-vendor-async-");
+    const path = join(dir, "v1.db");
+    const db = createV1Db(path);
+    db.close();
+    const store = new OpenCodeV1Store({ kind: "sqlite", path }, false);
+    const library = new DrizzleLibraryStore(join(dir, "lib.db"));
+    const handler = createHandler({ store, library, fullMode: true });
+    try {
+      const after = 1700000000000 + 150;
+      const previewRes = await handler(
+        new Request("http://local/api/import/vendor/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sourceId: "opencode-v1",
+            mode: "copy",
+            includeSubagents: true,
+            timeBasis: "created",
+            after,
+            selection: { mode: "all", timeBasis: "created", after },
+          }),
+        }),
+      );
+      expect(previewRes.status).toBe(200);
+      const preview = (await previewRes.json()) as Record<string, any>;
+      expect(preview.resolved.rules.scope?.olderThanDays).toBeUndefined();
+      expect(preview.preflight.entries.every((entry: any) => typeof entry.createdAt === "number")).toBe(true);
+      expect(preview.preflight.eligibleRoots.sort()).toEqual(["ses_2"]);
+
+      const res = await handler(
+        new Request("http://local/api/import/vendor", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sourceId: "opencode-v1",
+            mode: "copy",
+            includeSubagents: true,
+            async: true,
+            timeBasis: "created",
+            after,
+            selection: { mode: "all", timeBasis: "created", after },
+          }),
+        }),
+      );
+      expect(res.status).toBe(202);
+      const queued = (await res.json()) as Record<string, any>;
+      const jobId = queued.job?.id as string;
+      expect(jobId).toBeTruthy();
+      let job: Record<string, any> | null = null;
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        const jobRes = await handler(new Request(`http://local/api/jobs/${jobId}`));
+        job = ((await jobRes.json()) as Record<string, any>).job;
+        if (job && job.status !== "queued" && job.status !== "running") break;
+      }
+      expect(job?.status).toBe("completed");
+      expect(job?.result?.ok).toBe(true);
+      expect(job?.result?.copied).toEqual(["ses_2"]);
+    } finally {
+      store.close?.();
+    }
+  });
+
 });
 
 describe("job retry", () => {

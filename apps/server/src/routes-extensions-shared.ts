@@ -689,6 +689,9 @@ export type ResolvedImportOptions = {
   includeSubagents: boolean;
   sourceId?: string;
   sessionIds?: string[];
+  after?: number;
+  before?: number;
+  timeBasis: "updated" | "created";
   now?: number;
 };
 
@@ -748,6 +751,20 @@ export function parseImportProfile(raw: unknown): MbsksaccProfile {
   throw new StoreError("Profile must be readable or compact", 400);
 }
 
+export function parseImportTimestamp(raw: unknown): number | undefined {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) return raw;
+  if (typeof raw === "string" && raw.trim()) {
+    const trimmed = raw.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const numeric = Number(trimmed);
+      if (Number.isFinite(numeric) && numeric >= 0) return numeric;
+    }
+    const parsed = Date.parse(trimmed);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
 export async function resolveImportOptions(
   policyRules: JsonBody,
   body: JsonBody,
@@ -756,6 +773,17 @@ export async function resolveImportOptions(
 ): Promise<ResolvedImportOptions> {
   const raw = policyRules;
   const mode = parseImportMode(raw, body);
+  const rawSelection =
+    raw.selection && typeof raw.selection === "object" && !Array.isArray(raw.selection)
+      ? (raw.selection as JsonBody)
+      : {};
+  const selectionMode =
+    rawSelection.mode === "chats" ||
+    rawSelection.mode === "last" ||
+    rawSelection.mode === "before" ||
+    rawSelection.mode === "all"
+      ? rawSelection.mode
+      : undefined;
   const direct = normalizeCleanupRules({
     toolCalls: raw.toolCalls,
     reasoning: raw.reasoning,
@@ -769,8 +797,15 @@ export async function resolveImportOptions(
       : undefined;
   const nested = cleanupRaw ? normalizeCleanupRules(cleanupRaw) : {};
   const explicit = mergeCleanupRules(nested, direct);
-  if (!explicit.scope?.sessionIds && Array.isArray(raw.sessionIds)) {
-    const ids = raw.sessionIds.filter((v): v is string => typeof v === "string");
+  if (!explicit.scope?.sessionIds) {
+    const candidate = Array.isArray(body.sessionIds)
+      ? body.sessionIds
+      : Array.isArray(rawSelection.sessionIds)
+        ? rawSelection.sessionIds
+        : Array.isArray(raw.sessionIds)
+          ? raw.sessionIds
+          : [];
+    const ids = candidate.filter((v): v is string => typeof v === "string");
     if (ids.length) explicit.scope = { ...(explicit.scope ?? {}), sessionIds: ids };
   }
   const ageAlias =
@@ -792,6 +827,17 @@ export async function resolveImportOptions(
   const sessionIds = Array.isArray(body.sessionIds)
     ? body.sessionIds.filter((v): v is string => typeof v === "string")
     : undefined;
+  const selectionSessionIds = Array.isArray(rawSelection.sessionIds)
+    ? rawSelection.sessionIds.filter((v): v is string => typeof v === "string")
+    : undefined;
+  const resolvedSessionIds = sessionIds?.length ? sessionIds : selectionSessionIds?.length ? selectionSessionIds : sessionIds;
+  const after = parseImportTimestamp(raw.after) ?? parseImportTimestamp(rawSelection.after);
+  const before = parseImportTimestamp(raw.before) ?? parseImportTimestamp(rawSelection.beforeAt);
+  const timeBasis =
+    raw.timeBasis === "created" || rawSelection.timeBasis === "created" ? "created" : "updated";
+  if (selectionMode === "chats" && !resolvedSessionIds?.length) {
+    throw new StoreError("Select at least one chat to import", 400);
+  }
 
   let rules: CleanupRules = explicit;
   {
@@ -808,9 +854,15 @@ export async function resolveImportOptions(
       raw.strategy === "age" ||
       raw.selection === "age";
     const hasBodySelection = Boolean(sessionIds && sessionIds.length);
+    const explicitSelection =
+      selectionMode === "all" ||
+      selectionMode === "chats" ||
+      after !== undefined ||
+      before !== undefined;
     if (
       raw.includeAll !== true &&
       scope.olderThanDays === undefined &&
+      !explicitSelection &&
       (ageBased || (!hasSelectionScope && !hasBodySelection))
     ) {
       rules = { ...rules, scope: { ...scope, olderThanDays: 7 } };
@@ -838,7 +890,10 @@ export async function resolveImportOptions(
     profile,
     includeSubagents,
     ...(sourceId ? { sourceId } : {}),
-    ...(sessionIds ? { sessionIds } : {}),
+    ...(resolvedSessionIds?.length ? { sessionIds: resolvedSessionIds } : {}),
+    ...(after !== undefined ? { after } : {}),
+    ...(before !== undefined ? { before } : {}),
+    timeBasis,
     ...(now !== undefined ? { now } : {}),
   };
 }
@@ -856,6 +911,9 @@ export function buildImportOptionsInput(
   profile: MbsksaccProfile;
   includeSubagents: boolean;
   dryRun: boolean;
+  after?: number;
+  before?: number;
+  timeBasis: "updated" | "created";
   now?: number;
 } {
   const sourceStore = resolved.sourceId
@@ -869,6 +927,9 @@ export function buildImportOptionsInput(
     profile: resolved.profile,
     includeSubagents: resolved.includeSubagents,
     dryRun: options?.dryRun === true,
+    ...(resolved.after !== undefined ? { after: resolved.after } : {}),
+    ...(resolved.before !== undefined ? { before: resolved.before } : {}),
+    timeBasis: resolved.timeBasis,
     ...(options?.includeNow && resolved.now !== undefined ? { now: resolved.now } : {}),
   };
 }

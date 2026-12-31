@@ -27,6 +27,9 @@ export type CopyCollectionInput = {
   validationMode?: "tolerant" | "strict";
   job?: JobContext;
   now?: number;
+  after?: number;
+  before?: number;
+  timeBasis?: "updated" | "created";
 };
 
 export type CopyCollectionResult = {
@@ -118,6 +121,13 @@ function parseUpdatedAt(session: Session): number | null {
   return null;
 }
 
+function parseCreatedAt(session: Session): number | null {
+  if (typeof session.createdAt === "number" && Number.isFinite(session.createdAt)) {
+    return session.createdAt;
+  }
+  return null;
+}
+
 export class VendorImportService {
   readonly library: LibraryStore;
   readonly archive: ArchiveManager;
@@ -197,6 +207,11 @@ export class VendorImportService {
     const tagMap = await this.collectTagMap();
     const now = input.now ?? Date.now();
     const scope = input.rules?.scope;
+    const after =
+      typeof input.after === "number" && Number.isFinite(input.after) ? input.after : undefined;
+    const before =
+      typeof input.before === "number" && Number.isFinite(input.before) ? input.before : undefined;
+    const timeBasis = input.timeBasis === "created" ? "created" : "updated";
     const entries: MovePreflightEntry[] = [];
     const skipped: Array<{ sessionId: string; reason: string }> = [];
     let totalMessages = 0;
@@ -215,10 +230,15 @@ export class VendorImportService {
       const sessions = tree.sessions;
       const active = (await Promise.all(sessions.map((s) => sessionIsActive(source, s)))).some(Boolean);
       let maxUpdated: number | null = null;
+      let maxCreated: number | null = null;
       for (const s of sessions) {
         const updated = parseUpdatedAt(s);
         if (updated !== null && (maxUpdated === null || updated > maxUpdated)) maxUpdated = updated;
+        const created = parseCreatedAt(s);
+        if (created !== null && (maxCreated === null || created > maxCreated)) maxCreated = created;
       }
+      const rootCreated = parseCreatedAt(root) ?? maxCreated;
+      const filterTime = timeBasis === "created" ? rootCreated : maxUpdated;
       let reason: string | undefined;
       if (!supported) reason = "not_supported";
       else if (active) reason = "active";
@@ -226,13 +246,20 @@ export class VendorImportService {
         reason = "scope";
       } else if (scope?.olderThanDays !== undefined) {
         const cutoff = now - scope.olderThanDays * 86400000;
-        if (maxUpdated === null || maxUpdated > cutoff) reason = "too_recent";
+        if (filterTime === null || filterTime > cutoff) reason = "too_recent";
+      }
+      if (!reason && after !== undefined) {
+        if (filterTime === null || filterTime < after) reason = "too_old";
+      }
+      if (!reason && before !== undefined) {
+        if (filterTime === null || filterTime > before) reason = "too_recent";
       }
       const eligible = reason === undefined;
       entries.push({
         rootId,
         treeIds,
         updatedAt: maxUpdated,
+        createdAt: rootCreated,
         title: root.title,
         active,
         eligible,
@@ -305,6 +332,9 @@ export class VendorImportService {
         ...(input.presetName ? { presetName: input.presetName } : {}),
         ...(input.presetVersion !== undefined ? { presetVersion: input.presetVersion } : {}),
         includeSubagents: input.includeSubagents !== false,
+        ...(input.after !== undefined ? { after: input.after } : {}),
+        ...(input.before !== undefined ? { before: input.before } : {}),
+        timeBasis: input.timeBasis === "created" ? "created" : "updated",
         ...(input.now !== undefined ? { now: input.now } : {}),
         ...(input.job ? { job: input.job } : {}),
       });

@@ -297,6 +297,21 @@ export class LibraryStorePacks extends LibraryStoreBase {
       throw error;
     }
 
+    if (pack.userState) {
+      const restore = (
+        this as unknown as {
+          restoreUserState?: (state: unknown) => Promise<unknown>;
+        }
+      ).restoreUserState;
+      if (typeof restore === "function") {
+        try {
+          await restore.call(this, pack.userState);
+        } catch {
+          // User-state restoration is best effort on this legacy path.
+        }
+      }
+    }
+
     const saved = await this.getPack(packId);
     if (!saved) {
       throw new Error(`Failed to reload imported pack ${packId}`);

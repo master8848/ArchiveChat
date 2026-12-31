@@ -18,6 +18,6 @@
  *   shared by all chunks.
  */
 import type { LibraryStore } from "../core/ports";
-import { LibraryStoreMaintenance } from "./store-maintenance";
+import { LibraryStoreUserState } from "./store-user-state";
 
-export class DrizzleLibraryStore extends LibraryStoreMaintenance implements LibraryStore {}
+export class DrizzleLibraryStore extends LibraryStoreUserState implements LibraryStore {}

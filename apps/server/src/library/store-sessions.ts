@@ -253,6 +253,29 @@ export class LibraryStoreSessions extends LibraryStorePacks {
   }
 
 
+  async listAllSessions(options?: {
+    includeHidden?: boolean;
+    includeTrashed?: boolean;
+    includePurged?: boolean;
+  }): Promise<Session[]> {
+    const visibility = this.visibilitySql("s", {
+      includeHidden: options?.includeHidden ?? true,
+      includeTrashed: options?.includeTrashed ?? true,
+      includePurged: options?.includePurged ?? false,
+    });
+    const rows = this.sqlite
+      .query(
+        `SELECT s.*, p.name AS project_name, p.worktree AS project_worktree
+         FROM sessions s
+         LEFT JOIN projects p ON p.id = s.project_id
+         WHERE ${visibility}
+         ORDER BY COALESCE(s.updated_at, s.created_at, 0) DESC, s.id ASC`,
+      )
+      .all() as RawSessionJoinRow[];
+    return this.decorateSessions(rows.map(rawJoinRowToSession));
+  }
+
+
   async listSessions(projectId?: string): Promise<Session[]> {
     const whereSql = projectId !== undefined ? "s.project_id = ?" : "1 = 1";
     const params = projectId !== undefined ? [projectId] : [];

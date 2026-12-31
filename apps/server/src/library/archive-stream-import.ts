@@ -19,6 +19,7 @@ import type {
   CanonicalMessage,
   CanonicalProject,
   CanonicalSession,
+  JsonObject,
   LibraryPackRecord,
   MbsksaccContainer,
   ValidationIssue,
@@ -32,6 +33,7 @@ import {
 } from "../export/streaming-validation";
 import { resolveValidationMode } from "../export/validation";
 import type { LibraryStore } from "../core/ports";
+import { MAX_USER_STATE_BYTES, USER_STATE_ENTRY_PATH } from "./user-state";
 
 export type ArchiveStreamImportOptions = {
   validationMode?: "tolerant" | "strict";
@@ -93,6 +95,34 @@ async function streamEntryToTempFileWithHash(
     closeSync(fd);
   }
   return { sha256: hash.digest("hex"), size };
+}
+
+async function readEntryCapped(
+  chunks: AsyncIterable<Uint8Array>,
+  maxBytes: number,
+): Promise<{ data: Uint8Array | null; truncated: boolean }> {
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  let truncated = false;
+  for await (const chunk of chunks) {
+    if (!chunk.byteLength) continue;
+    if (total + chunk.byteLength > maxBytes) {
+      truncated = true;
+      // Keep draining so the archive iterator can advance safely.
+      continue;
+    }
+    if (truncated) continue;
+    parts.push(chunk);
+    total += chunk.byteLength;
+  }
+  if (truncated) return { data: null, truncated: true };
+  const data = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    data.set(part, offset);
+    offset += part.byteLength;
+  }
+  return { data, truncated: false };
 }
 
 export async function importStreamingArchivePath(
@@ -200,6 +230,7 @@ export async function importStreamingArchivePath(
     let importedMessages = 0;
     let importedEvents = 0;
     let importedAssets = 0;
+    let userStateDoc: JsonObject | null = null;
     const failed: Array<{ sessionId: string; error: string }> = [];
     const assetTempCounter = { value: 0 };
 
@@ -332,6 +363,42 @@ export async function importStreamingArchivePath(
         }
         continue;
       }
+      if (entryPath === USER_STATE_ENTRY_PATH) {
+        const read = await readEntryCapped(entry.stream, MAX_USER_STATE_BYTES);
+        if (read.truncated || !read.data) {
+          warnings.push(
+            issue(
+              "warning",
+              "user_state_too_large",
+              `Skipped ${USER_STATE_ENTRY_PATH}: exceeds ${MAX_USER_STATE_BYTES} bytes`,
+              { entry: entryPath },
+            ),
+          );
+          continue;
+        }
+        try {
+          const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(read.data)) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            userStateDoc = parsed as JsonObject;
+          } else {
+            warnings.push(
+              issue("warning", "invalid_user_state", "Skipped user-state.json: not a JSON object", {
+                entry: entryPath,
+              }),
+            );
+          }
+        } catch (error) {
+          warnings.push(
+            issue(
+              "warning",
+              "invalid_user_state",
+              `Skipped malformed user-state.json: ${error instanceof Error ? error.message : String(error)}`,
+              { entry: entryPath },
+            ),
+          );
+        }
+        continue;
+      }
       // Unknown entries are ignored, matching tolerant archive import behavior.
       for await (const _chunk of entry.stream) {
         // drain
@@ -379,6 +446,48 @@ export async function importStreamingArchivePath(
     checkCount("Event count", manifest.counts.events, importedEvents);
     checkCount("Asset count", manifest.counts.assets, importedAssets);
 
+    let userStateSummary: JsonObject | null = null;
+    if (userStateDoc && library.restoreUserState) {
+      try {
+        const restored = await library.restoreUserState(userStateDoc);
+        for (const skipped of restored.skippedSessions) {
+          warnings.push(
+            issue(
+              "warning",
+              "user_state_missing_session",
+              `Skipped user state for missing session: ${skipped}`,
+              { sessionId: skipped },
+            ),
+          );
+        }
+        for (const warning of restored.warnings) {
+          warnings.push(issue("warning", "user_state_warning", warning));
+        }
+        userStateSummary = {
+          tags: restored.tags,
+          sessionTags: restored.sessionTags,
+          sessions: restored.sessions,
+          archiveMarks: restored.archiveMarks,
+          savedLists: restored.savedLists,
+          savedListItems: restored.savedListItems,
+          smartLists: restored.smartLists,
+          preferences: restored.preferences,
+          ...(restored.skippedSessions.length
+            ? { skippedSessions: restored.skippedSessions }
+            : {}),
+        };
+      } catch (error) {
+        warnings.push(
+          issue(
+            "warning",
+            "user_state_restore_failed",
+            `Failed to restore user-state.json: ${error instanceof Error ? error.message : String(error)}`,
+            { entry: USER_STATE_ENTRY_PATH },
+          ),
+        );
+      }
+    }
+
     await library.finalizeImport!(importId, {
       status: failed.length === 0 ? "completed" : importedSessions > 0 ? "partial" : "failed",
       importedCount: importedSessions,
@@ -391,6 +500,7 @@ export async function importStreamingArchivePath(
         messages: importedMessages,
         events: importedEvents,
         assets: importedAssets,
+        ...(userStateSummary ? { userState: userStateSummary } : {}),
         ...(failed.length ? { failed } : {}),
         ...(warnings.length ? { warnings: warnings.map((w) => w.message) } : {}),
       },

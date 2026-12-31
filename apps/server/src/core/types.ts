@@ -841,6 +841,88 @@ export type ArchiveMark = {
   archivedAt: string;
 };
 
+export type UserStateSession = {
+  logicalSessionId: string;
+  tags: string[];
+  starred: boolean;
+  pinned: boolean;
+  hidden: boolean;
+  archived?: boolean;
+  trashed: boolean;
+  lifecycle?: SessionLifecycle;
+  note: string | null;
+  provenance: JsonObject;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type UserStateSavedListItem = {
+  id?: string;
+  kind: "chat" | "message";
+  chatId: string;
+  messageId?: string | null;
+  label: string;
+  addedAt?: string;
+};
+
+export type UserStateSavedList = {
+  id: string;
+  name: string;
+  pinned: boolean;
+  parentId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  items: UserStateSavedListItem[];
+};
+
+export type UserStateSmartList = {
+  id: string;
+  name: string;
+  pinned: boolean;
+  tokens?: JsonObject[];
+  tokensJson?: string;
+  freeText: string;
+  includeCold: boolean;
+  tagMatchMode: "all" | "any";
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type UserStateArchiveMark = {
+  kind: ArchiveMarkKind;
+  ref: string;
+  archivedAt: string;
+};
+
+export type UserStateDocument = {
+  version: 1;
+  exportedAt: string;
+  tags: LibraryTag[];
+  sessions: UserStateSession[];
+  savedLists: UserStateSavedList[];
+  smartLists: UserStateSmartList[];
+  archiveMarks: UserStateArchiveMark[];
+  preferences: JsonObject | null;
+};
+
+export type UserStateRestoreOptions = {
+  /** When true (default), missing sessions are reported and skipped. */
+  skipMissingSessions?: boolean;
+};
+
+export type UserStateRestoreResult = {
+  tags: number;
+  sessionTags: number;
+  sessions: number;
+  archiveMarks: number;
+  savedLists: number;
+  savedListItems: number;
+  smartLists: number;
+  preferences: boolean;
+  skippedSessions: string[];
+  warnings: string[];
+};
+
 export type LibraryAnalyticsModelProvider = {
   provider: string;
   messages: number;
@@ -991,6 +1073,11 @@ export type SessionStore = {
   getProject?(id: string): Promise<Project | null>;
   listProjectSessions(projectId: string, query: SessionQuery): Promise<SessionPage>;
   listSessions?(projectId?: string): Promise<Session[]>;
+  listAllSessions?(options?: {
+    includeHidden?: boolean;
+    includeTrashed?: boolean;
+    includePurged?: boolean;
+  }): Promise<Session[]>;
   searchSessions(query: SessionQuery): Promise<SessionPage>;
   getSession(sessionId: string): Promise<Session | null>;
   getTranscript(sessionId: string): Promise<Message[]>;

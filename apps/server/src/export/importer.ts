@@ -24,6 +24,7 @@ import type {
   ValidationIssue,
 } from "../core/types";
 import { extFromMime, sha256Hex } from "../core/util";
+import { MAX_USER_STATE_BYTES, USER_STATE_ENTRY_PATH } from "../library/user-state";
 import { resolveArchiveLimits, validateEntryPath, validateManifest } from "./manifest";
 import { parseProjectsJsonl, parseSessionJsonl, resolveValidationMode } from "./validation";
 import { TarXzContainerCodec } from "./tar-xz-codec";
@@ -202,7 +203,49 @@ function assembleDecodedPack(
     checkCountMismatch("Event count", manifest.counts.events, totalEvents, mode, issues);
   }
   checkCountMismatch("Asset count", manifest.counts.assets, assets.size, mode, issues);
-  return { manifest, projects, sessions, assets, rawHash, byteSize, warnings: issues };
+  let userState: JsonObject | null = null;
+  const userStateBytes = entries.get(USER_STATE_ENTRY_PATH);
+  if (userStateBytes) {
+    if (userStateBytes.byteLength > MAX_USER_STATE_BYTES) {
+      issues.push({
+        severity: "warning",
+        code: "user_state_too_large",
+        message: `Skipped ${USER_STATE_ENTRY_PATH}: exceeds ${MAX_USER_STATE_BYTES} bytes`,
+        entry: USER_STATE_ENTRY_PATH,
+      });
+    } else {
+      try {
+        const parsed = JSON.parse(utf8Decoder.decode(userStateBytes)) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          userState = parsed as JsonObject;
+        } else {
+          issues.push({
+            severity: "warning",
+            code: "invalid_user_state",
+            message: "Skipped user-state.json: not a JSON object",
+            entry: USER_STATE_ENTRY_PATH,
+          });
+        }
+      } catch (error) {
+        issues.push({
+          severity: "warning",
+          code: "invalid_user_state",
+          message: `Skipped malformed user-state.json: ${error instanceof Error ? error.message : String(error)}`,
+          entry: USER_STATE_ENTRY_PATH,
+        });
+      }
+    }
+  }
+  return {
+    manifest,
+    projects,
+    sessions,
+    assets,
+    rawHash,
+    byteSize,
+    warnings: issues,
+    ...(userState ? { userState } : {}),
+  };
 }
 
 function readDirectoryEntries(

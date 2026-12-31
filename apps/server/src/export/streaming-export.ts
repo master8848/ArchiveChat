@@ -21,6 +21,7 @@ import { encodeJsonl } from "../codecs/json";
 import { collectCanonicalSessionTree } from "./canonical";
 import { StoreError } from "../core/registry";
 import type { SessionStore } from "../core/ports";
+import { captureUserState, USER_STATE_ENTRY_PATH } from "../library/user-state";
 import type {
   CanonicalProject,
   MbsksaccManifest,
@@ -230,6 +231,21 @@ async function listRootSessionIds(
   if (options.sessionIds?.length) {
     return Array.from(new Set(options.sessionIds));
   }
+  if (store.listAllSessions) {
+    const all = await store.listAllSessions({
+      includeHidden: true,
+      includeTrashed: true,
+      includePurged: false,
+    });
+    return all
+      .filter((session) => !session.parentId)
+      .filter(
+        (session) =>
+          !options.projectIds?.length ||
+          (session.projectId && options.projectIds.includes(session.projectId)),
+      )
+      .map((session) => session.id);
+  }
   let sessions: Session[] = store.listSessions ? await store.listSessions() : [];
   if (!sessions.length && store.listProjects && store.listProjectSessions) {
     for (const project of await store.listProjects()) {
@@ -370,6 +386,16 @@ export async function exportStoreStreaming(
       encodeJsonl(sortedProjects),
       true,
     );
+    if (!options.sessionIds?.length) {
+      const userState = await captureUserState(store);
+      if (userState) {
+        await writer.addEntry(
+          USER_STATE_ENTRY_PATH,
+          new TextEncoder().encode(JSON.stringify(userState, null, 2)),
+          true,
+        );
+      }
+    }
     const manifest = buildManifest({
       profile,
       container: profile === "compact" ? "tar.xz" : "zip",

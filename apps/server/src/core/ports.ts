@@ -25,6 +25,9 @@ import type {
   Session,
   SessionStore,
   StoredAsset,
+  UserStateDocument,
+  UserStateRestoreOptions,
+  UserStateRestoreResult,
 } from "./types";
 
 export type {
@@ -80,6 +83,14 @@ export type {
   StoredAsset,
   SubagentExport,
   Transcript,
+  UserStateArchiveMark,
+  UserStateDocument,
+  UserStateRestoreOptions,
+  UserStateRestoreResult,
+  UserStateSavedList,
+  UserStateSavedListItem,
+  UserStateSession,
+  UserStateSmartList,
 } from "./types";
 
 export interface SessionIndex<TEntry = unknown> {
@@ -122,6 +133,7 @@ export type DecodedPack = {
   rawHash: string;
   byteSize: number;
   warnings?: ValidationIssue[];
+  userState?: JsonObject | null;
 };
 
 export type ImportValidationMode = "tolerant" | "strict";
@@ -188,6 +200,16 @@ export interface LibraryStore extends SessionStore {
   getSetting(key: string): Promise<string | null>;
   setSetting(key: string, value: string): Promise<void>;
   listTags?(): Promise<import("./types").LibraryTag[]>;
+  listArchiveMarks?(): Promise<import("./types").ArchiveMark[]>;
+  setArchiveMark?(
+    kind: import("./types").ArchiveMarkKind,
+    ref: string,
+    archived: boolean,
+  ): Promise<import("./types").ArchiveMark[]>;
+  restoreUserState?(
+    state: unknown,
+    options?: UserStateRestoreOptions,
+  ): Promise<UserStateRestoreResult>;
   createTag?(name: string, color?: string | null): Promise<import("./types").LibraryTag>;
   updateTag?(
     idOrName: string,

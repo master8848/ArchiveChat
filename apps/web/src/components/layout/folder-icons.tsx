@@ -1,4 +1,6 @@
-import type { CSSProperties, ReactNode } from 'react';
+import { useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { Bookmark, Folder as FolderLucide, FolderOpen } from 'lucide-react';
+import { SourceIcon } from '../ui/source-icon';
 
 export type FolderIconDef = {
   id: string;
@@ -146,14 +148,16 @@ export const FOLDER_COLORS: { id: string; label: string; value: string }[] = [
 export type FolderPref = { icon?: string; color?: string };
 
 export const FOLDER_PREF_STORAGE_KEY = 'ocv.sidebar.folderPrefs.v1';
+const FOLDER_PREFS_EVENT = 'ocv:folder-prefs-changed';
+const EMPTY_FOLDER_PREFS: Record<string, FolderPref> = {};
 
-export function loadFolderPrefs(): Record<string, FolderPref> {
+function parseFolderPrefs(raw: string | null): Record<string, FolderPref> {
+  if (!raw) return EMPTY_FOLDER_PREFS;
   try {
-    if (typeof window === 'undefined') return {};
-    const raw = window.localStorage.getItem(FOLDER_PREF_STORAGE_KEY);
-    if (!raw) return {};
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return EMPTY_FOLDER_PREFS;
+    }
     const out: Record<string, FolderPref> = {};
     for (const [key, value] of Object.entries(parsed)) {
       if (!value || typeof value !== 'object') continue;
@@ -165,17 +169,129 @@ export function loadFolderPrefs(): Record<string, FolderPref> {
     }
     return out;
   } catch {
-    return {};
+    return EMPTY_FOLDER_PREFS;
   }
 }
 
-export function saveFolderPrefs(prefs: Record<string, FolderPref>) {
+let folderPrefsRaw: string | null | undefined;
+let folderPrefsCache: Record<string, FolderPref> = EMPTY_FOLDER_PREFS;
+
+export function loadFolderPrefs(): Record<string, FolderPref> {
+  if (typeof window === 'undefined') return EMPTY_FOLDER_PREFS;
+  let raw: string | null = null;
   try {
-    if (typeof window === 'undefined') return;
-    window.localStorage.setItem(FOLDER_PREF_STORAGE_KEY, JSON.stringify(prefs));
+    raw = window.localStorage.getItem(FOLDER_PREF_STORAGE_KEY);
+  } catch {
+    return EMPTY_FOLDER_PREFS;
+  }
+  if (raw === folderPrefsRaw) return folderPrefsCache;
+  folderPrefsRaw = raw;
+  folderPrefsCache = parseFolderPrefs(raw);
+  return folderPrefsCache;
+}
+
+export function saveFolderPrefs(prefs: Record<string, FolderPref>) {
+  if (typeof window === 'undefined') return;
+  const raw = JSON.stringify(prefs);
+  try {
+    window.localStorage.setItem(FOLDER_PREF_STORAGE_KEY, raw);
   } catch {
     // Ignore storage failures (private mode, quota, etc.)
   }
+  folderPrefsRaw = raw;
+  folderPrefsCache = prefs;
+  window.dispatchEvent(new Event(FOLDER_PREFS_EVENT));
+}
+
+function subscribeFolderPrefs(onChange: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener(FOLDER_PREFS_EVENT, onChange);
+  window.addEventListener('storage', onChange);
+  return () => {
+    window.removeEventListener(FOLDER_PREFS_EVENT, onChange);
+    window.removeEventListener('storage', onChange);
+  };
+}
+
+export function useFolderPrefs(): Record<string, FolderPref> {
+  return useSyncExternalStore(subscribeFolderPrefs, loadFolderPrefs, () => EMPTY_FOLDER_PREFS);
+}
+
+const ACCENT_FALLBACK = '#3d8bff';
+const accentListeners = new Set<() => void>();
+let accentObserver: MutationObserver | null = null;
+let accentCacheKey: string | null = null;
+let accentCacheValue = ACCENT_FALLBACK;
+
+function notifyAccentChange() {
+  for (const listener of accentListeners) listener();
+}
+
+function ensureAccentObserver() {
+  if (accentObserver || typeof MutationObserver === 'undefined' || typeof document === 'undefined') {
+    return;
+  }
+  accentObserver = new MutationObserver(notifyAccentChange);
+  accentObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-accent', 'data-theme-preset', 'class', 'style'],
+  });
+}
+
+function subscribeAccent(onChange: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  ensureAccentObserver();
+  accentListeners.add(onChange);
+  return () => {
+    accentListeners.delete(onChange);
+    if (accentListeners.size === 0) {
+      accentObserver?.disconnect();
+      accentObserver = null;
+    }
+  };
+}
+
+export function readAccentColor(): string {
+  if (typeof document === 'undefined') return ACCENT_FALLBACK;
+  const root = document.documentElement;
+  const key = `${root.dataset.accent ?? ''}|${root.dataset.themePreset ?? ''}|${root.className}`;
+  if (key === accentCacheKey) return accentCacheValue;
+  accentCacheKey = key;
+  let value = ACCENT_FALLBACK;
+  try {
+    const probe = document.createElement('span');
+    probe.setAttribute('aria-hidden', 'true');
+    probe.style.cssText =
+      'position:fixed;width:0;height:0;overflow:hidden;visibility:hidden;pointer-events:none;color:var(--cv-accent)';
+    document.body.appendChild(probe);
+    const computed = getComputedStyle(probe).color;
+    probe.remove();
+    if (computed && computed !== 'rgba(0, 0, 0, 0)' && computed !== 'transparent') {
+      value = computed;
+    }
+  } catch {
+    // fall back to the default accent
+  }
+  accentCacheValue = value;
+  return value;
+}
+
+export function useAccentColor(): string {
+  return useSyncExternalStore(subscribeAccent, readAccentColor, () => ACCENT_FALLBACK);
+}
+
+export function projectFolderPrefKey(input: {
+  projectId?: string | null;
+  source: string;
+  path?: string | null;
+  name: string;
+}): string {
+  if (input.projectId) return `project:${input.projectId}`;
+  return `folder:${input.source}:${input.path ?? input.name}`;
+}
+
+export function listFolderPrefKey(listId: string): string {
+  return `list:${listId}`;
 }
 
 export function folderBasename(name: string): string {
@@ -208,10 +324,48 @@ export function FolderIcon({
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
+      data-folder-icon={def?.id ?? 'folder'}
       className={className}
       style={style}
     >
       {body}
     </svg>
   );
+}
+
+export function FolderGlyph({
+  source,
+  prefKey,
+  prefs,
+  fallback = 'folder-open',
+  className = 'h-4 w-4 shrink-0',
+  style,
+}: {
+  source?: string | null;
+  prefKey?: string;
+  prefs?: Record<string, FolderPref>;
+  fallback?: 'folder' | 'folder-open' | 'bookmark';
+  className?: string;
+  style?: CSSProperties;
+}) {
+  const storedPrefs = useFolderPrefs();
+  const resolvedPrefs = prefs ?? storedPrefs;
+  const pref = prefKey ? resolvedPrefs[prefKey] : undefined;
+  if (source) {
+    return <SourceIcon source={source} className={className} />;
+  }
+  if (pref?.icon) {
+    return <FolderIcon name={pref.icon} className={className} style={style} />;
+  }
+  const iconStyle: CSSProperties = {
+    color: pref?.color || 'var(--cv-accent)',
+    ...style,
+  };
+  if (fallback === 'bookmark') {
+    return <Bookmark className={className} style={iconStyle} aria-hidden="true" />;
+  }
+  if (fallback === 'folder') {
+    return <FolderLucide className={className} style={iconStyle} aria-hidden="true" />;
+  }
+  return <FolderOpen className={className} style={iconStyle} aria-hidden="true" />;
 }

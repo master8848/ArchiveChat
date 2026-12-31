@@ -36,6 +36,7 @@ import {
   type BrowserViewMode,
   type ContextMenuState,
 } from '../browser/BrowserChrome';
+import { FolderGlyph, listFolderPrefKey } from '../layout/folder-icons';
 import { EmptyState } from '../ui/Primitives';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -525,6 +526,10 @@ export function ListsScreen({
       itemCount={folder.itemCount}
       sizeLabel={folder.sizeBytes > 0 ? formatBytes(folder.sizeBytes) : undefined}
       subtitle={folder.subtitle}
+      prefKey={listFolderPrefKey(folder.list.list_id)}
+      previewItems={folder.list.items
+        .slice(0, 6)
+        .map((item) => item.label || item.chat_id)}
       selected={false}
       onSelect={() => {}}
       showCheckbox={false}
@@ -548,11 +553,11 @@ export function ListsScreen({
         onClick={() => openFolder(folder)}
         className="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer"
       >
-        {folder.pinned ? (
-          <Pin className="h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
-        ) : (
-          <FolderOpen className="h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
-        )}
+        <FolderGlyph
+          prefKey={listFolderPrefKey(folder.list.list_id)}
+          fallback={folder.pinned ? 'bookmark' : 'folder-open'}
+          className="h-4 w-4 shrink-0"
+        />
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--cv-ink)]">
           {folder.name}
         </span>
@@ -807,7 +812,11 @@ export function ListsScreen({
                       >
                         <TableCell className="px-3 py-2">
                           <span className="inline-flex items-center gap-2 font-medium text-[var(--cv-ink)]">
-                            <FolderOpen className="h-4 w-4 text-[var(--cv-accent)]" />
+                            <FolderGlyph
+                              prefKey={listFolderPrefKey(folder.list.list_id)}
+                              fallback={folder.pinned ? 'bookmark' : 'folder-open'}
+                              className="h-4 w-4 shrink-0"
+                            />
                             {folder.name}
                           </span>
                         </TableCell>
@@ -918,11 +927,11 @@ export function ListsScreen({
                             onClick={() => toggleTreeFolder(folder)}
                             className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
                           >
-                            {folder.pinned ? (
-                              <Pin className="h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
-                            ) : (
-                              <FolderOpen className="h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
-                            )}
+                            <FolderGlyph
+                              prefKey={listFolderPrefKey(folder.list.list_id)}
+                              fallback={folder.pinned ? 'bookmark' : 'folder-open'}
+                              className="h-4 w-4 shrink-0"
+                            />
                             <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--cv-ink)]">
                               {folder.name}
                             </span>

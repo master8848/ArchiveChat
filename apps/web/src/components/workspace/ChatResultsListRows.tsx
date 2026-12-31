@@ -36,7 +36,6 @@ import {
   EyeOff,
   Folder,
   FolderInput,
-  FolderOpen,
   FolderPlus,
   Info,
   MoreHorizontal,
@@ -112,7 +111,28 @@ import {
   type BrowserViewMode,
   type ContextMenuState,
 } from '../browser/BrowserChrome';
+import { FolderGlyph, projectFolderPrefKey } from '../layout/folder-icons';
 import type { RemoteSearch, WorkspaceResultRow } from './types';
+
+function folderGlyphFor(folder: FolderNode) {
+  return (
+    <FolderGlyph
+      source={folder.level === 'provider' ? folder.source : undefined}
+      prefKey={
+        folder.level === 'project'
+          ? projectFolderPrefKey({
+              projectId: folder.projectId,
+              source: folder.source,
+              path: folder.workspacePath,
+              name: folder.name,
+            })
+          : undefined
+      }
+      fallback="folder-open"
+      className="h-4 w-4 shrink-0 text-[var(--cv-accent)]"
+    />
+  );
+}
 
 export interface ChatResultsListProps {
   chats: Chat[];
@@ -544,11 +564,7 @@ export function FolderListRow({
         onClick={onOpen}
         className="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer"
       >
-        {folder.level === 'provider' ? (
-          <SourceIcon source={folder.source} className="h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
-        ) : (
-          <FolderOpen className="h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
-        )}
+        {folderGlyphFor(folder)}
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--cv-ink)]">
           {folder.name}
         </span>
@@ -714,11 +730,7 @@ export function BrowserTable({
                   </TableCell>
                   <TableCell className="px-3 py-2">
                     <span className="inline-flex min-w-0 items-center gap-2 font-medium text-[var(--cv-ink)]">
-                      {folder.level === 'provider' ? (
-                        <SourceIcon source={folder.source} className="h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
-                      ) : (
-                        <FolderOpen className="h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
-                      )}
+                      {folderGlyphFor(folder)}
                       <span className="truncate">{folder.name}</span>
                     </span>
                   </TableCell>
@@ -982,11 +994,7 @@ export function BrowserTree({
                   onClick={() => onToggleExpand(folder)}
                   className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
                 >
-                  {folder.level === 'provider' ? (
-                    <SourceIcon source={folder.source} className="h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
-                  ) : (
-                    <FolderOpen className="h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
-                  )}
+                  {folderGlyphFor(folder)}
                   <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--cv-ink)]">
                     {folder.name}
                   </span>

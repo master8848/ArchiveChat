@@ -117,6 +117,16 @@ beforeEach(() => {
 });
 
 describe('lists folder browser', () => {
+  test('uses shared folder icon and color prefs in list folders', () => {
+    window.localStorage.setItem(
+      'ocv.sidebar.folderPrefs.v1',
+      JSON.stringify({ 'list:reading': { icon: 'heart', color: '#22c55e' } }),
+    );
+    renderLists();
+    const card = screen.getByTestId('list-folder-list:reading');
+    expect(card.querySelector('[data-folder-icon="heart"]')).toBeTruthy();
+  });
+
   test('shows only manual list folders and ignores smart lists', () => {
     renderLists();
     expect(screen.getByText('Reading')).toBeTruthy();

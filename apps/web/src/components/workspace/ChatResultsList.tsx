@@ -112,6 +112,7 @@ import {
   type BrowserViewMode,
   type ContextMenuState,
 } from '../browser/BrowserChrome';
+import { projectFolderPrefKey } from '../layout/folder-icons';
 import type { RemoteSearch, WorkspaceResultRow } from './types';
 import type { ChatResultsListProps } from './ChatResultsListRows';
 import {
@@ -815,6 +816,19 @@ export function ChatResultsList({
 
   const renderFolderGridCard = (folder: FolderNode) => {
     const state = folderSelectionState(folder);
+    const prefKey =
+      folder.level === 'project'
+        ? projectFolderPrefKey({
+            projectId: folder.projectId,
+            source: folder.source,
+            path: folder.workspacePath,
+            name: folder.name,
+          })
+        : undefined;
+    const previewItems =
+      folder.children.length > 0
+        ? folder.children.slice(0, 6).map((child) => child.name)
+        : folder.rows.slice(0, 6).map((row) => row.chat.title);
     return (
       <FolderCard
         key={folder.key}
@@ -822,6 +836,8 @@ export function ChatResultsList({
         name={folder.name}
         itemCount={folder.itemCount}
         sizeLabel={folder.sizeBytes > 0 ? formatBytes(folder.sizeBytes) : undefined}
+        prefKey={prefKey}
+        previewItems={previewItems}
         subtitle={
           folder.level === 'project'
             ? SOURCE_LABELS[folder.source]

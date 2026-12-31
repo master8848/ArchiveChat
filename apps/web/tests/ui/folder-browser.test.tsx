@@ -185,6 +185,27 @@ function renderControlledBrowser() {
 }
 
 describe('folder browser view', () => {
+  test('uses the provider icon as the animated folder logo', () => {
+    renderBrowser();
+    const card = screen.getByTestId('folder-card-provider:claude_code');
+    expect(card.querySelector('.folder-logo-badge [data-source-icon="claude_code"]')).toBeTruthy();
+  });
+
+  test('applies sidebar folder icon and color prefs in search card and rows', () => {
+    window.localStorage.setItem(
+      'ocv.sidebar.folderPrefs.v1',
+      JSON.stringify({ 'folder:claude_code:Alpha': { icon: 'star', color: '#ef4444' } }),
+    );
+    renderBrowser();
+    fireEvent.click(screen.getByText('Claude Code'));
+    const card = screen.getByTestId('folder-card-project:claude_code:Alpha');
+    expect(card.querySelector('[data-folder-icon="star"]')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    const row = screen.getByTestId('folder-row-project:claude_code:Alpha');
+    expect(row.querySelector('[data-folder-icon="star"]')).toBeTruthy();
+  });
+
   test('drills provider folder to project folder to chats', () => {
     renderBrowser();
     expect(screen.getByText('Claude Code')).toBeTruthy();

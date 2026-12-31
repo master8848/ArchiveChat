@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -10,7 +11,6 @@ import {
   Check,
   ChevronRight,
   FolderTree,
-  FolderOpen,
   Grid3X3,
   GripVertical,
   List,
@@ -24,6 +24,8 @@ import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import { Tooltip, TooltipContent, TooltipHint, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
+import Folder from '../ui/folder/Folder';
+import { FolderIcon, useAccentColor, useFolderPrefs } from '../layout/folder-icons';
 
 export type BrowserViewMode = 'grid' | 'list' | 'table' | 'tree';
 
@@ -675,6 +677,8 @@ export function FolderCard({
   onContextMenu,
   icon,
   accentColor,
+  prefKey,
+  previewItems,
   testId,
   showCheckbox = true,
 }: {
@@ -690,11 +694,38 @@ export function FolderCard({
   onContextMenu?: (event: ReactMouseEvent) => void;
   icon?: ReactNode;
   accentColor?: string;
+  prefKey?: string;
+  previewItems?: string[];
   testId?: string;
   showCheckbox?: boolean;
 }) {
   const shiftKeyRef = useRef(false);
   const checkboxVisible = selectionActive || selected || Boolean(indeterminate);
+  const folderPrefs = useFolderPrefs();
+  const accent = useAccentColor();
+  const pref = prefKey ? folderPrefs[prefKey] : undefined;
+  const folderColor = pref?.color || accentColor || accent;
+  const logo = pref?.icon ? (
+    <FolderIcon name={pref.icon} className="h-6 w-6" />
+  ) : (
+    icon ?? <FolderIcon name="folder-open" className="h-6 w-6" />
+  );
+  const previewCount = Math.max(1, Math.min(6, previewItems?.length ?? 3));
+  const items = useMemo(
+    () =>
+      Array.from({ length: previewCount }, (_, index) => (
+        <div key={index} className="folder-doc" aria-hidden="true">
+          <span className="folder-doc-heading" />
+          <span className="folder-doc-line" style={{ width: '92%' }} />
+          <span className="folder-doc-line" style={{ width: '84%' }} />
+          <span className="folder-doc-line" style={{ width: '88%' }} />
+          <span className="folder-doc-block" />
+          <span className="folder-doc-line" style={{ width: '80%' }} />
+          <span className="folder-doc-line" style={{ width: '62%' }} />
+        </div>
+      )),
+    [previewCount],
+  );
   return (
     <div
       role="listitem"
@@ -707,7 +738,7 @@ export function FolderCard({
             }
           : undefined
       }
-      className={`group relative flex h-[164px] flex-col rounded-xl border bg-[var(--cv-surface)] transition-colors ${
+      className={`group relative flex h-[206px] flex-col rounded-xl border bg-[var(--cv-surface)] transition-colors ${
         selected
           ? 'border-[var(--cv-accent)]/55 bg-[var(--cv-accent-container)]/30'
           : 'border-[var(--cv-border)] hover:border-[var(--cv-border-strong)] hover:bg-[var(--cv-surface-tonal)]/35'
@@ -716,7 +747,7 @@ export function FolderCard({
       {showCheckbox && (
         <TooltipHint content={selected ? 'Deselect folder' : 'Select all in folder'}>
         <div
-          className={`absolute right-2 top-2 z-10 flex h-5 w-5 cursor-pointer items-center justify-center transition-opacity ${
+          className={`absolute right-2 top-2 z-20 flex h-5 w-5 cursor-pointer items-center justify-center transition-opacity ${
             checkboxVisible
               ? 'opacity-100'
               : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100'
@@ -739,52 +770,62 @@ export function FolderCard({
         </div>
         </TooltipHint>
       )}
+      <div
+        className="flex min-h-0 flex-1 cursor-pointer items-center justify-center px-2 pt-5"
+        onClick={(event) => {
+          if ((event.target as HTMLElement).closest('[role="button"]')) return;
+          onOpen();
+        }}
+      >
+        <Folder
+          items={items}
+          color={folderColor}
+          logo={logo}
+          ariaLabel={`Open folder ${name}`}
+          mode="flap"
+          variant="solid"
+          layout="spread"
+          size={0.64}
+          openOn="hover"
+          draggable={false}
+          zoomOnClick={false}
+          peek
+          intro
+          tilt={0.35}
+          bounce={0.35}
+          speed={1}
+          closeOnOutsideClick={false}
+          onActivate={onOpen}
+        />
+      </div>
       <button
         type="button"
         onClick={onOpen}
-        onContextMenu={
-          onContextMenu
-            ? (event) => {
-                event.preventDefault();
-                onContextMenu(event);
-              }
-            : undefined
-        }
-        className="flex min-h-0 flex-1 flex-col justify-between rounded-xl p-3.5 text-left cursor-pointer"
+        className="flex min-w-0 flex-col px-3.5 pb-3 pt-1 text-left cursor-pointer"
       >
-        <div className="relative flex h-[86px] items-center justify-center overflow-hidden rounded-lg bg-[var(--cv-surface-tonal)]/55">
-          <div
-            className="relative z-10 flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--cv-surface)] text-[var(--cv-accent)]"
-            style={accentColor ? { color: accentColor } : undefined}
-          >
-            {icon ?? <FolderOpen className="h-6 w-6" />}
-          </div>
+        <TooltipHint content={name}>
+        <div className="truncate text-[13px] font-semibold text-[var(--cv-ink)]">
+          {name}
         </div>
-        <div className="mt-2.5 min-w-0">
-          <TooltipHint content={name}>
-          <div className="truncate text-[13px] font-semibold text-[var(--cv-ink)]">
-            {name}
-          </div>
-          </TooltipHint>
-          <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] tabular-nums text-[var(--cv-ink-subtle)]">
-            <span>
-              {itemCount} {itemCount === 1 ? 'item' : 'items'}
-            </span>
-            {sizeLabel && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono">{sizeLabel}</span>
-              </>
-            )}
-          </div>
-          {subtitle && (
-            <TooltipHint content={subtitle}>
-            <div className="mt-0.5 truncate text-[10px] text-[var(--cv-ink-subtle)]">
-              {subtitle}
-            </div>
-            </TooltipHint>
+        </TooltipHint>
+        <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] tabular-nums text-[var(--cv-ink-subtle)]">
+          <span>
+            {itemCount} {itemCount === 1 ? 'item' : 'items'}
+          </span>
+          {sizeLabel && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono">{sizeLabel}</span>
+            </>
           )}
         </div>
+        {subtitle && (
+          <TooltipHint content={subtitle}>
+          <div className="mt-0.5 truncate text-[10px] text-[var(--cv-ink-subtle)]">
+            {subtitle}
+          </div>
+          </TooltipHint>
+        )}
       </button>
     </div>
   );

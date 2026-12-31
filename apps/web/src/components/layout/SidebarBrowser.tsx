@@ -68,7 +68,6 @@ import {
   SidebarSeparator,
   useSidebar,
 } from '../ui/sidebar';
-import { TooltipHint } from '../ui/tooltip';
 
 export interface FolderCleanupScope {
   source?: SourcePlatform;
@@ -127,7 +126,6 @@ function SectionActionsMenu({
     'h-auto w-full justify-start gap-2 whitespace-normal rounded-lg px-2.5 py-1.5 text-left text-xs font-normal leading-snug text-foreground hover:bg-sidebar-accent';
   return (
     <div className="flex shrink-0 items-center gap-0.5">
-      <TooltipHint content="Collapse all">
       <Button
         type="button"
         variant="ghost"
@@ -142,9 +140,7 @@ function SectionActionsMenu({
       >
         <ChevronsDownUp className="h-3.5 w-3.5" />
       </Button>
-      </TooltipHint>
       <Popover open={open} onOpenChange={setOpen}>
-        <TooltipHint content="Section actions">
         <PopoverTrigger
           render={
             <Button
@@ -161,7 +157,6 @@ function SectionActionsMenu({
         >
           <MoreHorizontal className="h-3.5 w-3.5" />
         </PopoverTrigger>
-        </TooltipHint>
         <PopoverContent
           role="menu"
           align="end"
@@ -819,7 +814,6 @@ export function SidebarBrowser({
               <span className="truncate">{chat.title}</span>
             </Button>
             {hasChatActions && (
-              <TooltipHint content="Chat actions">
               <Button
                 type="button"
                 variant="ghost"
@@ -845,7 +839,6 @@ export function SidebarBrowser({
               >
                 <MoreHorizontal className="h-3.5 w-3.5" />
               </Button>
-              </TooltipHint>
             )}
           </>
         )}
@@ -901,7 +894,6 @@ export function SidebarBrowser({
           }
         }}
       >
-        <TooltipHint content="Folder actions">
         <PopoverTrigger
           render={
             <Button
@@ -920,7 +912,6 @@ export function SidebarBrowser({
         >
           <MoreHorizontal className="h-3.5 w-3.5" />
         </PopoverTrigger>
-        </TooltipHint>
         <PopoverContent
           role="menu"
           align="start"
@@ -935,13 +926,11 @@ export function SidebarBrowser({
                     <div className="text-xs font-medium text-foreground">
                       Change icon &amp; color
                     </div>
-                    <TooltipHint content={folderPath ?? scope.label}>
                     <div
                       className="break-all text-[10px] leading-snug text-muted-foreground"
                     >
                       {folderPath ?? scope.label}
                     </div>
-                    </TooltipHint>
                   </div>
                   <Button
                     type="button"
@@ -962,7 +951,6 @@ export function SidebarBrowser({
                     {FOLDER_ICON_DEFS.map((iconDef) => {
                       const selected = (pref?.icon ?? 'folder') === iconDef.id;
                       return (
-                        <TooltipHint key={iconDef.id} content={iconDef.label}>
                         <button
                           key={iconDef.id}
                           type="button"
@@ -977,7 +965,6 @@ export function SidebarBrowser({
                         >
                           <FolderIcon name={iconDef.id} className="h-4 w-4" />
                         </button>
-                        </TooltipHint>
                       );
                     })}
                   </div>
@@ -991,7 +978,6 @@ export function SidebarBrowser({
                     {FOLDER_COLORS.map((color) => {
                       const selected = (pref?.color ?? '') === color.value;
                       return (
-                        <TooltipHint key={color.id} content={color.label}>
                         <button
                           key={color.id}
                           type="button"
@@ -1007,7 +993,6 @@ export function SidebarBrowser({
                             <span className="block h-full w-full rounded-full bg-muted-foreground/20" />
                           )}
                         </button>
-                        </TooltipHint>
                       );
                     })}
                   </div>
@@ -1042,22 +1027,18 @@ export function SidebarBrowser({
                 >
                   <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
                     {headingIcon}
-                    <TooltipHint content={scope.project ? scope.label : undefined}>
                     <span
                       className="truncate"
                     >
                       {headingLabel}
                     </span>
-                    </TooltipHint>
                   </div>
                   {detailPath && (
-                    <TooltipHint content={detailPath}>
                     <div
                       className="mt-0.5 break-all text-[10px] leading-snug text-muted-foreground"
                     >
                       {detailPath}
                     </div>
-                    </TooltipHint>
                   )}
                 </div>
             {onRename && (
@@ -1300,7 +1281,6 @@ export function SidebarBrowser({
           />
         ) : (
           <div className="group/folder flex items-center justify-between gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-foreground">
-            <TooltipHint content="Project">
             <Button
               type="button"
               variant="ghost"
@@ -1331,7 +1311,6 @@ export function SidebarBrowser({
               )}
               <span className="truncate font-medium">{displayName}</span>
             </Button>
-            </TooltipHint>
             {renderCountSlot(
               countProjectChats(proj),
               openFolderMenu === projKey,
@@ -1544,7 +1523,6 @@ export function SidebarBrowser({
             >
               ChatVault
             </Button>
-            <TooltipHint content={collapseLabel}>
             <Button
               type="button"
               variant="ghost"
@@ -1559,7 +1537,6 @@ export function SidebarBrowser({
                 <PanelRight className="h-3.5 w-3.5" />
               )}
             </Button>
-            </TooltipHint>
           </SidebarHeader>
 
       {/* VS Code-style Ribbon Tab Bar */}
@@ -1574,11 +1551,6 @@ export function SidebarBrowser({
           const isSelected = item.id === activeRibbonId;
 
           return (
-            <TooltipHint
-              key={item.id}
-              content={item.title}
-              side="bottom"
-            >
               <Button
                 type="button"
                 variant="ghost"
@@ -1607,7 +1579,6 @@ export function SidebarBrowser({
                   />
                 )}
               </Button>
-            </TooltipHint>
           );
         })}
         </nav>
@@ -1646,7 +1617,6 @@ export function SidebarBrowser({
                         ? 'archive'
                         : source.vendor ?? '';
                   return (
-                    <TooltipHint key={source.id} content={source.path ?? label}>
                     <Button
                       key={source.id}
                       type="button"
@@ -1671,7 +1641,6 @@ export function SidebarBrowser({
                         {source.available === false ? 'offline' : active ? visibleChats.length : kindLabel}
                       </span>
                     </Button>
-                    </TooltipHint>
                   );
                 })}
               </div>
@@ -1802,7 +1771,6 @@ export function SidebarBrowser({
                         <span className="truncate font-mono">{group.tag}</span>
                       </Button>
                       <div className="flex items-center gap-1">
-                        <TooltipHint content={`Filter chats by #${group.tag}`}>
                         <Button
                           type="button"
                           variant="ghost"
@@ -1812,7 +1780,6 @@ export function SidebarBrowser({
                         >
                           Filter
                         </Button>
-                        </TooltipHint>
                         {renderCountSlot(
                           group.chats.length,
                           openFolderMenu === tagKey,
@@ -1968,7 +1935,6 @@ export function SidebarBrowser({
           <Settings className="h-4 w-4" />
           <span>Settings</span>
         </Button>
-        <TooltipHint content="Command palette (⌘K)">
         <Button
           type="button"
           variant="outline"
@@ -1981,7 +1947,6 @@ export function SidebarBrowser({
           <Command className="h-3 w-3" />
           <span>K</span>
         </Button>
-        </TooltipHint>
       </SidebarFooter>
         </>
       )}

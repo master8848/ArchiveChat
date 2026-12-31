@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SidebarBrowser } from "@/components/layout/SidebarBrowser";
 import { SidebarProvider } from "@/components/ui/sidebar";
-import type { Project } from "@/types";
+import type { Project, SourceRegistration } from "@/types";
 import type { Chat, RailSide, SavedList, ScreenId, SidebarTabId, SmartList } from "@/types/vault";
 
 const chat: Chat = {
@@ -34,6 +34,8 @@ function renderSidebar({
   onCreateProject = () => {},
   projects: projectsOverride,
   chats: chatsOverride,
+  sources,
+  onSwitchSource,
   onMoveChatToProject = () => {},
   onDeleteFolder = () => {},
 }: {
@@ -44,6 +46,8 @@ function renderSidebar({
   sidebarTab?: SidebarTabId;
   projects?: Project[];
   chats?: Chat[];
+  sources?: SourceRegistration[];
+  onSwitchSource?: (sourceId: string) => void;
   onMoveChatToProject?: (
     chatId: string,
     targetProject: string,
@@ -103,6 +107,8 @@ function renderSidebar({
         onDeleteFolder={onDeleteFolder}
         onCreateProject={onCreateProject}
         projects={projects}
+        sources={sources}
+        onSwitchSource={onSwitchSource}
       />
     </SidebarProvider>,
   );
@@ -342,5 +348,31 @@ describe("shadcn Sidebar integration", () => {
       "child-1",
       "/tmp/legacy-chats",
     );
+  });
+
+  test("does not show the App Library source row in the sidebar", () => {
+    renderSidebar({
+      drawerExpanded: true,
+      sources: [
+        {
+          id: "library",
+          vendor: "library",
+          label: "App Library",
+          kind: "library",
+          available: true,
+        },
+        {
+          id: "opencode-v2",
+          vendor: "opencode-v2",
+          label: "OpenCode (v2)",
+          kind: "sqlite",
+          available: true,
+        },
+      ],
+      onSwitchSource: () => {},
+    });
+
+    expect(screen.queryByTestId("source-switcher")).toBeNull();
+    expect(screen.queryByText("App Library")).toBeNull();
   });
 });

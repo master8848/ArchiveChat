@@ -936,6 +936,8 @@ export function SidebarBrowser({
     });
   };
 
+  const railShiftClass = railSide === 'right' ? 'translate-x-2' : '-translate-x-2';
+
   return (
     <Sidebar
       side={railSide}
@@ -944,7 +946,19 @@ export function SidebarBrowser({
       data-testid={showExpanded ? 'sidebar-browser' : 'sidebar-rail'}
       className="border-sidebar-divider"
     >
-      {!showExpanded ? (
+      <div className="relative size-full min-h-0 overflow-hidden">
+      {!isMobile && (
+        <div
+          aria-hidden={showExpanded}
+          inert={showExpanded}
+          className={`absolute inset-y-0 flex w-(--sidebar-width-icon) flex-col items-center transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none ${
+            railSide === 'right' ? 'right-0' : 'left-0'
+          } ${
+            showExpanded
+              ? `pointer-events-none opacity-0 ${railShiftClass}`
+              : 'translate-x-0 opacity-100'
+          }`}
+        >
         <>
           <SidebarHeader className="items-center gap-1.5 p-2">
             <SidebarMenu className="items-center gap-1">
@@ -1015,7 +1029,20 @@ export function SidebarBrowser({
             </SidebarMenu>
           </SidebarFooter>
         </>
-      ) : (
+        </div>
+      )}
+
+      <div
+        aria-hidden={!showExpanded}
+        inert={!showExpanded}
+        className={`absolute inset-y-0 flex w-(--sidebar-width) min-h-0 flex-col transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none ${
+          railSide === 'right' ? 'right-0' : 'left-0'
+        } ${
+          showExpanded
+            ? 'translate-x-0 opacity-100'
+            : `pointer-events-none opacity-0 ${railShiftClass}`
+        }`}
+      >
         <>
           {/* Top Bar: Clean wordmark + collapse */}
           <SidebarHeader className="flex h-12 shrink-0 flex-row items-center justify-between gap-2 px-3.5 py-0">
@@ -1352,7 +1379,8 @@ export function SidebarBrowser({
         </Button>
       </SidebarFooter>
         </>
-      )}
+      </div>
+      </div>
 
       {chatMenu && chatMenuChat && (
         <ChatActionMenu

@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from 'bun:test';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   WorkspaceTabBar,
@@ -303,5 +303,136 @@ describe('workspace tab scroll animation math', () => {
     expect(resolveWorkspaceTabScrollDuration(100)).toBe(200);
     expect(resolveWorkspaceTabScrollDuration(2000)).toBe(420);
     expect(resolveWorkspaceTabScrollDuration(-100)).toBe(200);
+  });
+
+  test('animates the tab strip over multiple frames', async () => {
+    const manyTabs: WorkspaceTab[] = Array.from({ length: 8 }, (_, index) => ({
+      chatId: `c${index + 1}`,
+      title: `Chat ${index + 1}`,
+      source: 'claude_code',
+    }));
+    const tabWidth = 200;
+    const viewportWidth = 600;
+    const originalRaf = window.requestAnimationFrame;
+    const originalCancelRaf = window.cancelAnimationFrame;
+    const originalNow = performance.now;
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 1;
+    let now = 1000;
+    let scrollLeft = 0;
+
+    window.requestAnimationFrame = (callback) => {
+      const id = nextFrameId++;
+      frames.set(id, callback);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      frames.delete(id);
+    };
+    Object.defineProperty(performance, 'now', {
+      configurable: true,
+      value: () => now,
+    });
+
+    try {
+      const view = render(
+        <WorkspaceTabBar
+          tabs={manyTabs}
+          activeChatId="c1"
+          onActivate={() => {}}
+          onClose={() => {}}
+        />,
+      );
+      const list = screen.getByRole('tablist', { name: 'Workspace tabs' });
+      Object.defineProperty(list, 'clientWidth', {
+        configurable: true,
+        get: () => viewportWidth,
+      });
+      Object.defineProperty(list, 'scrollWidth', {
+        configurable: true,
+        get: () => manyTabs.length * tabWidth,
+      });
+      Object.defineProperty(list, 'scrollLeft', {
+        configurable: true,
+        get: () => scrollLeft,
+        set: (value: number) => {
+          scrollLeft = value;
+        },
+      });
+      Object.defineProperty(list, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => ({
+          top: 0,
+          left: 0,
+          right: viewportWidth,
+          bottom: 48,
+          width: viewportWidth,
+          height: 48,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }),
+      });
+      const tabElements = Array.from(
+        list.querySelectorAll<HTMLElement>('[data-workspace-tab-id]'),
+      );
+      tabElements.forEach((element, index) => {
+        Object.defineProperty(element, 'getBoundingClientRect', {
+          configurable: true,
+          value: () => {
+            const left = index * tabWidth - scrollLeft;
+            return {
+              top: 0,
+              left,
+              right: left + tabWidth,
+              bottom: 48,
+              width: tabWidth,
+              height: 48,
+              x: left,
+              y: 0,
+              toJSON: () => ({}),
+            };
+          },
+        });
+      });
+
+      view.rerender(
+        <WorkspaceTabBar
+          tabs={manyTabs}
+          activeChatId="c4"
+          onActivate={() => {}}
+          onClose={() => {}}
+        />,
+      );
+
+      expect(scrollLeft).toBe(0);
+      expect(frames.size).toBe(1);
+
+      await act(async () => {
+        now += 90;
+        const callbacks = [...frames.values()];
+        frames.clear();
+        for (const callback of callbacks) callback(now);
+      });
+      expect(scrollLeft).toBeGreaterThan(0);
+      expect(scrollLeft).toBeLessThan(400);
+      expect(frames.size).toBe(1);
+
+      await act(async () => {
+        now += 500;
+        const callbacks = [...frames.values()];
+        frames.clear();
+        for (const callback of callbacks) callback(now);
+      });
+      expect(scrollLeft).toBe(400);
+      expect(frames.size).toBe(0);
+    } finally {
+      window.requestAnimationFrame = originalRaf;
+      window.cancelAnimationFrame = originalCancelRaf;
+      Object.defineProperty(performance, 'now', {
+        configurable: true,
+        value: originalNow,
+      });
+    }
   });
 });

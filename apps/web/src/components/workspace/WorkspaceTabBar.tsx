@@ -362,6 +362,8 @@ export function WorkspaceTabBar({
     if (!tabEl) return;
 
     cancelScrollAnimation();
+    const isInitialPosition = !hasCenteredInitialTabRef.current;
+    hasCenteredInitialTabRef.current = true;
     const containerRect = container.getBoundingClientRect();
     const tabRect = tabEl.getBoundingClientRect();
     const tabLeft = tabRect.left - containerRect.left + container.scrollLeft;
@@ -375,8 +377,6 @@ export function WorkspaceTabBar({
     if (target === null) return;
 
     const start = container.scrollLeft;
-    const isInitialPosition = !hasCenteredInitialTabRef.current;
-    hasCenteredInitialTabRef.current = true;
     if (isInitialPosition || prefersReducedMotion()) {
       container.scrollLeft = target;
       return;

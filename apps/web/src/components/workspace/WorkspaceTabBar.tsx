@@ -86,6 +86,61 @@ function TabIcon({ tab }: { tab: WorkspaceTab }) {
 const MENU_WIDTH = 224;
 const MENU_MAX_HEIGHT = 220;
 
+export interface WorkspaceTabScrollTargetInput {
+  scrollLeft: number;
+  clientWidth: number;
+  scrollWidth: number;
+  tabLeft: number;
+  tabWidth: number;
+  edgePadding?: number;
+}
+
+/**
+ * Returns the scrollLeft that reveals the tab, or null when the tab is already
+ * comfortably visible (or there is nothing to scroll). Off-screen tabs are
+ * centered in the strip so stepping across several tabs reads as one pan.
+ */
+export function resolveWorkspaceTabScrollTarget({
+  scrollLeft,
+  clientWidth,
+  scrollWidth,
+  tabLeft,
+  tabWidth,
+  edgePadding = 12,
+}: WorkspaceTabScrollTargetInput): number | null {
+  const maxScroll = Math.max(0, scrollWidth - clientWidth);
+  if (maxScroll <= 0 || clientWidth <= 0) return null;
+
+  const viewStart = scrollLeft;
+  const viewEnd = scrollLeft + clientWidth;
+  const tabRight = tabLeft + tabWidth;
+  const isVisible =
+    tabLeft >= viewStart + edgePadding && tabRight <= viewEnd - edgePadding;
+  if (isVisible) return null;
+
+  const centered = tabLeft - (clientWidth - tabWidth) / 2;
+  const target = Math.min(maxScroll, Math.max(0, centered));
+  return Math.abs(target - scrollLeft) < 1 ? null : target;
+}
+
+/**
+ * Longer jumps take proportionally longer, but stay quick: short hops finish
+ * around 140ms, full-width jumps top out around 340ms.
+ */
+export function resolveWorkspaceTabScrollDuration(distance: number): number {
+  const absDistance = Math.abs(distance);
+  if (absDistance < 1) return 0;
+  return Math.min(340, Math.max(140, 130 + absDistance * 0.35));
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
 type TabMenuState =
   | { source: 'toolbar'; x: number; y: number }
   | { source: 'tab'; tabId: string; x: number; y: number };
@@ -286,9 +341,64 @@ export function WorkspaceTabBar({
   onDuplicateTab?: (tabId: string) => void;
 }) {
   const [menu, setMenu] = useState<TabMenuState | null>(null);
+  const tabListRef = useRef<HTMLDivElement>(null);
+  const tabItemRefs = useRef(new Map<string, HTMLDivElement>());
+  const scrollAnimationRef = useRef<number | null>(null);
+  const currentActiveTabId = activeTabId ?? activeChatId;
+
+  const cancelScrollAnimation = () => {
+    if (scrollAnimationRef.current !== null) {
+      window.cancelAnimationFrame(scrollAnimationRef.current);
+      scrollAnimationRef.current = null;
+    }
+  };
+
+  useEffect(() => cancelScrollAnimation, []);
+
+  useEffect(() => {
+    const container = tabListRef.current;
+    if (!container || !currentActiveTabId) return;
+    const tabEl = tabItemRefs.current.get(currentActiveTabId);
+    if (!tabEl) return;
+
+    cancelScrollAnimation();
+    const containerRect = container.getBoundingClientRect();
+    const tabRect = tabEl.getBoundingClientRect();
+    const tabLeft = tabRect.left - containerRect.left + container.scrollLeft;
+    const target = resolveWorkspaceTabScrollTarget({
+      scrollLeft: container.scrollLeft,
+      clientWidth: container.clientWidth,
+      scrollWidth: container.scrollWidth,
+      tabLeft,
+      tabWidth: tabRect.width,
+    });
+    if (target === null) return;
+
+    const start = container.scrollLeft;
+    if (prefersReducedMotion()) {
+      container.scrollLeft = target;
+      return;
+    }
+
+    const distance = target - start;
+    const duration = resolveWorkspaceTabScrollDuration(distance);
+    const startedAt = performance.now();
+    const step = (now: number) => {
+      const progress = duration === 0 ? 1 : Math.min(1, (now - startedAt) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      container.scrollLeft = start + distance * eased;
+      if (progress < 1) {
+        scrollAnimationRef.current = window.requestAnimationFrame(step);
+      } else {
+        scrollAnimationRef.current = null;
+        container.scrollLeft = target;
+      }
+    };
+    scrollAnimationRef.current = window.requestAnimationFrame(step);
+    return cancelScrollAnimation;
+  }, [currentActiveTabId, tabs.length]);
 
   if (tabs.length === 0) return null;
-  const currentActiveTabId = activeTabId ?? activeChatId;
   const closeToRight = onCloseToRight ?? (() => {});
   const closeToLeft = onCloseToLeft ?? (() => {});
   const closeOthers = onCloseOthers ?? (() => {});
@@ -307,8 +417,11 @@ export function WorkspaceTabBar({
       className="flex h-12 shrink-0 items-stretch border-b border-border bg-muted/40 pr-1.5"
     >
       <div
+        ref={tabListRef}
         role="tablist"
         aria-label="Workspace tabs"
+        onWheel={cancelScrollAnimation}
+        onTouchStart={cancelScrollAnimation}
         className="flex min-w-0 flex-1 items-stretch overflow-x-auto overflow-y-hidden [scrollbar-width:thin] [&::-webkit-scrollbar]:h-1 [&::-webkit-scrollbar]:w-0 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border [&::-webkit-scrollbar-track]:bg-transparent"
       >
         {tabs.map((tab) => {
@@ -319,6 +432,11 @@ export function WorkspaceTabBar({
             <div
               key={tabId}
               data-kind={kind}
+              data-workspace-tab-id={tabId}
+              ref={(el) => {
+                if (el) tabItemRefs.current.set(tabId, el);
+                else tabItemRefs.current.delete(tabId);
+              }}
               onContextMenu={(event) => {
                 event.preventDefault();
                 setMenu({

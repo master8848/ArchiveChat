@@ -3,6 +3,8 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   WorkspaceTabBar,
+  resolveWorkspaceTabScrollDuration,
+  resolveWorkspaceTabScrollTarget,
   resolveWorkspaceTabShortcut,
 } from '@/components/workspace/WorkspaceTabBar';
 import type { WorkspaceTab } from '@/types/vault';
@@ -235,5 +237,59 @@ describe('resolveWorkspaceTabShortcut', () => {
     expect(
       resolveWorkspaceTabShortcut({ key: 'k', metaKey: true }, tabs, 'c1'),
     ).toBeNull();
+  });
+});
+
+describe('workspace tab scroll animation math', () => {
+  test('returns null when the active tab is already comfortably visible', () => {
+    expect(
+      resolveWorkspaceTabScrollTarget({
+        scrollLeft: 0,
+        clientWidth: 600,
+        scrollWidth: 1400,
+        tabLeft: 200,
+        tabWidth: 180,
+      }),
+    ).toBeNull();
+  });
+
+  test('centers an off-screen tab and clamps to the scroll range', () => {
+    expect(
+      resolveWorkspaceTabScrollTarget({
+        scrollLeft: 0,
+        clientWidth: 600,
+        scrollWidth: 1400,
+        tabLeft: 820,
+        tabWidth: 180,
+      }),
+    ).toBe(610);
+    expect(
+      resolveWorkspaceTabScrollTarget({
+        scrollLeft: 800,
+        clientWidth: 600,
+        scrollWidth: 1400,
+        tabLeft: 100,
+        tabWidth: 180,
+      }),
+    ).toBe(0);
+  });
+
+  test('returns null when there is nothing to scroll', () => {
+    expect(
+      resolveWorkspaceTabScrollTarget({
+        scrollLeft: 0,
+        clientWidth: 600,
+        scrollWidth: 600,
+        tabLeft: 500,
+        tabWidth: 180,
+      }),
+    ).toBeNull();
+  });
+
+  test('duration grows with distance but stays quick', () => {
+    expect(resolveWorkspaceTabScrollDuration(0)).toBe(0);
+    expect(resolveWorkspaceTabScrollDuration(100)).toBe(165);
+    expect(resolveWorkspaceTabScrollDuration(2000)).toBe(340);
+    expect(resolveWorkspaceTabScrollDuration(-100)).toBe(165);
   });
 });

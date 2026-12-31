@@ -81,6 +81,12 @@ import { MessageRow } from './MessageRow';
 import { ReaderInspector } from './ReaderInspector';
 import { ScrollMarkers } from './ScrollMarkers';
 import { SubagentDialog } from './SubagentDialog';
+import {
+  findMessageElement,
+  readChatScrollSnapshot,
+  rememberChatScrollPosition,
+  type ChatScrollSnapshot,
+} from './chat-scroll-memory';
 import { decodeChatId } from '../../state/vault';
 import type { ScrollMarkerEntry } from './ScrollMarkers';
 import type {
@@ -237,6 +243,32 @@ export function ChatReader({
   const [comments, setComments] = useState<MessageComment[]>(() => loadComments());
   const [subagentHistory, setSubagentHistory] = useState<SubagentTarget[]>([]);
   const subagentTarget = subagentHistory[subagentHistory.length - 1] ?? null;
+  const initialScrollRef = useRef<{
+    chatId: string;
+    snapshot: ChatScrollSnapshot | null;
+  } | null>(null);
+  if (initialScrollRef.current?.chatId !== selectedChat.chat_id) {
+    initialScrollRef.current = {
+      chatId: selectedChat.chat_id,
+      snapshot: readChatScrollSnapshot(selectedChat.chat_id),
+    };
+  }
+  const providerDefaultScrollRef = useRef<{
+    chatId: string;
+    value: 'start' | 'last-anchor';
+  } | null>(null);
+  if (providerDefaultScrollRef.current?.chatId !== selectedChat.chat_id) {
+    providerDefaultScrollRef.current = {
+      chatId: selectedChat.chat_id,
+      value:
+        initialScrollRef.current.snapshot && !highlightMessageId
+          ? 'start'
+          : 'last-anchor',
+    };
+  }
+  const restoredChatRef = useRef<string | null>(null);
+  const restoringScrollRef = useRef(false);
+  const restoreTokenRef = useRef(0);
 
   const displayMessages = useMemo(
     () =>
@@ -334,6 +366,112 @@ export function ChatReader({
     detailLoading,
     detailError,
     displayMessages.length,
+  ]);
+
+  useLayoutEffect(() => {
+    if (!viewportEl) return;
+    const chatId = selectedChat.chat_id;
+    if (restoredChatRef.current === chatId) return;
+    const initial = initialScrollRef.current;
+    if (!initial || initial.chatId !== chatId) return;
+    const snapshot = initial.snapshot;
+    if (!snapshot) {
+      restoredChatRef.current = chatId;
+      return;
+    }
+    // A deep-linked message or comment jump owns the initial scroll.
+    if (highlightMessageId) {
+      restoredChatRef.current = chatId;
+      return;
+    }
+    if (detailLoading) return;
+    if (displayMessages.length === 0) {
+      restoredChatRef.current = chatId;
+      return;
+    }
+
+    const restoreToken = ++restoreTokenRef.current;
+    const finishRestore = () => {
+      if (restoreTokenRef.current !== restoreToken) return;
+      restoringScrollRef.current = false;
+    };
+
+    if (shouldVirtualize) {
+      if (!listEl || scrollMargin <= 0) return;
+      restoredChatRef.current = chatId;
+      restoringScrollRef.current = true;
+      const anchorId = snapshot.anchorId;
+      const index = anchorId
+        ? displayMessages.findIndex((message) =>
+            messageMatchesId(message, anchorId)
+          )
+        : -1;
+      if (index < 0) {
+        viewportEl.scrollTop = snapshot.scrollTop;
+        window.requestAnimationFrame(finishRestore);
+        return;
+      }
+      let correctionFrames = 0;
+      const correctAnchorOffset = () => {
+        const anchor = anchorId
+          ? findMessageElement(viewportEl, anchorId)
+          : null;
+        if (anchor) {
+          const viewportRect = viewportEl.getBoundingClientRect();
+          const anchorRect = anchor.getBoundingClientRect();
+          if (viewportRect.height > 0 && anchorRect.height > 0) {
+            const delta =
+              anchorRect.top - viewportRect.top - snapshot.anchorOffset;
+            if (Math.abs(delta) > 1) {
+              viewportEl.scrollTop += delta;
+              if (correctionFrames < 4) {
+                correctionFrames += 1;
+                window.requestAnimationFrame(correctAnchorOffset);
+                return;
+              }
+            }
+          }
+        }
+        window.requestAnimationFrame(finishRestore);
+      };
+      virtualizer.scrollToIndex(index, {
+        align: 'start',
+        behavior: 'auto',
+        onSettled: () => {
+          window.requestAnimationFrame(correctAnchorOffset);
+        },
+      });
+      window.setTimeout(finishRestore, 900);
+      return;
+    }
+
+    restoredChatRef.current = chatId;
+    restoringScrollRef.current = true;
+    let target = snapshot.scrollTop;
+    if (snapshot.anchorId) {
+      const anchor = findMessageElement(viewportEl, snapshot.anchorId);
+      if (anchor) {
+        const viewportRect = viewportEl.getBoundingClientRect();
+        const anchorRect = anchor.getBoundingClientRect();
+        if (viewportRect.height > 0 && anchorRect.height > 0) {
+          const anchorTop =
+            anchorRect.top - viewportRect.top + viewportEl.scrollTop;
+          target = anchorTop - snapshot.anchorOffset;
+        }
+      }
+    }
+    viewportEl.scrollTop = Math.max(0, target);
+    window.requestAnimationFrame(finishRestore);
+  }, [
+    viewportEl,
+    listEl,
+    scrollMargin,
+    displayMessages,
+    shouldVirtualize,
+    detailLoading,
+    highlightMessageId,
+    selectedChat.chat_id,
+    virtualizer,
   ]);
 
   const jumpToMatch = useCallback(
@@ -1004,14 +1142,26 @@ export function ChatReader({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <MessageScrollerProvider
           key={selectedChat.chat_id}
-          defaultScrollPosition="last-anchor"
+          defaultScrollPosition={
+            providerDefaultScrollRef.current?.value ?? 'last-anchor'
+          }
         >
           <div
             ref={scrollerHostRef}
             className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
           >
             <MessageScroller className="min-w-0 flex-1">
-              <MessageScrollerViewport ref={setViewportEl} className="px-6 py-8">
+              <MessageScrollerViewport
+                ref={setViewportEl}
+                className="px-6 py-8"
+                onScroll={(event) => {
+                  if (restoringScrollRef.current) return;
+                  rememberChatScrollPosition(
+                    selectedChat.chat_id,
+                    event.currentTarget
+                  );
+                }}
+              >
                 <MessageScrollerContent className="mx-auto w-full max-w-[1220px] gap-6 text-left">
                 <MessageScrollerItem>
                   <div className="space-y-2 pb-1">

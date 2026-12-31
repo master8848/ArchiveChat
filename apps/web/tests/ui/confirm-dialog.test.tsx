@@ -64,12 +64,10 @@ describe('ConfirmDialog', () => {
             {
               id: 'delete-chats',
               label: 'Delete folder and all chats',
-              description: 'Permanently deletes everything.',
             },
             {
               id: 'move-chats',
               label: 'Move chats to parent folder',
-              description: 'Moves chats to the parent folder.',
             },
           ],
           defaultOptionId: 'delete-chats',

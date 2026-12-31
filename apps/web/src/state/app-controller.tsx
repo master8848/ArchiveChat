@@ -856,9 +856,6 @@ function useAppControllerState() {
     const moveLabel = parent
       ? 'Move chats to parent folder'
       : 'Move chats to default folder';
-    const moveDescription = parent
-      ? `Chats inside this folder and its subfolders will be moved to "${parent.name}", then the folder will be deleted.`
-      : 'Chats inside this folder and its subfolders will be moved to the default "No project" folder, then the folder will be deleted.';
     setConfirmConfig({
       title: `Delete folder "${scope.label}"?`,
       description:
@@ -874,13 +871,10 @@ function useAppControllerState() {
         {
           id: 'delete-chats',
           label: 'Delete folder and all chats',
-          description:
-            'Permanently deletes the folder, its subfolders, and every chat inside. This cannot be undone.',
         },
         {
           id: 'move-chats',
           label: moveLabel,
-          description: moveDescription,
         },
       ],
       defaultOptionId: 'delete-chats',

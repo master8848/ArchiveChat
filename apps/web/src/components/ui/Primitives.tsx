@@ -320,11 +320,6 @@ export function ConfirmDialog({
                     <span className="block text-xs font-medium text-[var(--cv-ink)]">
                       {option.label}
                     </span>
-                    {option.description && (
-                      <span className="mt-0.5 block text-[11px] leading-snug text-[var(--cv-ink-muted)]">
-                        {option.description}
-                      </span>
-                    )}
                   </span>
                 </button>
               );

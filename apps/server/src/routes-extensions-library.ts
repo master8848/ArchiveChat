@@ -91,6 +91,14 @@ type ArchiveAndAnalyticsLibrary = LibraryStore & {
     archived: boolean,
   ) => Promise<ArchiveMark[]>;
   getAnalytics?: (range?: { from?: string; to?: string }) => Promise<LibraryAnalytics>;
+  mergeAnalyticsProviders?: (
+    providers: string[],
+    name?: string,
+  ) => Promise<import("./core/types").LibraryAnalyticsProviderGroup[]>;
+  unmergeAnalyticsProviders?: (options?: {
+    providers?: string[];
+    name?: string;
+  }) => Promise<import("./core/types").LibraryAnalyticsProviderGroup[]>;
 };
 
 export async function handleMetadata(
@@ -483,6 +491,33 @@ export async function handleLibraryRoutes(
       const to = url.searchParams.get("to") ?? undefined;
       const analytics = await lib.getAnalytics({ from, to });
       return json({ ok: true, ...analytics });
+    }
+    if (pathname === "/api/library/analytics/providers/merge" && method === "POST") {
+      const lib = library as ArchiveAndAnalyticsLibrary;
+      if (!lib.mergeAnalyticsProviders) {
+        return forbidden("Library analytics provider grouping is not supported");
+      }
+      const body = (await readJson(req)) ?? {};
+      const providers = stringList(body.providers) ?? [];
+      if (providers.length === 0) return badRequest("providers is required");
+      const name = typeof body.name === "string" ? body.name : undefined;
+      try {
+        const providerGroups = await lib.mergeAnalyticsProviders(providers, name);
+        return json({ ok: true, providerGroups });
+      } catch (error) {
+        return badRequest(error instanceof Error ? error.message : "Invalid provider group");
+      }
+    }
+    if (pathname === "/api/library/analytics/providers/unmerge" && method === "POST") {
+      const lib = library as ArchiveAndAnalyticsLibrary;
+      if (!lib.unmergeAnalyticsProviders) {
+        return forbidden("Library analytics provider grouping is not supported");
+      }
+      const body = (await readJson(req)) ?? {};
+      const providers = stringList(body.providers) ?? undefined;
+      const name = typeof body.name === "string" ? body.name : undefined;
+      const providerGroups = await lib.unmergeAnalyticsProviders({ providers, name });
+      return json({ ok: true, providerGroups });
     }
 
     if (pathname === "/api/library/search" && method === "POST") {

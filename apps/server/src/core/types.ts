@@ -923,11 +923,20 @@ export type UserStateRestoreResult = {
   warnings: string[];
 };
 
+export type LibraryAnalyticsVendorBreakdown = {
+  vendor: string;
+  messages: number;
+  words: number;
+  tokens: number;
+};
+
 export type LibraryAnalyticsModelProvider = {
   provider: string;
   messages: number;
   words: number;
   tokens: number;
+  rawProviders?: string[];
+  vendors?: LibraryAnalyticsVendorBreakdown[];
 };
 
 export type LibraryAnalyticsModel = {
@@ -938,6 +947,7 @@ export type LibraryAnalyticsModel = {
   tokens: number;
   rawModels: string[];
   providers: LibraryAnalyticsModelProvider[];
+  vendors?: LibraryAnalyticsVendorBreakdown[];
 };
 
 export type LibraryAnalyticsProvider = {
@@ -945,6 +955,13 @@ export type LibraryAnalyticsProvider = {
   messages: number;
   words: number;
   tokens: number;
+  rawProviders?: string[];
+  vendors?: LibraryAnalyticsVendorBreakdown[];
+};
+
+export type LibraryAnalyticsProviderGroup = {
+  name: string;
+  providers: string[];
 };
 
 export type LibraryAnalyticsActivityDay = {
@@ -995,6 +1012,8 @@ export type LibraryAnalytics = {
   totals: LibraryAnalyticsTotals;
   models: LibraryAnalyticsModel[];
   providers: LibraryAnalyticsProvider[];
+  vendors?: LibraryAnalyticsVendorBreakdown[];
+  providerGroups?: LibraryAnalyticsProviderGroup[];
   activity: LibraryAnalyticsActivityDay[];
   generatedAt: string;
 };

@@ -74,7 +74,9 @@ import type {
   LibraryAnalyticsModel,
   LibraryAnalyticsModelProvider,
   LibraryAnalyticsProvider,
+  LibraryAnalyticsProviderGroup,
   LibraryAnalyticsTotals,
+  LibraryAnalyticsVendorBreakdown,
   CleanupTransformSummary,
   ImportStatus,
   JobRecord,
@@ -109,6 +111,7 @@ import {
 } from "./fts";
 import * as schema from "./schema";
 import { computeStreaks, type SessionModelBreakdown, type SessionProviderBreakdown } from "./stats";
+
 import type {
   PackRow,
   ProjectRow,
@@ -175,6 +178,131 @@ import {
   rawJoinRowToSession,
 } from "./store-helpers";
 import { LibraryStoreProjects } from "./store-projects";
+
+type AnalyticsVendorStat = {
+  vendor: string;
+  messages: number;
+  words: number;
+  tokens: number;
+};
+
+type AnalyticsRawProviderStat = {
+  messages: number;
+  words: number;
+  tokens: number;
+  vendors: Map<string, AnalyticsVendorStat>;
+};
+
+const ANALYTICS_PROVIDER_GROUPS_KEY = "analytics.providerGroups";
+
+function addVendorStat(
+  vendors: Map<string, AnalyticsVendorStat>,
+  vendor: string,
+  messages: number,
+  words: number,
+  tokens: number,
+): void {
+  const existing =
+    vendors.get(vendor) ?? { vendor, messages: 0, words: 0, tokens: 0 };
+  existing.messages += messages;
+  existing.words += words;
+  existing.tokens += tokens;
+  vendors.set(vendor, existing);
+}
+
+function addRawProviderStat(
+  map: Map<string, AnalyticsRawProviderStat>,
+  provider: string,
+  vendor: string,
+  messages: number,
+  words: number,
+  tokens: number,
+): void {
+  const entry =
+    map.get(provider) ??
+    { messages: 0, words: 0, tokens: 0, vendors: new Map<string, AnalyticsVendorStat>() };
+  entry.messages += messages;
+  entry.words += words;
+  entry.tokens += tokens;
+  addVendorStat(entry.vendors, vendor, messages, words, tokens);
+  map.set(provider, entry);
+}
+
+function vendorStatsToArray(
+  vendors: Map<string, AnalyticsVendorStat>,
+): LibraryAnalyticsVendorBreakdown[] {
+  return Array.from(vendors.values()).sort(
+    (a, b) => b.tokens - a.tokens || a.vendor.localeCompare(b.vendor),
+  );
+}
+
+function buildProviderAliasMap(groups: LibraryAnalyticsProviderGroup[]): Map<string, string> {
+  const aliases = new Map<string, string>();
+  for (const group of groups) {
+    const name = String(group.name ?? "").trim();
+    if (!name) continue;
+    aliases.set(name, name);
+    for (const raw of group.providers ?? []) {
+      const provider = String(raw ?? "").trim();
+      if (provider) aliases.set(provider, name);
+    }
+  }
+  return aliases;
+}
+
+function groupProviderStats(
+  rawStats: Map<string, AnalyticsRawProviderStat>,
+  aliasMap: Map<string, string>,
+): LibraryAnalyticsModelProvider[] {
+  const grouped = new Map<
+    string,
+    {
+      provider: string;
+      messages: number;
+      words: number;
+      tokens: number;
+      rawProviders: Set<string>;
+      vendors: Map<string, AnalyticsVendorStat>;
+    }
+  >();
+  for (const [rawProvider, stats] of rawStats.entries()) {
+    const provider = aliasMap.get(rawProvider) ?? rawProvider;
+    const entry =
+      grouped.get(provider) ??
+      {
+        provider,
+        messages: 0,
+        words: 0,
+        tokens: 0,
+        rawProviders: new Set<string>(),
+        vendors: new Map<string, AnalyticsVendorStat>(),
+      };
+    entry.messages += stats.messages;
+    entry.words += stats.words;
+    entry.tokens += stats.tokens;
+    entry.rawProviders.add(rawProvider);
+    for (const [vendor, vendorStats] of stats.vendors.entries()) {
+      addVendorStat(
+        entry.vendors,
+        vendor,
+        vendorStats.messages,
+        vendorStats.words,
+        vendorStats.tokens,
+      );
+    }
+    grouped.set(provider, entry);
+  }
+  return Array.from(grouped.values())
+    .map((entry) => ({
+      provider: entry.provider,
+      messages: entry.messages,
+      words: entry.words,
+      tokens: entry.tokens,
+      rawProviders: Array.from(entry.rawProviders).sort(),
+      vendors: vendorStatsToArray(entry.vendors),
+    }))
+    .sort((a, b) => b.tokens - a.tokens || a.provider.localeCompare(b.provider));
+}
 
 export class LibraryStoreMaintenance extends LibraryStoreProjects {
   protected expandSessionClosure(
@@ -727,6 +855,7 @@ export class LibraryStoreMaintenance extends LibraryStoreProjects {
     const sessionRows = this.sqlite
       .query(
         `SELECT st.session_id AS session_id,
+                s.vendor AS vendor,
                 st.models_json AS models_json,
                 st.providers_json AS providers_json
          FROM session_stats st
@@ -735,7 +864,12 @@ export class LibraryStoreMaintenance extends LibraryStoreProjects {
            ON sm.logical_session_id = COALESCE(s.logical_id, s.vendor || ':' || s.id)
          WHERE ${eligibility}`,
       )
-      .all() as Array<{ session_id: string; models_json: string; providers_json: string }>;
+      .all() as Array<{
+        session_id: string;
+        vendor: string | null;
+        models_json: string;
+        providers_json: string;
+      }>;
 
     const activityParams: string[] = [];
     let activityWhere = eligibility;
@@ -883,6 +1017,8 @@ export class LibraryStoreMaintenance extends LibraryStoreProjects {
       fromDay || toDay
         ? activeSessionIds
         : new Set(sessionRows.map((row) => row.session_id));
+    const providerGroups = this.readAnalyticsProviderGroups();
+    const aliasMap = buildProviderAliasMap(providerGroups);
     const modelMap = new Map<
       string,
       {
@@ -891,17 +1027,23 @@ export class LibraryStoreMaintenance extends LibraryStoreProjects {
         words: number;
         tokens: number;
         rawModels: Set<string>;
-        providers: Map<string, { messages: number; words: number; tokens: number }>;
+        providers: Map<string, AnalyticsRawProviderStat>;
+        vendors: Map<string, AnalyticsVendorStat>;
       }
     >();
-    const providerMap = new Map<string, { messages: number; words: number; tokens: number }>();
+    const rawProviderMap = new Map<string, AnalyticsRawProviderStat>();
+    const vendorMap = new Map<string, AnalyticsVendorStat>();
     for (const row of sessionRows) {
       if (!allowedSessionIds.has(row.session_id)) continue;
+      const vendor = String(row.vendor ?? "").trim() || "unknown";
       try {
         const models = parseJSON(row.models_json) as Record<string, SessionModelBreakdown> | null;
         if (models && typeof models === "object") {
           for (const [key, model] of Object.entries(models)) {
             if (!model || typeof model !== "object") continue;
+            const messages = Number(model.messages ?? 0);
+            const words = Number(model.words ?? 0);
+            const tokens = Number(model.tokens ?? 0);
             const entry =
               modelMap.get(key) ??
               modelMap.set(key, {
@@ -910,24 +1052,27 @@ export class LibraryStoreMaintenance extends LibraryStoreProjects {
                 words: 0,
                 tokens: 0,
                 rawModels: new Set<string>(),
-                providers: new Map(),
+                providers: new Map<string, AnalyticsRawProviderStat>(),
+                vendors: new Map<string, AnalyticsVendorStat>(),
               }).get(key)!;
-            entry.messages += Number(model.messages ?? 0);
-            entry.words += Number(model.words ?? 0);
-            entry.tokens += Number(model.tokens ?? 0);
+            entry.messages += messages;
+            entry.words += words;
+            entry.tokens += tokens;
+            addVendorStat(entry.vendors, vendor, messages, words, tokens);
             for (const raw of model.rawModels ?? []) {
               if (typeof raw === "string" && raw.trim()) entry.rawModels.add(raw);
             }
             if (model.providers && typeof model.providers === "object") {
               for (const [provider, breakdown] of Object.entries(model.providers)) {
                 if (!breakdown || typeof breakdown !== "object") continue;
-                const providerEntry =
-                  entry.providers.get(provider) ??
-                  { messages: 0, words: 0, tokens: 0 };
-                providerEntry.messages += Number(breakdown.messages ?? 0);
-                providerEntry.words += Number(breakdown.words ?? 0);
-                providerEntry.tokens += Number(breakdown.tokens ?? 0);
-                entry.providers.set(provider, providerEntry);
+                addRawProviderStat(
+                  entry.providers,
+                  provider,
+                  vendor,
+                  Number(breakdown.messages ?? 0),
+                  Number(breakdown.words ?? 0),
+                  Number(breakdown.tokens ?? 0),
+                );
               }
             }
           }
@@ -940,11 +1085,11 @@ export class LibraryStoreMaintenance extends LibraryStoreProjects {
         if (providers && typeof providers === "object") {
           for (const [provider, stats] of Object.entries(providers)) {
             if (!stats || typeof stats !== "object") continue;
-            const entry = providerMap.get(provider) ?? { messages: 0, words: 0, tokens: 0 };
-            entry.messages += Number(stats.messages ?? 0);
-            entry.words += Number(stats.words ?? 0);
-            entry.tokens += Number(stats.tokens ?? 0);
-            providerMap.set(provider, entry);
+            const messages = Number(stats.messages ?? 0);
+            const words = Number(stats.words ?? 0);
+            const tokens = Number(stats.tokens ?? 0);
+            addRawProviderStat(rawProviderMap, provider, vendor, messages, words, tokens);
+            addVendorStat(vendorMap, vendor, messages, words, tokens);
           }
         }
       } catch {
@@ -959,26 +1104,15 @@ export class LibraryStoreMaintenance extends LibraryStoreProjects {
         words: entry.words,
         tokens: entry.tokens,
         rawModels: Array.from(entry.rawModels).sort(),
-        providers: Array.from(entry.providers.entries())
-          .map(
-            ([provider, stats]): LibraryAnalyticsModelProvider => ({
-              provider,
-              messages: stats.messages,
-              words: stats.words,
-              tokens: stats.tokens,
-            }),
-          )
-          .sort((a, b) => b.tokens - a.tokens || a.provider.localeCompare(b.provider)),
+        providers: groupProviderStats(entry.providers, aliasMap),
+        vendors: vendorStatsToArray(entry.vendors),
       }))
       .sort((a, b) => b.tokens - a.tokens || a.key.localeCompare(b.key));
-    const providers: LibraryAnalyticsProvider[] = Array.from(providerMap.entries())
-      .map(([provider, stats]) => ({
-        provider,
-        messages: stats.messages,
-        words: stats.words,
-        tokens: stats.tokens,
-      }))
-      .sort((a, b) => b.tokens - a.tokens || a.provider.localeCompare(b.provider));
+    const providers: LibraryAnalyticsProvider[] = groupProviderStats(
+      rawProviderMap,
+      aliasMap,
+    );
+    const vendors = vendorStatsToArray(vendorMap);
 
     return {
       from: fromDay,
@@ -986,9 +1120,99 @@ export class LibraryStoreMaintenance extends LibraryStoreProjects {
       totals,
       models,
       providers,
+      vendors,
+      providerGroups,
       activity,
       generatedAt: new Date().toISOString(),
     };
+  }
+
+
+  protected readAnalyticsProviderGroups(): LibraryAnalyticsProviderGroup[] {
+    const raw = this.db
+      .select()
+      .from(schema.settings)
+      .where(eq(schema.settings.key, ANALYTICS_PROVIDER_GROUPS_KEY))
+      .get()?.value;
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) return [];
+      const groups: LibraryAnalyticsProviderGroup[] = [];
+      for (const entry of parsed) {
+        if (!entry || typeof entry !== "object") continue;
+        const record = entry as Record<string, unknown>;
+        const name = typeof record.name === "string" ? record.name.trim() : "";
+        if (!name) continue;
+        const providers = Array.isArray(record.providers)
+          ? Array.from(
+              new Set(
+                record.providers
+                  .map((value) => String(value ?? "").trim())
+                  .filter(Boolean),
+              ),
+            )
+          : [];
+        if (providers.length === 0) continue;
+        groups.push({ name, providers });
+      }
+      return groups;
+    } catch {
+      return [];
+    }
+  }
+
+
+  async mergeAnalyticsProviders(
+    providers: string[],
+    name?: string,
+  ): Promise<LibraryAnalyticsProviderGroup[]> {
+    const cleaned = Array.from(
+      new Set(
+        (providers ?? []).map((provider) => String(provider ?? "").trim()).filter(Boolean),
+      ),
+    );
+    if (cleaned.length === 0) throw new Error("At least one provider is required");
+    const canonical = String(name ?? "").trim() || cleaned[0];
+    const groups = this.readAnalyticsProviderGroups();
+    const existingGroup = groups.find((group) => group.name === canonical);
+    const members = new Set<string>([canonical, ...cleaned]);
+    for (const provider of existingGroup?.providers ?? []) members.add(provider);
+    const next: LibraryAnalyticsProviderGroup[] = [];
+    for (const group of groups) {
+      if (group.name === canonical || members.has(group.name)) continue;
+      const remaining = group.providers.filter((provider) => !members.has(provider));
+      if (remaining.length === 0) continue;
+      if (remaining.length === 1 && remaining[0] === group.name) continue;
+      next.push({ name: group.name, providers: remaining });
+    }
+    next.push({ name: canonical, providers: Array.from(members).sort() });
+    await this.setSetting(ANALYTICS_PROVIDER_GROUPS_KEY, JSON.stringify(next));
+    return next;
+  }
+
+
+  async unmergeAnalyticsProviders(options?: {
+    providers?: string[];
+    name?: string;
+  }): Promise<LibraryAnalyticsProviderGroup[]> {
+    const groups = this.readAnalyticsProviderGroups();
+    const targetName = String(options?.name ?? "").trim();
+    const targets = new Set(
+      (options?.providers ?? [])
+        .map((provider) => String(provider ?? "").trim())
+        .filter(Boolean),
+    );
+    const next: LibraryAnalyticsProviderGroup[] = [];
+    for (const group of groups) {
+      if (targetName && group.name === targetName) continue;
+      const remaining = group.providers.filter((provider) => !targets.has(provider));
+      if (remaining.length === 0) continue;
+      if (remaining.length === 1 && remaining[0] === group.name) continue;
+      next.push({ name: group.name, providers: remaining });
+    }
+    await this.setSetting(ANALYTICS_PROVIDER_GROUPS_KEY, JSON.stringify(next));
+    return next;
   }
 
 

@@ -239,6 +239,17 @@ export interface LibraryStore extends SessionStore {
   listSavedLists?(): Promise<import("./types").SavedListRecord[]>;
   getSavedList?(id: string): Promise<import("./types").SavedListRecord | null>;
   getArchiveList?(): Promise<import("./types").SavedListRecord>;
+  getAnalytics?(
+    range?: { from?: string; to?: string },
+  ): Promise<import("./types").LibraryAnalytics>;
+  mergeAnalyticsProviders?(
+    providers: string[],
+    name?: string,
+  ): Promise<import("./types").LibraryAnalyticsProviderGroup[]>;
+  unmergeAnalyticsProviders?(options?: {
+    providers?: string[];
+    name?: string;
+  }): Promise<import("./types").LibraryAnalyticsProviderGroup[]>;
   createSavedList?(
     input: { name: string; pinned?: boolean; parentId?: string | null },
   ): Promise<import("./types").SavedListRecord>;
